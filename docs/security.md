@@ -24,11 +24,11 @@ corresponding one-shot option is absent, it cancels the request.
 
 ## Child-process lifecycle
 
-Provider adapters must launch a configured executable with a discrete argument vector, never by interpolating input into a shell command. Each child must be registered with `ProcessRegistry`. It can be polled for an exit status so the adapter can decide whether to recover, explicitly terminated on cancellation, and killed/reaped on app shutdown or when its managed handle is dropped.
+Provider adapters must launch a configured executable with a discrete argument vector, never by interpolating input into a shell command. Caelum-owned children must be registered with `ProcessRegistry`. They can be polled for an exit status, explicitly terminated on cancellation, and killed/reaped on app shutdown or when their managed handles are dropped.
 
 The Codex adapter starts `codex app-server --listen stdio://` with an explicit argument vector and validated project working directory. The child is registered with `ProcessRegistry`; an unexpected exit fails outstanding requests and the next operation starts a fresh server. App shutdown terminates/reaps all registered provider children. The stdio transport avoids exposing an app-server network listener.
 
-The OpenCode adapter first discovers the registered background service, accepts only a loopback endpoint, and verifies readiness, PID, and version through `/api/info`. Its optional registered password is used for Basic authentication. This externally owned service is never registered for termination by Caelum. The fallback starts `opencode serve --hostname 127.0.0.1 --port <available-port>` with the validated project as its working directory. OpenCode generates a random password by default; Caelum captures it from startup output and keeps it in memory for local Basic authentication. If `OPENCODE_SERVER_PASSWORD` is configured, Caelum reuses it instead. Provider credentials remain under OpenCode's control.
+The OpenCode adapter accepts only a registered loopback endpoint and verifies readiness, PID, and version through `/api/info`. When needed, Caelum starts `opencode serve --service --hostname 127.0.0.1` in a separate process group with standard streams disconnected. A file lock serializes startup across Caelum instances. OpenCode owns its private (0600) registration and optional Basic authentication password. The shared service stays outside `ProcessRegistry` and survives application shutdown.
 
 ## Personal SSH machines
 

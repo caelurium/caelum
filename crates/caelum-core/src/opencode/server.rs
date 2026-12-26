@@ -1,11 +1,11 @@
 use std::{
     collections::HashSet,
-    env, fs,
+    env, fs, io,
+    os::unix::{fs::OpenOptionsExt, process::CommandExt},
     path::{Path, PathBuf},
-    process::{Command, Stdio},
+    process::{Child, Command, Stdio},
     sync::{
         atomic::{AtomicBool, Ordering},
-        mpsc::RecvTimeoutError,
         Arc, Condvar, Mutex,
     },
     thread,
@@ -19,16 +19,11 @@ use super::{
     events::spawn_event_listener,
     find_opencode_executable,
     questions::sync_questions,
-    reserve_local_port,
-    transport::{api_url, capture_server_password, decode_json_response},
+    transport::{api_url, decode_json_response},
     OpenCodeError, OpenCodeProvider, OpenCodeServer, SERVER_START_TIMEOUT,
 };
-use crate::{
-    processes::{ProcessId, ProcessRegistry},
-    projects::Project,
-};
+use crate::projects::Project;
 
-pub(super) const SERVER_PASSWORD_ENV: &str = "OPENCODE_SERVER_PASSWORD";
 const SERVER_POLL_INTERVAL: Duration = Duration::from_millis(100);
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(60);
 
@@ -51,7 +46,6 @@ enum ServerState {
 impl ServerSlot {
     pub(super) fn connect(
         &self,
-        processes: &ProcessRegistry,
         connect: impl FnOnce(Arc<AtomicBool>) -> Result<Arc<OpenCodeServer>, OpenCodeError>,
     ) -> Result<Arc<OpenCodeServer>, OpenCodeError> {
         let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
@@ -68,18 +62,11 @@ impl ServerSlot {
             }
         }
         let alive = Arc::new(AtomicBool::new(true));
-        let previous = std::mem::replace(&mut *state, ServerState::Connecting(alive.clone()));
+        *state = ServerState::Connecting(alive.clone());
         drop(state);
-        if let ServerState::Ready(server) = previous {
-            server.close(processes);
-        }
         let result = connect(alive);
         let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
         if matches!(*state, ServerState::Closed) {
-            drop(state);
-            if let Ok(server) = result {
-                server.close(processes);
-            }
             return Err(OpenCodeError::Closed);
         }
         *state = match &result {
@@ -110,37 +97,20 @@ impl ServerSlot {
         }
     }
 
-    pub(super) fn close(&self, processes: &ProcessRegistry) {
-        if let Some(server) = self.retire() {
-            server.close(processes);
+    pub(super) fn close(&self) {
+        let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        match std::mem::replace(&mut *state, ServerState::Closed) {
+            ServerState::Connecting(alive) => alive.store(false, Ordering::Release),
+            ServerState::Ready(server) => server.alive.store(false, Ordering::Release),
+            _ => {}
         }
-    }
-
-    /// Invalidate synchronously; process cleanup can run after releasing the map.
-    pub(super) fn retire(&self) -> Option<Arc<OpenCodeServer>> {
-        let previous = {
-            let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
-            std::mem::replace(&mut *state, ServerState::Closed)
-        };
-        let server = match previous {
-            ServerState::Connecting(alive) => {
-                alive.store(false, Ordering::Release);
-                None
-            }
-            ServerState::Ready(server) => {
-                server.alive.store(false, Ordering::Release);
-                Some(server)
-            }
-            _ => None,
-        };
         self.ready.notify_all();
-        server
     }
 }
 
 impl OpenCodeProvider {
-    /// Attachment never starts a private fallback. Recheck the registration
-    /// even when discovery already opened the checkout's event stream.
+    /// Attachment is discovery-only. Recheck the registration even when
+    /// discovery already opened the checkout's event stream.
     pub(super) fn shared_server(
         &self,
         project: &Project,
@@ -159,7 +129,7 @@ impl OpenCodeProvider {
                 )
             })?;
         let slot = self.server_slot(project)?;
-        let server = slot.connect(&self.inner.processes, |alive| {
+        let server = slot.connect(|alive| {
             Arc::get_mut(&mut registered)
                 .expect("fresh registration")
                 .alive = alive;
@@ -177,7 +147,7 @@ impl OpenCodeProvider {
 
     pub(super) fn server(&self, project: &Project) -> Result<Arc<OpenCodeServer>, OpenCodeError> {
         let slot = self.server_slot(project)?;
-        slot.connect(&self.inner.processes, |alive| self.connect(project, alive))
+        slot.connect(|alive| self.connect(project, alive))
     }
 
     fn server_slot(&self, project: &Project) -> Result<Arc<ServerSlot>, OpenCodeError> {
@@ -205,7 +175,7 @@ impl OpenCodeProvider {
                 .opencode_endpoint()
                 .map_err(OpenCodeError::RemoteService)?;
             let mut server =
-                OpenCodeServer::new(None, format!("http://127.0.0.1:{port}"), Some(password))?;
+                OpenCodeServer::new(format!("http://127.0.0.1:{port}"), Some(password))?;
             server.attachment = Some(vm.live.clone());
             server.alive = alive;
             let server = Arc::new(server);
@@ -213,20 +183,10 @@ impl OpenCodeProvider {
             vm.opencode_used.store(true, Ordering::Release);
             return Ok(server);
         }
-        if let Some(mut server) = self
-            .inner
-            .service_file
-            .as_deref()
-            .and_then(discover_service)
-        {
-            Arc::get_mut(&mut server)
-                .expect("newly discovered server")
-                .alive = alive;
-            self.listen(&server, project)?;
-            return Ok(server);
-        }
-
-        let server = self.start_local(project.path(), alive)?;
+        let mut server = self.local_server()?;
+        Arc::get_mut(&mut server)
+            .expect("newly discovered server")
+            .alive = alive;
         self.listen(&server, project)?;
         Ok(server)
     }
@@ -245,113 +205,79 @@ impl OpenCodeProvider {
             .ok_or(OpenCodeError::Closed)?
             .get(path)
             .cloned();
-        if let Some(server) = slot.and_then(|s| s.current()).or_else(|| {
-            self.inner
-                .service_file
-                .as_deref()
-                .and_then(discover_service)
-        }) {
-            return archive(&server);
-        }
-        // An owned server needs a real cwd. Keep it isolated from other projects.
-        let cwd = tempfile::tempdir().map_err(|e| OpenCodeError::Request(e.to_string()))?;
-        let server = self.start_local(cwd.path(), Arc::new(AtomicBool::new(true)))?;
-        let result = archive(&server);
-        server.close(&self.inner.processes);
-        result
+        let server = match slot.and_then(|s| s.current()) {
+            Some(server) => server,
+            None => self.local_server()?,
+        };
+        archive(&server)
     }
 
-    fn start_local(
-        &self,
-        cwd: &Path,
-        alive: Arc<AtomicBool>,
-    ) -> Result<Arc<OpenCodeServer>, OpenCodeError> {
+    fn local_server(&self) -> Result<Arc<OpenCodeServer>, OpenCodeError> {
+        let file = self.inner.service_file.as_deref().ok_or_else(|| {
+            OpenCodeError::ServerNotReady("could not locate the OpenCode state directory".into())
+        })?;
+        if let Some(server) = discover_service(file) {
+            return Ok(server);
+        }
         let executable = match self.inner.executable.as_deref() {
             Some(path) if crate::executable::executable(path) => path.to_path_buf(),
             Some(path) => return Err(OpenCodeError::ExecutableNotFound(path.to_path_buf())),
             None => find_opencode_executable()?,
         };
-        let port = reserve_local_port()?;
-        let startup_deadline = Instant::now() + SERVER_START_TIMEOUT;
-        let port_string = port.to_string();
-        let configured_password = env::var(SERVER_PASSWORD_ENV)
-            .ok()
-            .filter(|password| !password.is_empty());
+
+        // OpenCode atomically replaces service.json, including stale registrations.
+        // Lock a separate inode across checkouts and Caelum processes until the
+        // service is healthy, never during checkout-specific initialization.
+        let directory = file.parent().expect("service registration directory");
+        let Some(lock) = startup_lock(directory).map_err(OpenCodeError::StartupLock)? else {
+            // Wait for the winner's registration, not a turn to launch another
+            // process if startup is slow or fails.
+            return wait_for_service(file, None);
+        };
+        if self.inner.lock_servers().is_none() {
+            return Err(OpenCodeError::Closed);
+        }
+        if let Some(server) = discover_service(file) {
+            return Ok(server);
+        }
+
+        #[cfg(test)]
+        let home = self
+            .inner
+            .test_home
+            .as_ref()
+            .ok_or(OpenCodeError::NotInstalled)?;
         let mut command = Command::new(&executable);
+        #[cfg(test)]
+        home.configure(&mut command);
         command
             .env("PATH", crate::executable::path(&executable))
-            .args(["serve", "--hostname", "127.0.0.1", "--port", &port_string])
-            .current_dir(cwd)
+            .args(["serve", "--service", "--hostname", "127.0.0.1"])
+            .current_dir(directory)
+            .process_group(0)
             .stdin(Stdio::null())
-            .stdout(if configured_password.is_some() {
-                Stdio::null()
-            } else {
-                Stdio::piped()
-            })
+            .stdout(Stdio::null())
             .stderr(Stdio::null());
         let mut child = command
             .spawn()
-            .map_err(|source| OpenCodeError::StartServer {
-                executable: executable.clone(),
-                source,
-            })?;
-        let password_receiver = child.stdout.take().map(capture_server_password);
-        let process_id = self.inner.processes.register(child)?;
-        let password = match configured_password {
-            Some(password) => password,
-            None => {
-                let timeout = startup_deadline.saturating_duration_since(Instant::now());
-                password_receiver
-                    .ok_or(RecvTimeoutError::Disconnected)
-                    .and_then(|receiver| receiver.recv_timeout(timeout))
-                    .map_err(|error| {
-                        let _ = self.inner.processes.terminate(process_id);
-                        match error {
-                            RecvTimeoutError::Timeout => OpenCodeError::ServerHandshakeTimeout,
-                            RecvTimeoutError::Disconnected => OpenCodeError::ServerHandshakeFailed,
-                        }
-                    })?
-            }
-        };
-        let mut server = OpenCodeServer::new(
-            Some(process_id),
-            format!("http://127.0.0.1:{port}"),
-            Some(password),
-        )
-        .inspect_err(|_| {
-            let _ = self.inner.processes.terminate(process_id);
-        })?;
-        server.alive = alive;
-        let server = Arc::new(server);
-
-        let query = [("directory", cwd.to_string_lossy().into_owned())];
-        loop {
-            if !server.alive.load(Ordering::Acquire) {
-                server.close(&self.inner.processes);
-                return Err(OpenCodeError::Closed);
-            }
-            let readiness = match server.request_json(Method::GET, "/api/session", &query, None) {
-                Ok(response) if response.get("data").and_then(Value::as_array).is_some() => Ok(()),
-                Ok(_) => Err(OpenCodeError::Protocol(
-                    "session list response has no data array".to_owned(),
-                )),
-                Err(error) => Err(error),
-            };
-            match readiness {
-                Ok(()) => break,
-                Err(OpenCodeError::AuthenticationRequired) => {
-                    let _ = self.inner.processes.terminate(process_id);
-                    return Err(OpenCodeError::AuthenticationRequired);
-                }
-                Err(error) if Instant::now() >= startup_deadline => {
-                    let _ = self.inner.processes.terminate(process_id);
-                    return Err(OpenCodeError::ServerNotReady(error.to_string()));
-                }
-                Err(_) => thread::sleep(SERVER_POLL_INTERVAL),
-            }
+            .map_err(|source| OpenCodeError::StartServer { executable, source })?;
+        let result = wait_for_service(file, Some(&mut child));
+        #[cfg(not(test))]
+        {
+            // A slow boot may outlive the readiness deadline. Keep retries from
+            // launching more contenders while the child is still starting.
+            let pending = result.is_err().then_some(lock);
+            thread::spawn(move || {
+                let _ = child.wait();
+                drop(pending);
+            });
         }
-
-        Ok(server)
+        #[cfg(test)]
+        {
+            home.track(child);
+            drop(lock);
+        }
+        result
     }
 
     fn listen(&self, server: &Arc<OpenCodeServer>, project: &Project) -> Result<(), OpenCodeError> {
@@ -369,7 +295,7 @@ impl OpenCodeProvider {
         };
         let result = result.and_then(|()| self.sync_input(server, project));
         if result.is_err() {
-            server.close(&self.inner.processes);
+            server.alive.store(false, Ordering::Release);
         }
         result
     }
@@ -389,11 +315,7 @@ impl OpenCodeProvider {
 }
 
 impl OpenCodeServer {
-    pub(super) fn new(
-        process_id: Option<ProcessId>,
-        base_url: String,
-        password: Option<String>,
-    ) -> Result<Self, OpenCodeError> {
+    pub(super) fn new(base_url: String, password: Option<String>) -> Result<Self, OpenCodeError> {
         let builder = || {
             Client::builder()
                 .no_proxy()
@@ -403,7 +325,6 @@ impl OpenCodeServer {
         Ok(Self {
             registered_pid: None,
             attachment: None,
-            process_id,
             base_url,
             client: builder()
                 .timeout(REQUEST_TIMEOUT)
@@ -429,13 +350,6 @@ impl OpenCodeServer {
         match &self.password {
             Some(password) => request.basic_auth("opencode", Some(password)),
             None => request,
-        }
-    }
-
-    pub(super) fn close(&self, processes: &ProcessRegistry) {
-        self.alive.store(false, Ordering::Release);
-        if let Some(id) = self.process_id {
-            let _ = processes.terminate(id);
         }
     }
 
@@ -505,8 +419,55 @@ impl OpenCodeServer {
     }
 }
 
+fn startup_lock(directory: &Path) -> io::Result<Option<fs::File>> {
+    fs::create_dir_all(directory)?;
+    let file = fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .mode(0o600)
+        .open(directory.join("caelum-start.lock"))?;
+    match file.try_lock() {
+        Ok(()) => Ok(Some(file)),
+        Err(fs::TryLockError::WouldBlock) => Ok(None),
+        Err(fs::TryLockError::Error(error)) => Err(error),
+    }
+}
+
+fn wait_for_service(
+    file: &Path,
+    mut child: Option<&mut Child>,
+) -> Result<Arc<OpenCodeServer>, OpenCodeError> {
+    let deadline = Instant::now() + SERVER_START_TIMEOUT;
+    loop {
+        if let Some(server) = discover_service(file) {
+            return Ok(server);
+        }
+        // A clean exit can mean another OpenCode client won the bind race.
+        if let Some(child) = child.as_mut() {
+            match child.try_wait() {
+                Ok(Some(status)) if !status.success() => {
+                    return Err(OpenCodeError::ServerNotReady(format!(
+                        "opencode serve --service exited with {status}"
+                    )));
+                }
+                Err(error) => return Err(OpenCodeError::ServerNotReady(error.to_string())),
+                _ => {}
+            }
+        }
+        if Instant::now() >= deadline {
+            return Err(OpenCodeError::ServerNotReady(
+                "timed out waiting for a healthy registration. Check `opencode service status`."
+                    .into(),
+            ));
+        }
+        thread::sleep(SERVER_POLL_INTERVAL);
+    }
+}
+
 pub(super) fn service_file() -> Option<PathBuf> {
     env::var_os("XDG_STATE_HOME")
+        .filter(|path| !path.is_empty())
         .map(PathBuf::from)
         .or_else(|| env::var_os("HOME").map(|home| PathBuf::from(home).join(".local/state")))
         .map(|state| state.join("opencode/service.json"))
@@ -525,7 +486,6 @@ pub(super) fn discover_service(file: &Path) -> Option<Arc<OpenCodeServer>> {
         return None;
     }
     let mut server = OpenCodeServer::new(
-        None,
         url.to_string(),
         registration
             .get("password")

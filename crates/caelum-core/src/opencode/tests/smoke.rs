@@ -34,7 +34,11 @@ fn real_external_turn_detaches_reattaches_and_follows_original_client() {
         id: id.into(),
     };
     let mut app = Workspace::default();
-    let mut runtime = Runtime::new(|| {});
+    let mut providers = crate::application::ProviderRuntime::default();
+    Arc::get_mut(&mut providers.opencode.inner)
+        .unwrap()
+        .service_file = service_file();
+    let mut runtime = Runtime::with_providers(providers, || {});
     let deadline = Instant::now() + Duration::from_secs(35);
     let mut pump = |app: &mut Workspace| {
         assert!(Instant::now() < deadline, "external event deadline");
@@ -111,20 +115,27 @@ fn real_external_turn_detaches_reattaches_and_follows_original_client() {
         .unwrap();
 }
 
+// An isolated HOME must not compete with the user's service for its default port.
+fn real_service() -> Arc<ServiceHome> {
+    let home = ServiceHome::new(find_opencode_executable().unwrap());
+    let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+    let config = home.root.path().join(".config/opencode");
+    fs::create_dir_all(&config).unwrap();
+    fs::write(
+        config.join("service.json"),
+        json!({"port": listener.local_addr().unwrap().port()}).to_string(),
+    )
+    .unwrap();
+    home
+}
+
 #[cfg(unix)]
 #[test]
-#[ignore = "requires OpenCode V2 and an isolated HOME; no model inference"]
+#[ignore = "requires OpenCode V2; no model inference"]
 fn real_concurrent_sessions_survive_provider_restart() {
     let directory = TestDirectory::new();
-    let connect = || {
-        OpenCodeProvider::with_executable(
-            Arc::new(ProcessRegistry::default()),
-            ApprovalBroker::default(),
-            QuestionBroker::default(),
-            find_opencode_executable().unwrap(),
-        )
-    };
-    let provider = connect();
+    let home = real_service();
+    let provider = home.provider();
     let ids = thread::scope(|scope| {
         let start = || provider.start_session(&directory.0).unwrap().session.id;
         let first = scope.spawn(start);
@@ -133,7 +144,14 @@ fn real_concurrent_sessions_survive_provider_restart() {
     });
     assert_ne!(ids[0], ids[1]);
     provider.shutdown();
-    let restarted = connect();
+    drop(provider);
+    let other = TestDirectory::new();
+    let restarted = home.provider();
+    assert!(restarted
+        .list_sessions(&other.0)
+        .unwrap()
+        .sessions
+        .is_empty());
     thread::scope(|scope| {
         for id in &ids {
             let provider = &restarted;
@@ -146,6 +164,19 @@ fn real_concurrent_sessions_survive_provider_restart() {
         }
     });
     restarted.shutdown();
+    assert_eq!(home.children.lock().unwrap().len(), 1);
+    home.stop();
+    assert!(home.registration().is_file());
+    let recovered = home.provider();
+    assert_eq!(
+        recovered
+            .list_archived_sessions(&directory.0)
+            .unwrap()
+            .sessions
+            .len(),
+        2
+    );
+    assert_eq!(home.children.lock().unwrap().len(), 1);
 }
 
 #[cfg(unix)]
@@ -155,12 +186,7 @@ fn real_background_shell_lifecycle_smoke() {
     let directory = TestDirectory::new();
     let project = Project::open(&directory.0).unwrap();
     let path = project.path().to_string_lossy().into_owned();
-    let provider = OpenCodeProvider::with_executable(
-        Arc::new(ProcessRegistry::default()),
-        ApprovalBroker::default(),
-        QuestionBroker::default(),
-        find_opencode_executable().unwrap(),
-    );
+    let provider = real_service().provider();
     let session = provider.start_session(&path).unwrap().session.id;
     let server = provider.server(&project).unwrap();
     let query = [("location[directory]", path.clone())];

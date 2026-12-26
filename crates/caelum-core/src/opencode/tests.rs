@@ -9,39 +9,114 @@ mod titles;
 use super::*;
 use super::{
     permissions::permission_reply,
-    server::{discover_service, SERVER_PASSWORD_ENV},
+    server::discover_service,
     transport::{decode_json_response, parse_event, read_sse_frames},
 };
 use caelum_protocol::{ApprovalDecision, LineChanges, PermissionRequest};
 use reqwest::StatusCode;
 use std::{
-    env, fs,
+    fs,
     io::{BufRead, BufReader},
-    process::{Command, Stdio},
-    sync::atomic::{AtomicU64, Ordering},
+    process::{Child, Command, Stdio},
+    sync::atomic::Ordering,
     thread,
     time::Instant,
 };
-
-static NEXT_TEMP_DIR: AtomicU64 = AtomicU64::new(0);
 
 struct TestDirectory(PathBuf);
 
 impl TestDirectory {
     fn new() -> Self {
-        let path = env::temp_dir().join(format!(
-            "caelum-opencode-test-{}-{}",
-            std::process::id(),
-            NEXT_TEMP_DIR.fetch_add(1, Ordering::Relaxed)
-        ));
-        fs::create_dir_all(&path).unwrap();
-        Self(path)
+        Self(tempfile::tempdir().unwrap().keep())
     }
 }
 
 impl Drop for TestDirectory {
     fn drop(&mut self) {
         let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+/// Outlives any number of providers. Only the test that spawned a service
+/// can stop it, using the actual child handle rather than a PID from disk.
+pub(crate) struct ServiceHome {
+    root: tempfile::TempDir,
+    executable: PathBuf,
+    children: Mutex<Vec<Child>>,
+}
+
+impl ServiceHome {
+    fn new(executable: PathBuf) -> Arc<Self> {
+        Arc::new(Self {
+            root: tempfile::tempdir().unwrap(),
+            executable,
+            children: Mutex::default(),
+        })
+    }
+
+    fn mock(directory: &Path, handler: &str) -> Arc<Self> {
+        let executable = directory.join("fake-opencode");
+        fs::write(directory.join("handler.py"), handler).unwrap();
+        crate::test_support::write_executable(
+            &executable,
+            include_str!("tests/fixtures/service.py"),
+        );
+        Self::new(executable)
+    }
+
+    pub(crate) fn managed(directory: &Path) -> Arc<Self> {
+        Self::mock(directory, include_str!("tests/fixtures/managed_server.py"))
+    }
+
+    fn registration(&self) -> PathBuf {
+        self.root.path().join("state/opencode/service.json")
+    }
+
+    fn provider(self: &Arc<Self>) -> OpenCodeProvider {
+        self.with_brokers(ApprovalBroker::default(), QuestionBroker::default())
+    }
+
+    pub(crate) fn with_brokers(
+        self: &Arc<Self>,
+        approvals: ApprovalBroker,
+        questions: QuestionBroker,
+    ) -> OpenCodeProvider {
+        let mut provider =
+            OpenCodeProvider::with_executable(approvals, questions, &self.executable);
+        let inner = Arc::get_mut(&mut provider.inner).unwrap();
+        inner.test_home = Some(self.clone());
+        inner.service_file = Some(self.registration());
+        provider
+    }
+
+    pub(super) fn configure(&self, command: &mut Command) {
+        command
+            .env_clear()
+            .env("HOME", self.root.path())
+            .env("TMPDIR", self.root.path())
+            .env("XDG_STATE_HOME", self.root.path().join("state"));
+    }
+
+    pub(super) fn track(&self, child: Child) {
+        self.children.lock().unwrap().push(child);
+    }
+
+    fn stop(&self) {
+        for mut child in self
+            .children
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .drain(..)
+        {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+    }
+}
+
+impl Drop for ServiceHome {
+    fn drop(&mut self) {
+        self.stop();
     }
 }
 
@@ -84,7 +159,7 @@ fn unauthorized_responses_have_actionable_setup_guidance() {
     let error = decode_json_response(StatusCode::UNAUTHORIZED, b"{}")
         .unwrap_err()
         .to_string();
-    assert!(error.contains(SERVER_PASSWORD_ENV));
+    assert!(error.contains("opencode service status"));
 }
 
 #[test]
@@ -162,48 +237,4 @@ fn server_disconnect_denies_only_its_opencode_approval_requests() {
         other_waiter.wait(Duration::from_millis(10)),
         ApprovalDecision::AllowOnce
     );
-}
-
-#[cfg(unix)]
-#[test]
-fn shutdown_terminates_and_unregisters_the_owned_server_process() {
-    let processes = Arc::new(ProcessRegistry::default());
-    let approvals = ApprovalBroker::default();
-    let provider =
-        OpenCodeProvider::new(Arc::clone(&processes), approvals, QuestionBroker::default());
-    let child = Command::new("/bin/sleep").arg("30").spawn().unwrap();
-    let process_id = processes.register(child).unwrap();
-    let client = Client::builder().build().unwrap();
-    let project_path = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-    let server = Arc::new(OpenCodeServer {
-        registered_pid: None,
-        attachment: None,
-        process_id: Some(process_id),
-        base_url: "http://127.0.0.1:1".to_owned(),
-        client: client.clone(),
-        event_client: client,
-        password: Some("unused-test-password".to_owned()),
-        alive: Arc::new(AtomicBool::new(true)),
-        orchestrator_checked: AtomicBool::new(false),
-        prices: Mutex::default(),
-        session_ids: Mutex::new(HashSet::new()),
-        pending_permission_ids: Mutex::new(HashSet::new()),
-        permission_revision: Mutex::default(),
-    });
-    let slot = Arc::new(ServerSlot::default());
-    slot.connect(&processes, |_| Ok(server.clone())).unwrap();
-    provider
-        .inner
-        .lock_servers()
-        .as_mut()
-        .unwrap()
-        .insert(project_path, slot);
-
-    provider.shutdown();
-
-    assert!(!server.alive.load(Ordering::Acquire));
-    assert!(matches!(
-        processes.terminate(process_id),
-        Err(crate::processes::ProcessError::UnknownProcess)
-    ));
 }

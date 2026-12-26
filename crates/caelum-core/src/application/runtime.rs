@@ -62,7 +62,7 @@ impl Default for ProviderRuntime {
             usage: Default::default(),
             vm: None,
             codex: CodexProvider::new(p.clone(), a.clone(), q.clone()),
-            opencode: OpenCodeProvider::new(p.clone(), a.clone(), q.clone()),
+            opencode: OpenCodeProvider::new(a.clone(), q.clone()),
             antigravity: AntigravityProvider::new(p.clone(), a, q),
             runner: crate::runner::Backend::new(p),
             processes,

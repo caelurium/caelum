@@ -12,14 +12,8 @@ fn archive_and_restore_after_restart_without_the_original_directory() {
     fs::create_dir(&project).unwrap();
     fs::remove_dir(&project).unwrap();
     fs::write(store.join("removed-project"), "").unwrap();
-    let executable = store.join("fake-opencode");
-    crate::test_support::write_executable(&executable, include_str!("fixtures/managed_server.py"));
-    let provider = OpenCodeProvider::with_executable(
-        Arc::new(ProcessRegistry::default()),
-        ApprovalBroker::default(),
-        QuestionBroker::default(),
-        executable,
-    );
+    let service = ServiceHome::managed(&store);
+    let provider = service.provider();
 
     assert!(matches!(
         provider.set_session_archived(store.join("other-missing"), "ses_fake", true),
@@ -35,6 +29,8 @@ fn archive_and_restore_after_restart_without_the_original_directory() {
         "true\nfalse\n"
     );
     assert!(!project.exists());
+    assert_eq!(service.children.lock().unwrap().len(), 1);
+    assert!(provider.inner.lock_servers().as_ref().unwrap().is_empty());
     assert!(provider
         .session_history(&project, "ses_fake", None)
         .is_err());
@@ -43,7 +39,7 @@ fn archive_and_restore_after_restart_without_the_original_directory() {
 
 #[cfg(unix)]
 #[test]
-fn managed_server_lists_creates_restores_prompts_streams_and_shuts_down() {
+fn managed_server_lists_creates_restores_prompts_streams_and_detaches() {
     if Command::new("python3").arg("--version").output().is_err() {
         return;
     }
@@ -51,18 +47,10 @@ fn managed_server_lists_creates_restores_prompts_streams_and_shuts_down() {
     let directory = TestDirectory::new();
     let project_path = directory.0.join("project");
     fs::create_dir_all(&project_path).unwrap();
-    let executable = directory.0.join("fake-opencode");
-    crate::test_support::write_executable(&executable, include_str!("fixtures/managed_server.py"));
-
-    let processes = Arc::new(ProcessRegistry::default());
+    let service = ServiceHome::managed(&project_path);
     let approvals = ApprovalBroker::default();
     let questions = QuestionBroker::default();
-    let provider = OpenCodeProvider::with_executable(
-        Arc::clone(&processes),
-        approvals.clone(),
-        questions.clone(),
-        &executable,
-    );
+    let provider = service.with_brokers(approvals.clone(), questions.clone());
     let events = provider.subscribe();
 
     let listed = provider.list_sessions(&project_path).unwrap();
@@ -882,12 +870,14 @@ fn managed_server_lists_creates_restores_prompts_streams_and_shuts_down() {
         .unwrap();
     assert!(!server.owns_session("ses_fake"));
 
-    let process_id = server.process_id.unwrap();
     provider.release_checkout(&checkout);
     assert!(provider.inner.lock_servers().as_ref().unwrap().is_empty());
+    assert!(!server.alive.load(Ordering::Acquire));
     provider.shutdown();
-    assert!(matches!(
-        processes.terminate(process_id),
-        Err(crate::processes::ProcessError::UnknownProcess)
-    ));
+    assert_eq!(
+        discover_service(&service.registration())
+            .unwrap()
+            .registered_pid,
+        server.registered_pid
+    );
 }

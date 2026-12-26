@@ -1,7 +1,6 @@
 use std::{
     collections::{HashMap, HashSet},
     io,
-    net::TcpListener,
     path::{Path, PathBuf},
     sync::{
         atomic::{AtomicBool, Ordering},
@@ -40,6 +39,8 @@ pub use background::BackgroundTask;
 pub use config::ORCHESTRATOR_AGENT_ID;
 pub use shells::ShellEnd;
 pub use skills::Skill;
+#[cfg(test)]
+pub(crate) use tests::ServiceHome;
 
 use permissions::deny_pending_approvals;
 #[cfg(test)]
@@ -50,7 +51,6 @@ use transport::api_url;
 
 use crate::{
     approvals::ApprovalBroker,
-    processes::{ProcessId, ProcessRegistry},
     projects::{Project, ProjectError},
     questions::QuestionBroker,
 };
@@ -62,8 +62,7 @@ const SESSION_LIMIT: &str = "100";
 
 type EventSubscribers = Arc<Mutex<Vec<Sender<OpenCodeEvent>>>>;
 
-/// Connects projects to the registered local OpenCode service, falling back to
-/// an owned loopback server. Both use the official `/api` and `/api/event` routes.
+/// Each checkout has its own event stream on the user's shared OpenCode service.
 #[derive(Clone)]
 pub struct OpenCodeProvider {
     inner: Arc<ProviderInner>,
@@ -73,7 +72,8 @@ struct ProviderInner {
     remote: Option<Arc<crate::remote::native::Access>>,
     executable: Option<PathBuf>,
     service_file: Option<PathBuf>,
-    processes: Arc<ProcessRegistry>,
+    #[cfg(test)]
+    test_home: Option<Arc<ServiceHome>>,
     approvals: ApprovalBroker,
     questions: QuestionBroker,
     servers: Mutex<Option<HashMap<PathBuf, Arc<ServerSlot>>>>,
@@ -83,7 +83,6 @@ struct ProviderInner {
 struct OpenCodeServer {
     registered_pid: Option<u64>,
     attachment: Option<Arc<AtomicBool>>,
-    process_id: Option<ProcessId>,
     base_url: String,
     client: Client,
     event_client: Client,
@@ -113,43 +112,32 @@ impl OpenCodeProvider {
             Ok(Project::open(path)?)
         }
     }
-    pub fn new(
-        processes: Arc<ProcessRegistry>,
-        approvals: ApprovalBroker,
-        questions: QuestionBroker,
-    ) -> Self {
-        Self::with_optional_executable(processes, approvals, questions, None)
-    }
 
-    /// Construct a provider with an explicit OpenCode executable. This is
-    /// useful for non-standard installations and lifecycle tests.
-    pub fn with_executable(
-        processes: Arc<ProcessRegistry>,
-        approvals: ApprovalBroker,
-        questions: QuestionBroker,
-        executable: impl Into<PathBuf>,
-    ) -> Self {
-        Self::with_optional_executable(processes, approvals, questions, Some(executable.into()))
-    }
-
-    fn with_optional_executable(
-        processes: Arc<ProcessRegistry>,
-        approvals: ApprovalBroker,
-        questions: QuestionBroker,
-        executable: Option<PathBuf>,
-    ) -> Self {
+    pub fn new(approvals: ApprovalBroker, questions: QuestionBroker) -> Self {
         Self {
             inner: Arc::new(ProviderInner {
                 remote: None,
-                service_file: executable.is_none().then(service_file).flatten(),
-                executable,
-                processes,
+                service_file: if cfg!(test) { None } else { service_file() },
+                executable: None,
+                #[cfg(test)]
+                test_home: None,
                 approvals,
                 questions,
                 servers: Mutex::new(Some(HashMap::new())),
                 subscribers: Arc::new(Mutex::new(Vec::new())),
             }),
         }
+    }
+
+    /// Use this CLI to bootstrap the service if discovery finds no healthy registration.
+    pub fn with_executable(
+        approvals: ApprovalBroker,
+        questions: QuestionBroker,
+        executable: impl Into<PathBuf>,
+    ) -> Self {
+        let mut provider = Self::new(approvals, questions);
+        Arc::get_mut(&mut provider.inner).unwrap().executable = Some(executable.into());
+        provider
     }
 
     /// Whether the OpenCode CLI executable is available on this machine.
@@ -534,50 +522,26 @@ impl OpenCodeProvider {
     }
 
     pub fn release_checkout(&self, checkout: &Path) {
-        let removed = {
-            let mut registry = self.inner.lock_servers();
-            let Some(servers) = registry.as_mut() else {
-                return;
-            };
-            let paths: Vec<_> = servers
-                .keys()
-                .filter(|path| path.starts_with(checkout))
-                .cloned()
-                .collect();
-            paths
-                .into_iter()
-                .filter_map(|path| {
-                    let server = servers.remove(&path)?.retire();
-                    deny_pending_approvals(
-                        &self.inner.approvals,
-                        Some(&path.to_string_lossy()),
-                        None,
-                    );
-                    self.inner
-                        .questions
-                        .clear(PROVIDER_NAME, &path.to_string_lossy(), None);
-                    server
-                })
-                .collect::<Vec<_>>()
-        };
-        for server in removed {
-            server.close(&self.inner.processes);
-        }
-    }
-
-    /// Terminate every OpenCode server owned by this provider.
-    pub fn shutdown(&self) {
-        let Some(servers) = self.inner.lock_servers().take() else {
+        let mut registry = self.inner.lock_servers();
+        let Some(servers) = registry.as_mut() else {
             return;
         };
-        for (path, server) in servers {
-            server.close(&self.inner.processes);
+        servers.retain(|path, slot| {
+            if !path.starts_with(checkout) {
+                return true;
+            }
+            slot.close();
+            deny_pending_approvals(&self.inner.approvals, Some(&path.to_string_lossy()), None);
             self.inner
                 .questions
                 .clear(PROVIDER_NAME, &path.to_string_lossy(), None);
-        }
-        deny_pending_approvals(&self.inner.approvals, None, None);
-        self.inner.lock_subscribers().clear();
+            false
+        });
+    }
+
+    /// Disconnect all checkouts, leaving the shared service running.
+    pub fn shutdown(&self) {
+        self.inner.shutdown();
     }
 }
 
@@ -664,14 +628,6 @@ pub(crate) fn valid_session_id(value: &str) -> bool {
             .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_' || byte == b'-')
 }
 
-fn reserve_local_port() -> Result<u16, OpenCodeError> {
-    let listener = TcpListener::bind(("127.0.0.1", 0)).map_err(OpenCodeError::PortAssignment)?;
-    listener
-        .local_addr()
-        .map(|address| address.port())
-        .map_err(OpenCodeError::PortAssignment)
-}
-
 pub(crate) fn registered_service_ready() -> bool {
     service_file()
         .and_then(|path| server::discover_service(&path))
@@ -694,24 +650,24 @@ impl ProviderInner {
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
-}
 
-impl Drop for ProviderInner {
-    fn drop(&mut self) {
-        let Some(servers) = self
-            .servers
-            .get_mut()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .take()
-        else {
+    fn shutdown(&self) {
+        let Some(servers) = self.lock_servers().take() else {
             return;
         };
-        for (path, server) in servers {
-            server.close(&self.processes);
+        for (path, slot) in servers {
+            slot.close();
             self.questions
                 .clear(PROVIDER_NAME, &path.to_string_lossy(), None);
         }
         deny_pending_approvals(&self.approvals, None, None);
+        self.lock_subscribers().clear();
+    }
+}
+
+impl Drop for ProviderInner {
+    fn drop(&mut self) {
+        self.shutdown();
     }
 }
 
@@ -719,8 +675,6 @@ impl Drop for ProviderInner {
 pub enum OpenCodeError {
     #[error(transparent)]
     Project(#[from] ProjectError),
-    #[error(transparent)]
-    Process(#[from] crate::processes::ProcessError),
     #[error("OpenCode CLI was not found. Install OpenCode, then refresh provider status.")]
     NotInstalled,
     #[error("OpenCode executable was not found at '{0}'. Check the configured OpenCode CLI path.")]
@@ -731,17 +685,15 @@ pub enum OpenCodeError {
         #[source]
         source: io::Error,
     },
-    #[error("could not reserve a local port for the OpenCode server: {0}")]
-    PortAssignment(#[source] io::Error),
+    #[error("could not lock OpenCode service startup: {0}")]
+    StartupLock(#[source] io::Error),
     #[error("OpenCode server did not become ready: {0}")]
     ServerNotReady(String),
     #[error("{0}")]
     RemoteService(String),
-    #[error("OpenCode server output closed before startup credentials were available.")]
-    ServerHandshakeFailed,
-    #[error("Timed out waiting for OpenCode server startup credentials.")]
-    ServerHandshakeTimeout,
-    #[error("OpenCode rejected the credentials Caelum obtained. Check OPENCODE_SERVER_PASSWORD and restart Caelum.")]
+    #[error(
+        "OpenCode rejected the service credentials. Check `opencode service status` and reconnect."
+    )]
     AuthenticationRequired,
     #[error("OpenCode HTTP request failed: {0}")]
     Request(String),
