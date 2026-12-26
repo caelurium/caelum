@@ -674,17 +674,12 @@ impl Workspace {
                 }
             }
             if let Some(parent_remote_id) = summary.parent_id {
-                if let Some(session) = self
+                if let Some(index) = self
                     .sessions
-                    .iter_mut()
-                    .find(|session| session.key().as_ref() == Some(&summary.key))
+                    .iter()
+                    .position(|session| session.key().as_ref() == Some(&summary.key))
                 {
-                    if session.origin.is_none() {
-                        session.origin = Some(caelum_protocol::SessionOrigin::Subagent {
-                            parent_remote_id,
-                            entry_id: String::new(),
-                        });
-                    }
+                    self.note_provider_parent(index, parent_remote_id);
                 }
                 continue;
             }

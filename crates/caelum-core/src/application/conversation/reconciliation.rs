@@ -35,6 +35,7 @@ pub(super) fn put_single(conversation: &mut Conversation, entry: Entry) {
 
 pub(super) fn subagent_relevant(entry: &Entry) -> bool {
     entry.name == "subagent"
+        || super::subagents::codex::is_task(entry)
         || entry.metadata["source"] == "subagent"
         || entry.metadata["subagentReport"].is_string()
         || crate::application::subagents::child_id(entry).is_some()
@@ -271,8 +272,8 @@ fn same_codex_item(live: &Entry, snapshot: &Entry) -> bool {
     }
     if super::subagents::codex::is_task(snapshot) {
         // Two parallel workers may be given identical prompts.
-        return crate::application::subagents::child_id(snapshot)
-            .is_some_and(|child| crate::application::subagents::child_id(live) == Some(child));
+        return super::subagents::codex::target_id(snapshot)
+            .is_some_and(|target| super::subagents::codex::target_id(live) == Some(target));
     }
     match snapshot.kind() {
         EntryKind::Tool => {
