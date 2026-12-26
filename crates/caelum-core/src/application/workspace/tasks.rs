@@ -11,7 +11,10 @@ pub enum WorktreeDestination {
 }
 
 impl Workspace {
-    pub fn task(&mut self, task: Task) {
+    pub fn task(&mut self, mut task: Task) {
+        if let Task::Stats { filter, .. } = &mut task {
+            self.scope_usage(filter);
+        }
         if let Task::Shell {
             project,
             session,

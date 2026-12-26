@@ -21,6 +21,34 @@ use super::{Choice, Mode, State, switch};
 
 const PICKER_WIDTH: f32 = 320.0;
 
+/// The switcher's project groups as filter choices. A worktree or branch
+/// search finds its owning project, without making each checkout a filter.
+pub(crate) fn project_options<'a>(
+    l: &'a Live,
+    query: &str,
+    selected: Option<&'a str>,
+    k: &'a Kit,
+) -> impl Iterator<Item = (Option<String>, El)> + 'a {
+    let folder = rune::icon(&ui::FOLDER, 16.)
+        .mx(2.)
+        .color(k.c.icon_muted)
+        .a11y_hidden();
+    let all = rows::project_content(folder, "All projects", selected.is_none(), None, k)
+        .label("All projects");
+    let groups = Results::new(l, &Picker::default(), query).groups;
+    std::iter::once((None, all)).chain(groups.into_iter().map(move |group| {
+        let content = rows::project_content(
+            l.feed.project_badge(&l.app, Some(&group.project), k),
+            &group.name,
+            selected == Some(&group.project),
+            group.duplicate_name.then_some(group.project.as_str()),
+            k,
+        )
+        .label(group.name);
+        (Some(group.project), content)
+    }))
+}
+
 #[derive(Default)]
 pub(crate) struct Picker {
     anchor: Option<String>,

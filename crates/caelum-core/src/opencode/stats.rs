@@ -1,9 +1,39 @@
-use super::{OpenCodeError, OpenCodeProvider};
+use super::{OpenCodeError, OpenCodeProvider, OpenCodeServer};
+use crate::telemetry::Prices;
 use caelum_protocol::{OpenCodeStats, OpenCodeStatsFilter, OpenCodeStatsProject};
 use reqwest::Method;
-use std::path::Path;
+use serde_json::Value;
+use std::{path::Path, sync::Arc};
+
+impl OpenCodeServer {
+    pub(super) fn remember_prices(&self, models: &[Value]) -> Arc<Prices> {
+        let prices = Arc::new(Prices::from_models(models));
+        *self.prices.lock().unwrap_or_else(|e| e.into_inner()) = Some(prices.clone());
+        prices
+    }
+}
 
 impl OpenCodeProvider {
+    /// Reuse the checkout's model catalogue. Opening Usage before the
+    /// composer can fill it, but never start a server just to look up prices.
+    pub(crate) fn stats_prices(&self, project: &str) -> Option<Arc<Prices>> {
+        let slot = self
+            .inner
+            .lock_servers()
+            .as_ref()?
+            .get(Path::new(project))?
+            .clone();
+        let server = slot.current()?;
+        if let Some(prices) = server.prices.lock().ok()?.clone() {
+            return Some(prices);
+        }
+        let query = [("location[directory]", project.to_owned())];
+        let models = server
+            .request_json(Method::GET, "/api/model", &query, None)
+            .ok()?;
+        Some(server.remember_prices(models["data"].as_array()?))
+    }
+
     pub fn stats_projects(
         &self,
         project_path: impl AsRef<Path>,

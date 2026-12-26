@@ -131,9 +131,8 @@ impl Services {
             (Task::Usage { provider, .. }, TaskReply::Usage(usage)) => {
                 checkout.usage.insert(*provider, usage);
             }
-            (Task::Stats { .. }, TaskReply::Stats(stats, projects)) => {
+            (Task::Stats { .. }, TaskReply::Stats(stats)) => {
                 checkout.stats = Some(stats);
-                checkout.stats_projects = projects;
             }
             (Task::Completions { query, .. }, TaskReply::Search(results)) => {
                 checkout.completions = Some(results);

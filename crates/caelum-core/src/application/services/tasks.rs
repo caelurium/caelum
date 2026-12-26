@@ -230,7 +230,7 @@ pub enum TaskReply {
     Usage(serde_json::Value),
     VmChatGptLogin(VmChatGptLoginAttempt),
     VmChatGptLoginStatus(VmChatGptLoginStatus),
-    Stats(OpenCodeStats, Vec<OpenCodeStatsProject>),
+    Stats(OpenCodeStats),
     Directory(ProjectDirectoryListing),
     File(ProjectFileContent),
     Binary {

@@ -1,25 +1,32 @@
-use super::{Mode, format::compact, ink};
+use super::{
+    Mode,
+    format::{compact, daily_cost},
+    ink,
+};
 use crate::{
     Workspace,
     live::{Live, live_mut},
     ui,
 };
-use caelum_protocol::OpenCodeStats;
+use caelum_protocol::{OpenCodeStats, StatsActivity};
 use chrono::NaiveDate;
 use rune::{El, Key, LineCap, Path, Shape, ShapeGradient, TextStyle, canvas, col, row, text};
 use rune_kit::Kit;
 
 const PLOT: &str = "stats-activity";
 
-// Older servers send only steps. Don't mix units or turn a genuine zero-cost
-// day into a spike. A combined history can also contain a steps-only source.
 pub(super) fn available(stats: &OpenCodeStats, mode: Mode) -> bool {
-    let sum: f64 = stats
-        .activity
-        .iter()
-        .map(|d| mode.amount(d.tokens, d.cost))
-        .sum();
-    let total = mode.total(stats);
+    // Priced days remain useful even if another provider has no price or
+    // only a total. A wholly unpriced history isn't a series of free days.
+    if mode == Mode::Cost {
+        return stats.activity.iter().any(|d| d.cost > 0.)
+            || (stats.cost == 0.
+                && !stats.has_unpriced_usage()
+                && stats.activity.iter().any(|d| d.tokens > 0. || d.steps > 0)
+                && stats.tokens.total() > 0.);
+    }
+    let sum: f64 = stats.activity.iter().map(|d| d.tokens).sum();
+    let total = stats.tokens.total();
     if sum == 0. {
         return total == 0. && stats.activity.iter().any(|d| d.tokens > 0. || d.cost > 0.);
     }
@@ -187,14 +194,14 @@ pub(super) fn view(l: &Live, stats: &OpenCodeStats, wide: bool, k: &Kit) -> El {
     } else {
         "Daily processed tokens"
     };
-    let mut days: Vec<(NaiveDate, f64)> = Vec::new();
+    let mut days: Vec<(NaiveDate, f64, Option<&StatsActivity>)> = Vec::new();
     for day in &stats.activity {
         let Ok(date) = day.date.parse::<NaiveDate>() else {
             continue;
         };
-        if let Some(&(previous, _)) = days.last() {
+        if let Some(&(previous, _, _)) = days.last() {
             for gap in 1..(date - previous).num_days() {
-                days.push((previous + chrono::Duration::days(gap), 0.));
+                days.push((previous + chrono::Duration::days(gap), 0., None));
             }
         }
         let value = if measured {
@@ -202,7 +209,7 @@ pub(super) fn view(l: &Live, stats: &OpenCodeStats, wide: bool, k: &Kit) -> El {
         } else {
             day.steps as f64
         };
-        days.push((date, value));
+        days.push((date, value, Some(day)));
     }
     if days.is_empty() {
         return col().child(ui::caption("No daily activity reported", k));
@@ -216,7 +223,7 @@ pub(super) fn view(l: &Live, stats: &OpenCodeStats, wide: bool, k: &Kit) -> El {
     let points: Vec<_> = days
         .iter()
         .enumerate()
-        .map(|(i, &(_, value))| {
+        .map(|(i, &(_, value, _))| {
             let x = if last == 0 {
                 width * 0.5
             } else {
@@ -229,9 +236,11 @@ pub(super) fn view(l: &Live, stats: &OpenCodeStats, wide: bool, k: &Kit) -> El {
     let selected = state.hover.or(state.cursor).map(|i| i.min(last));
     let readout = selected
         .map(|i| {
-            let (date, value) = days[i];
+            let (date, value, day) = days[i];
             let number = if !measured {
                 format!("{value:.0} {}", if value == 1. { "step" } else { "steps" })
+            } else if cost && let Some(day) = day {
+                daily_cost(day)
             } else {
                 mode.format(value)
             };
@@ -259,6 +268,10 @@ pub(super) fn view(l: &Live, stats: &OpenCodeStats, wide: bool, k: &Kit) -> El {
         .child(date(0))
         .children((last >= 2).then(|| date(last.div_ceil(2))))
         .children((last > 0).then(|| date(last)));
+    let mut heading = text(title).font(k.ty.ui_medium).color(k.c.text_base);
+    if cost && stats.activity.iter().any(|d| d.estimated_cost) {
+        heading = heading.help("≈ Daily estimates use each day’s share of tokens or steps.");
+    }
     col()
         .key("usage-chart")
         .gap(8.)
@@ -268,7 +281,7 @@ pub(super) fn view(l: &Live, stats: &OpenCodeStats, wide: bool, k: &Kit) -> El {
                 .center_y()
                 .justify_between()
                 .h(22.)
-                .child(text(title).font(k.ty.ui_medium).color(k.c.text_base))
+                .child(heading)
                 .child(
                     tick(readout.clone())
                         .key("stats-activity-readout")

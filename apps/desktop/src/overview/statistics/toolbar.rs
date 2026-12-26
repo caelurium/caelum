@@ -1,15 +1,14 @@
 use super::{Mode, refresh};
 use crate::{
     Workspace,
-    context::EditMenu,
     live::{Live, live, live_mut},
     quiet_button,
     select::Select,
     ui,
 };
 use caelum_protocol::StatsProvider;
-use rune::{El, Tx, el, row, text};
-use rune_kit::{Kit, glyphs};
+use rune::{El, Key, ScrollSpec, Tx, col, el, row, text};
+use rune_kit::{Kit, Placement, ScrollBar, glyphs};
 
 const RANGES: [(&str, Option<u64>); 5] = [
     ("Past 24h", Some(1)),
@@ -49,6 +48,7 @@ impl Menu {
                     if self == Self::Project {
                         state.search.clear();
                         state.search.focused = true;
+                        state.project_cursor = 0;
                     }
                 }
             })
@@ -65,86 +65,123 @@ pub(crate) fn dismiss_menu(s: &mut Workspace, tx: &mut Tx) -> bool {
 
 fn project(l: &Live, k: &Kit, layers: &mut Vec<El>) -> El {
     let state = &l.commands.stats;
-    let history = state
-        .target
-        .as_ref()
-        .and_then(|p| l.app.services.checkouts.get(p))
-        .map_or(&[][..], |c| c.stats_projects.as_slice());
-    let selected = state.project.as_deref();
+    let selected = state
+        .project
+        .as_deref()
+        .map(|path| l.app.session_group(path));
     let display = selected.map_or("All projects", |path| {
-        history
+        l.app
+            .projects
             .iter()
-            .find(|p| p.id == path)
-            .and_then(|p| p.name.as_deref())
-            .or_else(|| {
-                l.app
-                    .projects
-                    .iter()
-                    .find(|p| p.path == path)
-                    .map(|p| p.name.as_str())
-            })
-            .unwrap_or(path)
+            .find(|p| p.path == path)
+            .map_or("No project", |p| p.name.as_str())
     });
-    // Chart hover also redraws the toolbar. Only prepare the catalogue while
-    // the picker is open; a new checkout can have limits before its first turn.
-    if state.menu != Some(Menu::Project) {
-        return Menu::Project
-            .select(l, &[display])
-            .current(Some(display))
-            .label("Usage project")
-            .trigger(k)
-            .min_w(40.)
-            .shrink();
+    if state.menu == Some(Menu::Project) {
+        project_menu(l, selected, k, layers);
     }
-    let mut projects = vec![("All projects".to_owned(), None)];
-    let query = state.search.text.to_lowercase();
-    let mut seen = std::collections::HashSet::new();
-    let catalogue = history
-        .iter()
-        .map(|p| (&p.id, p.name.as_deref(), &p.canonical))
-        .chain(
-            l.app
-                .projects
-                .iter()
-                .map(|p| (&p.path, Some(p.name.as_str()), &p.path)),
-        );
-    for (id, name, path) in catalogue {
-        if !seen.insert(id) {
-            continue;
-        }
-        let title = format!("{} · {path}", name.unwrap_or("Project"));
-        if title.to_lowercase().contains(&query) {
-            projects.push((title, Some(id.to_owned())));
-        }
-    }
-    let options: Vec<_> = projects.iter().map(|p| &p.0).collect();
-    let current = projects
-        .iter()
-        .find(|p| p.1 == state.project)
-        .map(|p| p.0.as_str());
     Menu::Project
-        .select(l, &options)
-        .current(current)
-        .display(display)
+        .select(l, &[display])
+        .current(Some(display))
         .label("Usage project")
-        .on_choose(move |s: &mut Workspace, value, tx| {
-            let state = &mut live_mut(s).commands.stats;
-            state.project = projects
-                .iter()
-                .find(|p| p.0 == value)
-                .and_then(|p| p.1.clone());
-            state.session = None;
-            reload(s, tx);
-        })
-        .search(
-            ui::field(&state.search, "Find usage project", "Search projects…", k)
-                .edit_menu("stats-project-search", |s| {
-                    Some(&mut live_mut(s).commands.stats.search)
-                }),
-        )
-        .build(k, layers)
+        .trigger(k)
         .min_w(40.)
         .shrink()
+}
+
+fn choose_project(s: &mut Workspace, path: Option<String>, tx: &mut Tx) {
+    let state = &mut live_mut(s).commands.stats;
+    state.project = path;
+    state.session = None;
+    reload(s, tx);
+    tx.focus_when_shown("stats-project-trigger", tx.by_keys());
+}
+
+fn project_menu(l: &Live, selected: Option<&str>, k: &Kit, layers: &mut Vec<El>) {
+    const SCROLL: &str = "stats-project-scroll";
+    let state = &l.commands.stats;
+    let mut list = col()
+        .w_full()
+        .gap(2.)
+        .focus_group()
+        .role("listbox")
+        .label("Usage project");
+    let mut paths = Vec::new();
+    let options = crate::palette::destinations::project_options(l, &state.search.text, selected, k);
+    for (i, (path, content)) in options.enumerate() {
+        paths.push(path.clone());
+        let focused = state.search.focused && state.project_cursor == i;
+        let item = k
+            .interactive(content.w_full())
+            .key(format!("option{i}"))
+            .role("option")
+            .focusable(true)
+            .focus_selected(selected == path.as_deref())
+            .focus_ring(1., -1., k.c.border_focus)
+            .fill(if focused {
+                k.c.hover
+            } else {
+                rune::Color::TRANSPARENT
+            })
+            .on_press(move |s: &mut Workspace, tx: &mut Tx| choose_project(s, path.clone(), tx));
+        list = list.child(item);
+    }
+    let input = ui::picker::input(&state.search, "Find usage project", "Search projects…", k)
+        .autofocus()
+        .on_input_key(move |s: &mut Workspace, ev, tx| {
+            let cursor = &mut live_mut(s).commands.stats.project_cursor;
+            let count = paths.len();
+            match ev.key {
+                Key::Down => *cursor = (*cursor + 1) % count,
+                Key::Up => *cursor = (*cursor + count - 1) % count,
+                Key::Enter => {
+                    if !tx.key_repeat()
+                        && let Some(path) = paths.get(*cursor)
+                    {
+                        choose_project(s, path.clone(), tx);
+                    }
+                    return true;
+                }
+                _ => return false,
+            }
+            tx.scroll_center_in_instant(SCROLL, format!("option{cursor}"));
+            true
+        });
+    let search = ui::picker::filter(
+        input,
+        "stats-project-search",
+        &state.search,
+        |s| Some(&mut live_mut(s).commands.stats.search),
+        |s, tx| {
+            let state = &mut live_mut(s).commands.stats;
+            state.project_cursor = usize::from(!state.search.text.trim().is_empty());
+            tx.scroll_to_instant(SCROLL, 0., 0.);
+        },
+        k,
+    );
+    let viewport = col()
+        .key(SCROLL)
+        .w_full()
+        .max_h(360.)
+        .min_h(0.)
+        .scroll(ScrollSpec {
+            stick_bottom: false,
+        })
+        .child(list)
+        .scroll_bar(k);
+    ui::popup(
+        "stats-project-content",
+        "stats-project-trigger",
+        col()
+            .w(320.)
+            .gap(4.)
+            .child(search)
+            .child(ui::divider(k))
+            .child(viewport),
+        Placement::BottomStart,
+        |s: &mut Workspace| live_mut(s).commands.stats.close_menu(),
+        k,
+        layers,
+    );
 }
 
 fn provider(l: &Live, k: &Kit, layers: &mut Vec<El>) -> El {

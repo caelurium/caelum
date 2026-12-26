@@ -1,4 +1,4 @@
-use super::Report;
+use super::{pricing::estimate, Prices};
 use caelum_protocol::*;
 use rusqlite::{params, Connection};
 use std::collections::BTreeMap;
@@ -7,8 +7,11 @@ pub(super) fn read(
     db: &Connection,
     filter: &OpenCodeStatsFilter,
     server: bool,
-) -> rusqlite::Result<Report> {
-    let pred="FROM turns WHERE timestamp>=?1 AND timestamp<?2 AND (?3 IS NULL OR project_path=?3) AND (?4 IS NULL OR provider=?4)";
+    prices: &Prices,
+) -> rusqlite::Result<OpenCodeStats> {
+    let pred = "FROM turns WHERE timestamp>=?1 AND timestamp<?2
+                AND (?3 IS NULL OR project_path=?3 OR project_path IN (SELECT value FROM json_each(?5)))
+                AND (?4 IS NULL OR provider=?4)";
     let included = if server {
         format!("{pred} AND provider!='OpenCode'")
     } else {
@@ -18,7 +21,8 @@ pub(super) fn read(
         filter.from.unwrap_or(0),
         filter.to.unwrap_or(i64::MAX as u64),
         filter.project,
-        filter.provider.map(StatsProvider::name)
+        filter.provider.map(StatsProvider::name),
+        serde_json::json!(filter.checkouts).to_string()
     ];
     let (first, last): (Option<u64>, Option<u64>) = db.query_row(
         &format!("SELECT min(timestamp),max(timestamp) {included}"),
@@ -57,87 +61,93 @@ pub(super) fn read(
             sessions,
             tokens: 0.,
             cost: 0.,
+            unpriced: false,
         });
     }
+    // Base rates are linear. Keep NULL amounts in a separate group so we
+    // can price their tokens once, without touching reported amounts (even
+    // zero), prior estimates or partially priced multi-step turns.
     let mut groups = db.prepare(&format!(
         "SELECT provider, model, sum(steps), sum(input_tokens), sum(output_tokens),
                 sum(reasoning_tokens), sum(cached_tokens), sum(cache_write_tokens),
-                coalesce(sum(estimated_cost_usd),0), sum(estimated_cost_usd IS NULL OR unpriced_steps > 0),
-                sum(estimated_tokens), count(*),
-                sum(CASE WHEN estimated_cost_usd IS NULL THEN steps ELSE unpriced_steps END)
-         {included} GROUP BY provider,model ORDER BY sum(steps) DESC,provider,model"
+                sum(estimated_cost_usd), sum(unpriced_steps > 0), sum(estimated_tokens),
+                count(*), sum(unpriced_steps), date(timestamp/1000,'unixepoch') AS day
+         {included} GROUP BY provider,model,day,estimated_cost_usd IS NULL"
     ))?;
     let mut rows = groups.query(bind)?;
+    let mut models = BTreeMap::new();
+    let mut days = BTreeMap::<String, StatsActivity>::new();
     while let Some(r) = rows.next()? {
-        let m = StatsModelUsage {
-            model: StatsModelRef {
-                provider_id: r.get(0)?,
-                id: r.get(1)?,
+        let key: (String, String) = (r.get(0)?, r.get(1)?);
+        let m = models.entry(key).or_insert_with_key(|(provider, id)| {
+            let model = StatsModelRef {
+                provider_id: provider.clone(),
+                id: id.clone(),
                 variant: None,
+            };
+            StatsModelUsage {
+                rates: prices.resolve(&model),
+                model,
+                steps: 0,
+                tokens: StatsTokens::default(),
+                cost: 0.,
+                unpriced: 0,
+            }
+        });
+        let steps: u64 = r.get(2)?;
+        let tokens = StatsTokens {
+            input: r.get(3)?,
+            output: r.get(4)?,
+            reasoning: r.get(5)?,
+            cache: StatsCacheTokens {
+                read: r.get(6)?,
+                write: r.get(7)?,
             },
-            steps: r.get(2)?,
-            tokens: StatsTokens {
-                input: r.get(3)?,
-                output: r.get(4)?,
-                reasoning: r.get(5)?,
-                cache: StatsCacheTokens {
-                    read: r.get(6)?,
-                    write: r.get(7)?,
-                },
-            },
-            cost: r.get(8)?,
-            unpriced: r.get(12)?,
         };
-        stats.prompts += r.get::<_, u64>(11)?;
-        stats.steps += m.steps;
-        stats.cost += m.cost;
-        stats.unpriced += r.get::<_, u64>(9)?;
+        let turns: u64 = r.get(11)?;
+        let (cost, unpriced_turns, unpriced_steps): (f64, u64, u64) = match r.get(8)? {
+            Some(usd) => (usd, r.get(9)?, r.get(12)?),
+            None => match m.rates {
+                Some(rates) => (estimate(tokens.by_type(), rates), 0, 0),
+                None => (0., turns, steps),
+            },
+        };
+        stats.prompts += turns;
+        stats.steps += steps;
+        stats.cost += cost;
+        stats.unpriced += unpriced_turns;
         stats.estimated_turns += r.get::<_, u64>(10)?;
-        add_tokens(&mut stats.tokens, &m.tokens);
+        add_tokens(&mut stats.tokens, &tokens);
+        m.steps += steps;
+        m.cost += cost;
+        m.unpriced += unpriced_steps;
+        add_tokens(&mut m.tokens, &tokens);
+        let total = tokens.total();
+        let day = days
+            .entry(r.get(13)?)
+            .or_insert_with_key(|date| StatsActivity {
+                date: date.clone(),
+                ..Default::default()
+            });
+        day.steps += steps;
+        day.tokens += total;
+        day.cost += cost;
+        day.unpriced |= unpriced_turns > 0;
         if let Some(p) = stats
             .providers
             .iter_mut()
             .find(|p| p.provider.name() == m.model.provider_id)
         {
-            p.tokens += m.tokens.total();
-            p.cost += m.cost;
+            p.tokens += total;
+            p.cost += cost;
+            p.unpriced |= unpriced_turns > 0;
         }
-        stats.models.push(m);
     }
-    let mut days = db.prepare(&format!(
-        "SELECT date(timestamp/1000,'unixepoch') AS day, sum(steps),
-                total(input_tokens + output_tokens + reasoning_tokens + cached_tokens + cache_write_tokens),
-                total(estimated_cost_usd)
-         {included} GROUP BY day ORDER BY day"
-    ))?;
-    stats.activity = days
-        .query_map(bind, |r| {
-            Ok(StatsActivity {
-                date: r.get(0)?,
-                steps: r.get(1)?,
-                tokens: r.get(2)?,
-                cost: r.get(3)?,
-            })
-        })?
-        .collect::<Result<_, _>>()?;
+    stats.models = models.into_values().collect();
+    stats.models.sort_by_key(|m| std::cmp::Reverse(m.steps));
+    stats.activity = days.into_values().collect();
     activity(&mut stats);
-    let mut projects =
-        db.prepare("SELECT DISTINCT project_path FROM turns ORDER BY project_path")?;
-    let projects = projects
-        .query_map([], |r| {
-            let path: String = r.get(0)?;
-            let name = std::path::Path::new(&path)
-                .file_name()
-                .and_then(|s| s.to_str())
-                .map(str::to_owned);
-            Ok(OpenCodeStatsProject {
-                id: path.clone(),
-                canonical: path,
-                name,
-            })
-        })?
-        .collect::<Result<_, _>>()?;
-    Ok((stats, projects))
+    Ok(stats)
 }
 
 fn add_tokens(a: &mut StatsTokens, b: &StatsTokens) {
@@ -146,6 +156,60 @@ fn add_tokens(a: &mut StatsTokens, b: &StatsTokens) {
     a.reasoning += b.reasoning;
     a.cache.read += b.cache.read;
     a.cache.write += b.cache.write;
+}
+
+/// OpenCode reports zero for subscription models with an empty price list.
+/// Resolve those before merging, while its daily weights are still isolated
+/// from the measured costs of other providers.
+pub(super) fn price_history(stats: &mut OpenCodeStats, prices: &Prices) {
+    let mut reported = 0.;
+    let mut estimates = Vec::new();
+    for model in &mut stats.models {
+        model.rates = prices.resolve(&model.model);
+        reported += model.cost;
+        if model.cost == 0. && model.tokens.total() > 0. {
+            if let Some(rates) = model.rates {
+                let usd = estimate(model.tokens.by_type(), rates);
+                estimates.push((model, usd));
+            } else {
+                model.unpriced = model.steps.max(1);
+            }
+        }
+    }
+    // A total without per-model amounts is already accounted for. Distribute
+    // its balance by rate weights rather than adding the same usage twice.
+    let estimated: f64 = estimates.iter().map(|(_, usd)| usd).sum();
+    let balance = stats.cost - reported;
+    let scale = if estimated > 0. && balance > stats.cost * 1e-9 {
+        balance / estimated
+    } else {
+        1.
+    };
+    for (model, usd) in estimates {
+        model.cost = usd * scale;
+        model.unpriced = 0;
+    }
+    stats.cost = stats.cost.max(reported + estimated * scale);
+    if stats.activity.iter().any(|d| d.cost > 0.) {
+        return;
+    }
+    if stats.cost == 0. && stats.tokens.total() > 0. && stats.models.iter().all(|m| m.unpriced > 0)
+    {
+        stats.unpriced = stats.prompts;
+    }
+    // v2 activity can be steps-only. Use a single unit across all days and
+    // never overwrite a genuine zero alongside measured costs.
+    let by_tokens = stats.activity.iter().all(|d| d.steps == 0 || d.tokens > 0.);
+    let weight = |d: &StatsActivity| if by_tokens { d.tokens } else { d.steps as f64 };
+    let total: f64 = stats.activity.iter().map(weight).sum();
+    let unpriced = stats.has_unpriced_usage();
+    for day in &mut stats.activity {
+        day.unpriced |= unpriced && (day.steps > 0 || day.tokens > 0.);
+        if total > 0. && stats.cost > 0. {
+            day.cost = stats.cost * weight(day) / total;
+            day.estimated_cost = true;
+        }
+    }
 }
 
 pub(super) fn merge(local: &mut OpenCodeStats, mut server: OpenCodeStats) {
@@ -157,6 +221,7 @@ pub(super) fn merge(local: &mut OpenCodeStats, mut server: OpenCodeStats) {
             sessions: server.sessions,
             tokens: server.tokens.total(),
             cost: server.cost,
+            unpriced: server.has_unpriced_usage(),
         }];
     }
     if local.prompts == 0 {
@@ -187,6 +252,8 @@ pub(super) fn merge(local: &mut OpenCodeStats, mut server: OpenCodeStats) {
         day.steps += d.steps;
         day.tokens += d.tokens;
         day.cost += d.cost;
+        day.estimated_cost |= d.estimated_cost;
+        day.unpriced |= d.unpriced;
     }
     local.activity = days.into_values().collect();
     activity(local);

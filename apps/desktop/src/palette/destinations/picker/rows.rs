@@ -117,6 +117,29 @@ pub(super) fn group(l: &Live, k: &Kit, group: &Group, focused: Option<&Choice>) 
     container.child(children)
 }
 
+pub(super) fn project_content(
+    badge: El,
+    name: &str,
+    selected: bool,
+    detail: Option<&str>,
+    k: &Kit,
+) -> El {
+    let label = col()
+        .min_w(0.0)
+        .grow(1.0)
+        .child(title(name, selected, k))
+        .children(detail.map(|path| ui::caption(path, k).truncate_middle()));
+    row()
+        .h(if detail.is_some() { 42.0 } else { 32.0 })
+        .min_w(0.0)
+        .px(8.0)
+        .gap(7.0)
+        .radius(6.0)
+        .center_y()
+        .child(badge)
+        .child(label)
+}
+
 fn project(l: &Live, k: &Kit, group: &Group, focused: Option<&Choice>) -> El {
     let choice = Choice::Project(group.project.clone());
     let key = if group.parent_matches {
@@ -135,25 +158,14 @@ fn project(l: &Live, k: &Kit, group: &Group, focused: Option<&Choice>) -> El {
     } else {
         group.duplicate_name.then(|| group.project.clone())
     };
-    let label = col()
-        .min_w(0.0)
-        .grow(1.0)
-        .child(title(&group.name, group.selected, k))
-        .children(
-            detail
-                .as_deref()
-                .map(|path| ui::caption(path, k).truncate_middle()),
-        );
-    let content = row()
-        .h(if detail.is_some() { 42.0 } else { 32.0 })
-        .min_w(0.0)
-        .grow(1.0)
-        .px(8.0)
-        .gap(7.0)
-        .radius(6.0)
-        .center_y()
-        .child(l.feed.project_badge(&l.app, Some(&group.project), k))
-        .child(label);
+    let content = project_content(
+        l.feed.project_badge(&l.app, Some(&group.project), k),
+        &group.name,
+        group.selected,
+        detail.as_deref(),
+        k,
+    )
+    .grow(1.);
     let mut header = row().w_full().center_y().radius(6.0).hover_group();
     let primary = if group.parent_matches {
         if group.available {

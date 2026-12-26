@@ -58,6 +58,7 @@ pub(crate) struct State {
     anchor: u64,
     clock: u64,
     search: TextEdit,
+    project_cursor: usize,
     menu: Option<toolbar::Menu>,
     table: breakdown::Table,
     hover: Option<usize>,

@@ -26,6 +26,9 @@ pub(super) fn model_name(id: &str) -> String {
 }
 
 pub(super) fn dollars(usd: f64) -> String {
+    if usd > 0. && usd < 0.01 {
+        return "<$0.01".into();
+    }
     let amount = format!("{usd:.2}");
     let (whole, cents) = amount.split_once('.').unwrap();
     let mut value = String::from("$");
@@ -38,13 +41,22 @@ pub(super) fn dollars(usd: f64) -> String {
     format!("{value}.{cents}")
 }
 
-pub(super) fn cost(usd: f64, unknown: u64, count: u64) -> String {
-    if unknown > 0 && unknown == count && usd == 0. {
+pub(super) fn cost(usd: f64, unpriced: bool) -> String {
+    if unpriced && usd == 0. {
         "—".into()
-    } else if unknown > 0 {
+    } else if unpriced {
         format!("{}+", dollars(usd))
     } else {
         dollars(usd)
+    }
+}
+
+pub(super) fn daily_cost(day: &caelum_protocol::StatsActivity) -> String {
+    let value = cost(day.cost, day.unpriced);
+    if day.estimated_cost && day.cost > 0. {
+        format!("≈{value}")
+    } else {
+        value
     }
 }
 

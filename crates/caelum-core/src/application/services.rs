@@ -320,8 +320,7 @@ impl Task {
                 let server = crate::remote::native::checkout_id(project)
                     .is_none()
                     .then_some((&runtime.opencode, project.as_str()));
-                let (stats, projects) = runtime.usage.stats(server, filter)?;
-                Ok(TaskReply::Stats(stats, projects))
+                runtime.usage.stats(server, filter).map(TaskReply::Stats)
             }
             Self::AttachPullRequest { project, url } => {
                 reply!(
@@ -556,7 +555,6 @@ pub struct Checkout {
     pub shell_output: BTreeMap<(String, String), String>,
     pub usage: HashMap<super::Provider, serde_json::Value>,
     pub stats: Option<OpenCodeStats>,
-    pub stats_projects: Vec<OpenCodeStatsProject>,
     pub stats_filter: String,
     pub completions: Option<ProjectSearchResults>,
     pub completion_query: String,

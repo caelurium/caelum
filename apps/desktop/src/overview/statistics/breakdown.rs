@@ -1,6 +1,6 @@
 use super::{
     Mode,
-    format::{compact, cost, dollars, model_name, percent},
+    format::{compact, cost, daily_cost, model_name, percent},
     heading, ink, label,
 };
 use crate::{
@@ -165,11 +165,7 @@ pub(super) fn view(l: &Live, stats: &OpenCodeStats, width: f32, k: &Kit) -> El {
             let values = [
                 number(day.steps.to_string(), k.c.text_muted),
                 number(
-                    if costs {
-                        dollars(day.cost)
-                    } else {
-                        "—".into()
-                    },
+                    if costs { daily_cost(day) } else { "—".into() },
                     k.c.text_base,
                 ),
                 number(
@@ -194,10 +190,9 @@ pub(super) fn view(l: &Live, stats: &OpenCodeStats, width: f32, k: &Kit) -> El {
             Column::Tokens
         });
         let mut models: Vec<_> = stats.models.iter().collect();
+        let missing = |m: &StatsModelUsage| m.unpriced > 0 && m.cost == 0.;
         models.sort_by(|a, b| {
             if column == Column::Cost {
-                let missing =
-                    |m: &StatsModelUsage| m.unpriced > 0 && m.unpriced == m.steps && m.cost == 0.;
                 let order = missing(a).cmp(&missing(b));
                 if !order.is_eq() {
                     return order;
@@ -219,9 +214,9 @@ pub(super) fn view(l: &Live, stats: &OpenCodeStats, width: f32, k: &Kit) -> El {
                 0.
             };
             let values = [
-                number(cost(model.cost, model.unpriced, model.steps), k.c.text_base),
+                number(cost(model.cost, model.unpriced > 0), k.c.text_base),
                 number(
-                    if total > 0. {
+                    if total > 0. && (mode != Mode::Cost || !missing(model)) {
                         percent(share)
                     } else {
                         "—".into()

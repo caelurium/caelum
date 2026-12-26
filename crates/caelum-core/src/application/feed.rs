@@ -70,6 +70,37 @@ impl Workspace {
         self.group_path(source.unwrap_or(path))
     }
 
+    /// History belongs to the same project group as the sidebar. Include
+    /// saved worktrees even if their checkout is currently unavailable.
+    pub(super) fn scope_usage(&self, filter: &mut caelum_protocol::OpenCodeStatsFilter) {
+        let Some(path) = filter.project.as_deref() else {
+            return;
+        };
+        let root = self.session_group(path);
+        let local = self
+            .project_roots
+            .iter()
+            .filter(|(_, owner)| *owner == root)
+            .map(|(path, _)| path.clone());
+        let remote = self
+            .remote
+            .saved
+            .checkouts
+            .keys()
+            .map(|id| crate::remote::native::project_key(id))
+            .chain(self.sessions.iter().filter_map(|session| {
+                let path = &session.scope.project;
+                crate::remote::native::checkout_id(path).map(|_| path.clone())
+            }))
+            .filter(|path| self.session_group(path) == root);
+        filter
+            .checkouts
+            .extend(local.chain(remote).filter(|path| path != root));
+        filter.checkouts.sort();
+        filter.checkouts.dedup();
+        filter.project = Some(root.to_owned());
+    }
+
     /// A VM has its own checkout, but its feed scope belongs to the source project group.
     pub fn feed_project<'a>(&'a self, filter: Option<&'a str>) -> Option<&'a str> {
         filter

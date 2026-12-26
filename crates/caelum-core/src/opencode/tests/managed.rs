@@ -165,7 +165,7 @@ fn managed_server_lists_creates_restores_prompts_streams_and_shuts_down() {
         to: Some(1793577600000),
         project: Some("project_fake".into()),
         timezone: Some("Europe/London".into()),
-        provider: None,
+        ..Default::default()
     };
     let result = provider.session_stats(&project_path, &filter).unwrap();
     assert_eq!(result.sessions, 2);
@@ -187,6 +187,34 @@ fn managed_server_lists_creates_restores_prompts_streams_and_shuts_down() {
     let query: Value =
         serde_json::from_slice(&fs::read(project_path.join("stats-query.json")).unwrap()).unwrap();
     assert_eq!(query, json!({"tools": ["none"]}));
+    let usage = crate::telemetry::Store::default();
+    usage.open(&directory.0.join("workspace.json"));
+    let mut history = stats.clone();
+    history["cost"] = json!(0);
+    history["models"] = json!([{
+        "model":{"providerID":"local","id":"model/a"}, "steps":12,
+        "tokens":history["tokens"], "cost":0
+    }]);
+    fs::write(project_path.join("stats.json"), history.to_string()).unwrap();
+    let report = usage
+        .stats(
+            Some((&provider, &path)),
+            &caelum_protocol::OpenCodeStatsFilter {
+                project: Some("/linked".into()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    assert!(!report.recorded_only);
+    assert_eq!(report.cost, 0.000885);
+    assert_eq!(report.activity[0].cost, report.cost);
+    assert_eq!(report.models[0].rates, Some([2., 0.5, 2.5, 8., 8.]));
+    let query: Value =
+        serde_json::from_slice(&fs::read(project_path.join("stats-query.json")).unwrap()).unwrap();
+    assert_eq!(
+        query,
+        json!({"project":["project_fake"], "timezone":["UTC"], "tools":["none"]})
+    );
     assert!(provider
         .session_stats(
             &project_path,
