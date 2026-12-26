@@ -60,96 +60,62 @@ fn run_uses_the_shared_codex_provider_without_the_desktop_app() {
         return;
     }
 
-    let root = missing_project_path();
+    let home = tempfile::tempdir().unwrap();
+    let root = home.path();
     let project = root.join("project");
-    let bin = root.join("bin");
-    fs::create_dir_all(&project).unwrap();
-    fs::create_dir_all(&bin).unwrap();
-    let fake_codex = bin.join("codex");
+    fs::create_dir(&project).unwrap();
+    let fake_codex = root.join("codex");
     fs::write(
         &fake_codex,
-        r##"#!/usr/bin/env python3
-import json
-import os
-import sys
-
-if sys.argv[1:] == ["login", "status"]:
-    sys.exit(0)
-
-def send(value):
-    print(json.dumps(value), flush=True)
-
-for line in sys.stdin:
-    request = json.loads(line)
-    method = request.get("method")
-    request_id = request.get("id")
-    if method == "initialize":
-        send({"id": request_id, "result": {}})
-    elif method == "thread/start":
-        send({"id": request_id, "result": {"thread": {"id": "thread_fake", "name": "CLI test", "preview": ""}}})
-    elif method == "thread/list":
-        send({"id": request_id, "result": {"data": [{"id": "thread_fake", "name": "CLI test", "preview": ""}], "nextCursor": None}})
-    elif method == "turn/start":
-        status = os.environ.get("FAKE_CODEX_TURN_STATUS", "completed")
-        send({"method": "turn/started", "params": {"threadId": "thread_fake", "turn": {"id": "turn_fake"}}})
-        send({"method": "item/agentMessage/delta", "params": {"threadId": "thread_fake", "delta": "Hello from fake Codex."}})
-        send({"method": "turn/completed", "params": {"threadId": "thread_fake", "turn": {"id": "turn_fake", "status": status}}})
-        send({"id": request_id, "result": {"turn": {"id": "turn_fake"}}})
-    elif method != "initialized":
-        send({"id": request_id, "error": {"message": "unexpected method: " + str(method)}})
-"##,
+        concat!(
+            "#!/usr/bin/env python3\nAUTHENTICATED = True\n",
+            include_str!("../../../crates/caelum-core/src/codex/tests/fixtures/server.py")
+        ),
     )
     .unwrap();
     let mut permissions = fs::metadata(&fake_codex).unwrap().permissions();
     permissions.set_mode(0o755);
     fs::set_permissions(&fake_codex, permissions).unwrap();
 
-    let path = std::env::join_paths(std::iter::once(bin).chain(std::env::split_paths(
-        &std::env::var_os("PATH").unwrap_or_default(),
-    )))
+    let path = std::env::join_paths(
+        std::iter::once(root.to_owned()).chain(std::env::split_paths(
+            &std::env::var_os("PATH").unwrap_or_default(),
+        )),
+    )
     .unwrap();
-    let output = Command::new(env!("CARGO_BIN_EXE_caelum"))
-        .args(["run", "Say hello"])
-        .current_dir(&project)
-        .env("PATH", &path)
-        .output()
-        .unwrap();
+    let cli = || {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_caelum"));
+        cmd.current_dir(&project)
+            .env("PATH", &path)
+            .env("HOME", root)
+            .env_remove("CODEX_HOME");
+        cmd
+    };
+    let output = cli().args(["run", "Say hello"]).output().unwrap();
 
     assert!(
         output.status.success(),
         "{}",
         String::from_utf8_lossy(&output.stderr)
     );
-    assert!(String::from_utf8_lossy(&output.stdout).contains("Hello from fake Codex."));
-    assert!(String::from_utf8_lossy(&output.stderr).contains("codex session: thread_fake"));
+    assert!(String::from_utf8_lossy(&output.stdout).contains("Hello from Codex"));
+    assert!(String::from_utf8_lossy(&output.stderr).contains("codex session: thread-new"));
 
-    let failed = Command::new(env!("CARGO_BIN_EXE_caelum"))
-        .args(["run", "Fail the task"])
-        .current_dir(&project)
-        .env("PATH", &path)
-        .env("FAKE_CODEX_TURN_STATUS", "failed")
-        .output()
-        .unwrap();
+    let failed = cli().args(["run", "Fail the task"]).output().unwrap();
     assert_eq!(failed.status.code(), Some(1));
     assert!(String::from_utf8_lossy(&failed.stderr).contains("codex turn failed"));
 
-    let sessions = Command::new(env!("CARGO_BIN_EXE_caelum"))
-        .arg("sessions")
-        .current_dir(&project)
-        .env("PATH", &path)
-        .output()
-        .unwrap();
+    let sessions = cli().arg("sessions").output().unwrap();
     assert!(
         sessions.status.success(),
         "{}",
         String::from_utf8_lossy(&sessions.stderr)
     );
-    assert!(String::from_utf8_lossy(&sessions.stdout).contains("thread_fake\tCLI test"));
+    assert!(String::from_utf8_lossy(&sessions.stdout).contains("thread-new\tExisting"));
 
-    let mut chat = Command::new(env!("CARGO_BIN_EXE_caelum"))
+    let mut chat = cli()
         .arg("chat")
         .arg(&project)
-        .env("PATH", path)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -166,6 +132,10 @@ for line in sys.stdin:
         "{}",
         String::from_utf8_lossy(&chat.stderr)
     );
-    assert!(String::from_utf8_lossy(&chat.stdout).contains("Hello from fake Codex."));
-    fs::remove_dir_all(root).unwrap();
+    assert!(String::from_utf8_lossy(&chat.stdout).contains("Hello from Codex"));
+    let launches = root.join("launches");
+    assert_eq!(fs::read_to_string(&launches).unwrap().lines().count(), 1);
+    let server = fs::File::open(launches).unwrap();
+    home.close().unwrap();
+    server.lock().unwrap();
 }

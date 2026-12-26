@@ -275,7 +275,7 @@ impl CodexProvider {
             params["historyMode"] = "paginated".into();
         }
         let response = connection.request("thread/start", params)?;
-        if project.is_remote() && !in_checkout(&response["thread"], &project) {
+        if !in_checkout(&response["thread"], &project) {
             return Err(CodexError::ThreadNotInProject);
         }
         let thread = response
@@ -312,7 +312,7 @@ impl CodexProvider {
             json!({ "threadId": thread_id, "excludeTurns": true }),
         )?;
         if response.pointer("/thread/id").and_then(Value::as_str) != Some(thread_id)
-            || project.is_remote() && !in_checkout(&response["thread"], &project)
+            || !in_checkout(&response["thread"], &project)
         {
             return Err(CodexError::ThreadNotInProject);
         }
@@ -455,6 +455,7 @@ impl CodexProvider {
         )?;
         let project = self.project(project_path)?;
         let connection = self.connection_for_thread(&project, thread_id)?;
+        let _guard = self.guard_turn_start()?;
         connection.queue_turn(thread_id);
         match connection.request("turn/start", params) {
             Ok(result) => Ok(connection.complete_turn_start(thread_id, &result)),

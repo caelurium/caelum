@@ -48,9 +48,9 @@ service. Attach reuses an existing local tab and leaves unsent work alone.
   a saved external link opens detached after restarting Caelum.
 
 Other providers have history discovery, not external attachment. Local
-[Codex](codex.md) lists and resumes threads through Caelum’s own stdio
-app-server; its notifications, approvals and interrupts belong to that
-connection. Antigravity uses ACP `session/list` and `session/load` to replay
+[Codex](codex.md) can rejoin live turns on Caelum’s own detached
+app-server, including notifications, approvals and interrupts.
+Antigravity uses ACP `session/list` and `session/load` to replay
 history. Neither adapter can verify and take over another client’s live
 request channel. Their normal resumed conversations still support new turns.
 
