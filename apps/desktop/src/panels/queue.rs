@@ -323,10 +323,7 @@ fn local_actions(s: &Workspace, k: &Kit, index: usize, position: usize) -> El {
     // A provider update can drain the front of the queue between layout and press.
     let snapshot = std::rc::Rc::new(queue[position].clone());
     let send_now = snapshot.clone();
-    let send_disabled = !crate::remote::native::ready(l)
-        || !session.interactive()
-        || session.stopping()
-        || !session.inbox.items.is_empty();
+    let send_disabled = !crate::remote::native::ready(l) || !session.can_send_now();
     let mut actions = row().center_y().group_opacity(0., 1.).child(
         row_action(k, &crate::SEND, "Send now", send_disabled, move |s| {
             let l = live_mut(s);
@@ -334,15 +331,14 @@ fn local_actions(s: &Workspace, k: &Kit, index: usize, position: usize) -> El {
                 return;
             }
             l.schedule();
-            if l.app.send_queued_now(index, position) && l.app.sessions[index].queue.is_empty() {
+            if l.app.send_queued_now(index, position)
+                && l.app.sessions[index].queue.is_empty()
+                && l.app.sessions[index].inbox.items.is_empty()
+            {
                 l.panels.expanded_queues.remove(&index);
             }
         })
-        .help(if session.working() {
-            "Stop current turn and send now"
-        } else {
-            "Send this message now"
-        })
+        .help(crate::composer::turn::send_now_help(session))
         .key(format!("send-now-queued-{index}-{position}")),
     );
     if queue.len() > 1 {

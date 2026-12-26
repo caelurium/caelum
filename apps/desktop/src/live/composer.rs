@@ -176,13 +176,10 @@ fn session_context(
         && session.can_submit()
         && (queued || session.can_send())
         && (!draft.text.trim().is_empty() || !session.attachments.is_empty());
-    let send_now =
-        (queued && can_submit && session.interactive() && !session.stopping()).then(|| {
-            turn::SendNow {
-                index,
-                working: session.working(),
-            }
-        });
+    let send_now = (queued && can_submit && session.can_send_now()).then(|| turn::SendNow {
+        index,
+        help: turn::send_now_help(session),
+    });
     let actions = turn::controls(
         k,
         "",

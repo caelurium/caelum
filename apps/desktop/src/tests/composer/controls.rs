@@ -677,14 +677,13 @@ fn composer_activity_is_visible_without_sidebar_and_settles_with_reduced_motion(
 }
 
 #[test]
-fn composer_and_queue_send_now_interrupt_and_prioritize() {
+fn composer_send_now_steers_without_adding_a_queue_row() {
+    use caelum_core::application::{Command, Steering};
     let mut rt = design_runtime("composer-queued", (800.0, 620.0));
-    rt.update(|s, _| {
-        s.live.as_mut().unwrap().app.sessions[0].remote_id = Some("ses_queued".into());
-    });
-    assert!(
-        rt.find("send-now").is_some(),
-        "Send now appears while queueing with a non-empty draft"
+    rt.state.live.as_mut().unwrap().app.commands();
+    assert_eq!(
+        element(&rt, "send-now").help.as_deref(),
+        Some("Steer current turn now")
     );
     fill(&mut rt, "live-draft-0", "");
     assert!(
@@ -693,24 +692,117 @@ fn composer_and_queue_send_now_interrupt_and_prioritize() {
     );
     fill(&mut rt, "live-draft-0", "Urgent follow-up");
     click(&mut rt, "send-now");
-    let l = rt.state.live.as_ref().unwrap();
+    assert_eq!(
+        element(&rt, "toggle-queued-messages").label.as_deref(),
+        Some("2 queued")
+    );
+    assert!(
+        rt.elements()
+            .iter()
+            .any(|e| !e.exiting && e.text.as_deref() == Some("↳ Steering conversation"))
+    );
+    let l = rt.state.live.as_mut().unwrap();
     assert!(l.drafts[0].text.is_empty());
-    assert_eq!(l.app.sessions[0].queue[0].text, "Urgent follow-up");
-    assert!(!l.app.sessions[0].queue_paused());
-    assert!(l.app.sessions[0].stopping());
+    let session = &l.app.sessions[0];
+    assert!(session.working() && !session.stopping());
+    assert!(session.inbox.items.is_empty());
+    assert_eq!(
+        session.conversation.entries.last().unwrap().text,
+        "Urgent follow-up"
+    );
+    assert!(
+        matches!(l.app.commands().as_slice(), [(_, Command::Steer(_, text, Steering::OpenCode { .. }))] if text == "Urgent follow-up")
+    );
+}
 
+#[test]
+fn local_queue_send_now_can_steer_past_an_inbox_without_replacing_the_editor() {
+    use caelum_core::application::{Command, Steering};
     let mut rt = design_runtime("composer-queued", (800.0, 620.0));
     rt.update(|s, _| {
-        s.live.as_mut().unwrap().app.sessions[0].remote_id = Some("ses_queued".into());
+        let app = &mut s.live.as_mut().unwrap().app;
+        let session = &mut app.sessions[0];
+        session.inbox.snapshot(
+            0,
+            &[serde_json::json!({"id":"waiting","type":"user","payload":{"text":"Remote queue"}})],
+        );
+        app.commands();
     });
+    advance(&mut rt, 0.2);
+    let draft = rt.state.live.as_ref().unwrap().drafts[0].text.clone();
     click(&mut rt, "toggle-queued-messages");
     click(&mut rt, "pause-queued-messages");
+    let action = element(&rt, "send-now-queued-0-1");
+    assert!(action.focusable);
+    assert_eq!(action.help.as_deref(), Some("Steer current turn now"));
     click(&mut rt, "send-now-queued-0-1");
-    let l = rt.state.live.as_ref().unwrap();
+    let l = rt.state.live.as_mut().unwrap();
+    assert_eq!(l.drafts[0].text, draft);
+    assert_eq!(l.app.sessions[0].queue.len(), 1);
     assert_eq!(
         l.app.sessions[0].queue[0].text,
-        "Check attachments and multiline drafts."
+        "Review keyboard focus and session switching."
     );
-    assert!(!l.app.sessions[0].queue_paused());
-    assert!(l.app.sessions[0].stopping());
+    assert_eq!(l.app.sessions[0].inbox.items.len(), 1);
+    assert!(l.app.sessions[0].queue_paused() && !l.app.sessions[0].stopping());
+    assert!(
+        matches!(l.app.commands().as_slice(), [(_, Command::Steer(_, text, Steering::OpenCode { .. }))] if text == "Check attachments and multiline drafts.")
+    );
+}
+
+#[test]
+fn send_now_help_and_dispatch_follow_the_available_turn() {
+    use caelum_core::application::{Command, Event, Provider, Reply, Steering};
+    for (working, active, help) in [
+        (false, false, "Send now ahead of queued messages"),
+        (true, false, "Stop current turn and send now"),
+        (true, true, "Steer current turn now"),
+    ] {
+        let mut rt = design_runtime("composer-queued", (800.0, 620.0));
+        rt.update(|s, _| {
+            let app = &mut s.live.as_mut().unwrap().app;
+            let session = &mut app.sessions[0];
+            session.scope.provider = Provider::Codex;
+            session.remote_id = Some("thread".into());
+            session.conversation.set_working(working);
+            if active {
+                session.conversation.apply(
+                    Provider::Codex,
+                    "turn/started",
+                    &serde_json::json!({"turn":{"id":"active"}}),
+                );
+            }
+            session.pause_queue();
+            app.commands();
+        });
+        advance(&mut rt, 0.2);
+        assert_eq!(element(&rt, "send-now").help.as_deref(), Some(help));
+        click(&mut rt, "toggle-queued-messages");
+        assert_eq!(
+            element(&rt, "send-now-queued-0-0").help.as_deref(),
+            Some(help)
+        );
+        fill(&mut rt, "live-draft-0", "Now");
+        click(&mut rt, "send-now");
+        let app = &mut rt.state.live.as_mut().unwrap().app;
+        let mut commands = app.commands();
+        if working && !active {
+            let [(stop, Command::Cancel(_))] = commands.as_slice() else {
+                panic!("{commands:?}")
+            };
+            app.apply(Event::Completed(*stop, Ok(Reply::Done)));
+            commands = app.commands();
+        }
+        if active {
+            assert!(
+                matches!(commands.as_slice(), [(_, Command::Steer(_, text, Steering::Codex {expected_turn_id}))] if text == "Now" && expected_turn_id == "active")
+            );
+        } else {
+            assert!(
+                matches!(commands.as_slice(), [(_, Command::Send(_, text, ..))] if text == "Now")
+            );
+        }
+        assert_eq!(app.sessions[0].queue.len(), 2);
+        assert!(app.sessions[0].working() && !app.sessions[0].stopping());
+    }
 }

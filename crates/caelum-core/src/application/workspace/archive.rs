@@ -201,6 +201,7 @@ impl Workspace {
         session.archive_status = Status::Forgotten;
         session.cancel_history_read();
         session.submission = Default::default();
+        session.priority = None;
         session.native_command = None;
         session.error = None;
         self.remembered.retain(|_, remembered| *remembered != index);

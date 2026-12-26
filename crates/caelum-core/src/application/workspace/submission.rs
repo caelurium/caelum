@@ -27,7 +27,8 @@ pub(super) enum Submission {
 
 pub(super) struct Attempt {
     pub(super) prompt: QueuedPrompt,
-    message_id: Option<String>,
+    pub(super) entry_id: String,
+    pub(super) message_id: Option<String>,
     origin: Origin,
     pub(super) intent: Intent,
 }
@@ -69,55 +70,42 @@ impl Session {
     }
 
     pub fn submitting(&self) -> bool {
-        self.pending_prompt().is_some()
+        self.pending_prompt().is_some() || self.steering()
     }
 
     pub fn stopping(&self) -> bool {
-        matches!(
-            self.submission,
-            Submission::Stopping { .. }
-                | Submission::CheckingHandoff {
-                    attempt: Attempt {
-                        intent: Intent::Stop,
-                        ..
-                    },
-                    ..
-                }
-                | Submission::Creating {
-                    attempt: Attempt {
-                        intent: Intent::Stop,
-                        ..
-                    },
-                    ..
-                }
-                | Submission::Admitting {
-                    attempt: Attempt {
-                        intent: Intent::Stop,
-                        ..
-                    },
-                    ..
-                }
-        )
+        matches!(self.submission, Submission::Stopping { .. })
+            || self
+                .active_attempt()
+                .is_some_and(|a| matches!(a.intent, Intent::Stop))
+            || self
+                .priority_attempt()
+                .is_some_and(|a| matches!(a.intent, Intent::Stop))
     }
 
     pub fn commanding(&self) -> bool {
         self.native_command.is_some()
     }
 
-    pub(super) fn pending_prompt(&self) -> Option<&QueuedPrompt> {
+    fn active_attempt(&self) -> Option<&Attempt> {
         match &self.submission {
             Submission::CheckingHandoff { attempt, .. }
             | Submission::Creating { attempt, .. }
-            | Submission::Admitting { attempt, .. } => Some(&attempt.prompt),
+            | Submission::Admitting { attempt, .. } => Some(attempt),
             _ => None,
         }
     }
 
-    pub(super) fn restorable_prompt(&self) -> Option<&QueuedPrompt> {
-        self.pending_prompt()
+    pub(super) fn pending_prompt(&self) -> Option<&QueuedPrompt> {
+        self.active_attempt().map(|attempt| &attempt.prompt)
     }
 
-    fn recover_prompt(&mut self, attempt: Attempt) {
+    pub(super) fn restorable_prompt(&self) -> Option<&QueuedPrompt> {
+        self.pending_prompt()
+            .or_else(|| self.priority_attempt().map(|a| &a.prompt))
+    }
+
+    pub(super) fn recover_prompt(&mut self, attempt: Attempt) {
         match attempt.origin {
             Origin::Direct => self.failed_prompt = Some(attempt.prompt.text),
             Origin::Template(invocation) => {
@@ -133,50 +121,46 @@ impl Session {
 }
 
 impl Workspace {
-    /// Ordinary messages wait behind active work, history/inbox reads and earlier prompts.
-    pub fn will_queue(&self, index: usize) -> bool {
-        let session = &self.sessions[index];
-        session.working()
-            || session.question_wait.is_some()
-            || session.loading()
-            || !session.queue.is_empty()
-            || !session.inbox.items.is_empty()
-            || self
-                .pending
-                .values()
-                .any(|p| matches!(p, Pending::Inbox(i, _) if *i == index))
-    }
-
     pub fn send(&mut self, index: usize, prompt: String) -> bool {
         self.send_with_priority(index, prompt, false)
     }
 
     pub(super) fn send_draft(&mut self, index: usize, prompt: String, skills: Vec<String>) -> bool {
-        self.send_draft_inner(index, prompt, skills, false)
+        self.send_draft_inner(index, prompt, Some(skills), false)
     }
 
     pub(super) fn send_draft_inner(
         &mut self,
         index: usize,
         prompt: String,
-        skills: Vec<String>,
+        skills: Option<Vec<String>>,
         prioritize: bool,
     ) -> bool {
         if let Some(blocker) = self.worktree_prune_blocker(&self.sessions[index].scope.project) {
             self.sessions[index].error = Some(blocker.into());
             return false;
         }
-        let target = crate::templates::Target::Checkout(self.sessions[index].scope.project.clone());
-        let expanded = match self.templates.expand(&target, &prompt) {
-            Ok(value) => value,
+        let scope = self.sessions[index].scope.clone();
+        let target = crate::templates::Target::Checkout(scope.project.clone());
+        let (prompt, origin) = match self.templates.expand(&target, &prompt) {
+            Ok(Some(text)) => (text, Origin::Template(prompt)),
+            Ok(None) => (prompt, Origin::Direct),
             Err(error) => {
                 self.sessions[index].error = Some(error);
                 return false;
             }
         };
-        let (prompt, origin) = match expanded {
-            Some(text) => (text, Origin::Template(prompt)),
-            None => (prompt, Origin::Direct),
+        // Resolve mentions in the rendered prompt, before adding attachment contents.
+        // Home may already have resolved them against its original checkout.
+        let skills = match skills {
+            Some(ids) if matches!(origin, Origin::Direct) => ids,
+            _ => match self.resolve_skills(&scope, &prompt) {
+                Ok(ids) => ids,
+                Err(error) => {
+                    self.sessions[index].error = Some(error);
+                    return false;
+                }
+            },
         };
         if prompt.trim().is_empty() && self.sessions[index].attachments.is_empty() {
             return false;
@@ -267,20 +251,14 @@ impl Workspace {
             options: session.options.clone(),
             provider_command,
         };
-        if queued {
-            if prioritize {
-                session.queue.insert(0, prompt);
-            } else {
-                session.queue.push(prompt);
-            }
-            session.attachments.clear();
-            session.draft.clear();
-            if prioritize {
-                self.promote_front(index);
-            }
-            return true;
-        }
-        let accepted = self.submit_prompt(index, prompt, origin);
+        let accepted = if prioritize {
+            self.submit_now(index, prompt, origin)
+        } else if queued {
+            session.queue.push(prompt);
+            true
+        } else {
+            self.submit_prompt(index, prompt, origin)
+        };
         if accepted {
             self.sessions[index].attachments.clear();
             self.sessions[index].draft.clear();
@@ -415,20 +393,49 @@ impl Workspace {
         prompt: QueuedPrompt,
         origin: Origin,
     ) -> bool {
+        if !self.sessions[index].can_send() || !self.validate_prompt(index, &prompt) {
+            return false;
+        }
+        let attempt = self.attempt(index, prompt, origin);
+        self.start_attempt(index, attempt);
+        true
+    }
+
+    pub(super) fn validate_prompt(&mut self, index: usize, prompt: &QueuedPrompt) -> bool {
         if let Some(projects) = &self.sessions[index].projects {
             if let Err(reason) = self.validate_projects(&self.sessions[index].scope, projects) {
                 self.sessions[index].error = Some(reason);
                 return false;
             }
         }
-        let blocked = self.worktree_prune_blocker(&self.sessions[index].scope.project);
-        let session = &mut self.sessions[index];
-        if prompt.text.trim().is_empty() || !session.can_send() || blocked.is_some() {
-            if let Some(reason) = blocked {
-                session.error = Some(reason.into());
-            }
+        if let Some(reason) = self.worktree_prune_blocker(&self.sessions[index].scope.project) {
+            self.sessions[index].error = Some(reason.into());
             return false;
         }
+        !prompt.text.trim().is_empty()
+    }
+
+    pub(super) fn attempt(&self, index: usize, prompt: QueuedPrompt, origin: Origin) -> Attempt {
+        // OpenCode echoes this ID in both inbox delivery and history, even
+        // when it resizes or re-encodes an attached image.
+        let message_id = (self.sessions[index].scope.provider == Provider::OpenCode
+            && !prompt.provider_command)
+            .then(opencode_message_id);
+        let entry_id = match &message_id {
+            Some(id) => format!("opencode-{id}"),
+            None => format!("local-{}", self.next_request + 1),
+        };
+        Attempt {
+            prompt,
+            entry_id,
+            message_id,
+            origin,
+            intent: Intent::Continue,
+        }
+    }
+
+    pub(super) fn start_attempt(&mut self, index: usize, attempt: Attempt) {
+        let session = &mut self.sessions[index];
         let now = crate::application::presentation::now();
         if session.remote_id.is_some() {
             session
@@ -440,28 +447,15 @@ impl Workspace {
         // Preserve the last outcome until the provider accepts the new turn.
         session.focus.cancel_live();
         session.error = None;
-        session.options_dirty = false;
+        session.options_dirty = session.options != attempt.prompt.options
+            || (matches!(attempt.origin, Origin::Queue) && session.options_dirty);
         session.revision += 1;
         session
             .conversation
-            .begin_turn(prompt.options.agent.clone(), now);
-        // OpenCode echoes this ID in both inbox delivery and history, even
-        // when it resizes or re-encodes an attached image.
-        let message_id = (session.scope.provider == Provider::OpenCode && !prompt.provider_command)
-            .then(opencode_message_id);
-        let entry_id = match &message_id {
-            Some(id) => format!("opencode-{id}"),
-            None => format!("local-{}", self.next_request + 1),
-        };
+            .begin_turn(attempt.prompt.options.agent.clone(), now);
         session
             .conversation
-            .optimistic(entry_id, prompt.text.clone());
-        let attempt = Attempt {
-            prompt,
-            message_id,
-            origin,
-            intent: Intent::Continue,
-        };
+            .optimistic(attempt.entry_id.clone(), attempt.prompt.text.clone());
         if let Some(key) = session.key() {
             self.admit_prompt(index, key, attempt);
         } else {
@@ -483,7 +477,6 @@ impl Workspace {
                 self.sessions[index].submission = Submission::Creating { request, attempt };
             }
         }
-        true
     }
 
     fn admit_prompt(&mut self, index: usize, key: SessionKey, attempt: Attempt) {
@@ -545,12 +538,13 @@ impl Workspace {
         let session = &mut self.sessions[index];
         session.pause_queue();
         session.conversation.settle();
-        session.conversation.remove_optimistic();
+        session.conversation.remove_pending_user(&attempt.entry_id);
         session.recover_prompt(attempt);
         session.error = Some(error);
     }
 
     pub fn cancel(&mut self, index: usize) {
+        self.sessions[index].cancel_priority();
         self.cancel_inner(index, true);
     }
 
@@ -630,7 +624,7 @@ impl Workspace {
                     Intent::Continue => self.admit_first_prompt(index, key, attempt),
                     Intent::Stop => {
                         session.conversation.settle();
-                        session.conversation.remove_optimistic();
+                        session.conversation.remove_pending_user(&attempt.entry_id);
                         session.recover_prompt(attempt);
                         self.advance_queue(index);
                     }
@@ -638,7 +632,7 @@ impl Workspace {
             }
             Err(error) => {
                 session.conversation.settle();
-                session.conversation.remove_optimistic();
+                session.conversation.remove_pending_user(&attempt.entry_id);
                 let now = crate::application::presentation::now();
                 if matches!(attempt.intent, Intent::Continue)
                     && super::auto_resume::classify_retryable_error(&error, now).is_some()
@@ -688,22 +682,16 @@ impl Workspace {
                 if session.revision == revision {
                     session.conversation.set_working(false);
                 }
-                let had_optimistic = session
-                    .conversation
-                    .entries
-                    .iter()
-                    .any(|entry| entry.optimistic());
+                let had_optimistic = session.conversation.remove_pending_user(&attempt.entry_id);
                 let now = crate::application::presentation::now();
                 if had_optimistic
                     && matches!(attempt.intent, Intent::Continue)
                     && super::auto_resume::classify_retryable_error(&error, now).is_some()
                 {
-                    session.conversation.remove_optimistic();
                     session.queue.insert(0, attempt.prompt);
                     self.schedule_auto_resume(index, &error, now);
                 } else {
                     if had_optimistic {
-                        session.conversation.remove_optimistic();
                         session.recover_prompt(attempt);
                     }
                     session.pause_queue();
@@ -723,9 +711,18 @@ impl Workspace {
             Ok(()) => {
                 session.revision += 1;
                 session.conversation.settle();
-                self.refresh(index);
+                if session.priority.is_none() {
+                    self.refresh(index);
+                }
             }
-            Err(error) => session.error = Some(error),
+            // A terminal event can beat an "already stopped" error. In that
+            // case the replacement is free to start just as on a successful stop.
+            Err(_) if session.priority.is_some() && !session.working() && !session.disconnected => {
+            }
+            Err(error) => {
+                session.cancel_priority();
+                session.error = Some(error);
+            }
         }
     }
 

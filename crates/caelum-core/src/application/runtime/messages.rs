@@ -8,6 +8,17 @@ use caelum_protocol::{
 };
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub enum Steering {
+    Codex {
+        expected_turn_id: String,
+    },
+    OpenCode {
+        message_id: String,
+        skills: Vec<String>,
+    },
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub enum Command {
     #[serde(skip)]
     RunCommand {
@@ -31,6 +42,7 @@ pub enum Command {
         String,
         #[serde(default, skip_serializing_if = "Vec::is_empty")] Vec<String>,
     ),
+    Steer(SessionKey, String, Steering),
     RemoveQueued(SessionKey, String),
     Generate(SessionKey, String),
     SessionFocus(SessionKey, String, String),

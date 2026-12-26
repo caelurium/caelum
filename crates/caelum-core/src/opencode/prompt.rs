@@ -3,6 +3,11 @@ use reqwest::Method;
 use serde_json::json;
 use std::path::Path;
 
+pub(crate) enum Delivery {
+    Queue,
+    Steer,
+}
+
 impl OpenCodeProvider {
     pub(crate) fn project_instructions(
         &self,
@@ -73,7 +78,7 @@ impl OpenCodeProvider {
         let server = self.server(&project)?;
         let session = self.session_metadata(&server, &project, session_id)?;
         select_model(&server, &project, &session, model, effort)?;
-        server.prompt(session_id, prompt, message_id, skills, false)
+        server.prompt(session_id, prompt, message_id, skills, None)
     }
 
     pub fn enqueue_prompt(
@@ -83,16 +88,25 @@ impl OpenCodeProvider {
         message_id: &str,
         prompt: &str,
     ) -> Result<(), OpenCodeError> {
-        self.enqueue_with_skills(project_path, session_id, message_id, prompt, &[])
+        self.deliver_with_skills(
+            project_path,
+            session_id,
+            message_id,
+            prompt,
+            &[],
+            Delivery::Queue,
+        )
     }
 
-    pub(crate) fn enqueue_with_skills(
+    /// Deliver to the running session without changing its agent or model.
+    pub(crate) fn deliver_with_skills(
         &self,
         project_path: impl AsRef<Path>,
         session_id: &str,
         message_id: &str,
         prompt: &str,
         skills: &[String],
+        delivery: Delivery,
     ) -> Result<(), OpenCodeError> {
         if prompt.trim().is_empty() {
             return Err(OpenCodeError::EmptyPrompt);
@@ -100,7 +114,7 @@ impl OpenCodeProvider {
         let project = self.project(project_path)?;
         let server = self.server(&project)?;
         self.session_metadata(&server, &project, session_id)?;
-        server.prompt(session_id, prompt, Some(message_id), skills, true)
+        server.prompt(session_id, prompt, Some(message_id), skills, Some(delivery))
     }
 }
 
@@ -111,13 +125,18 @@ impl OpenCodeServer {
         prompt: &str,
         message_id: Option<&str>,
         skills: &[String],
-        queued: bool,
+        delivery: Option<Delivery>,
     ) -> Result<(), OpenCodeError> {
         let path = format!("/api/session/{session_id}/prompt");
         let (prompt, images) = crate::application::provider_prompt(prompt);
         let mut body = json!({"text":prompt,"id":message_id});
-        if queued {
-            body["delivery"] = "queue".into();
+        match delivery {
+            Some(Delivery::Queue) => body["delivery"] = "queue".into(),
+            Some(Delivery::Steer) => {
+                body["delivery"] = "steer".into();
+                body["metadata"] = json!({"caelumSteering":true});
+            }
+            None => {}
         }
         if !skills.is_empty() {
             body["skills"] = skills.iter().map(|id| json!({"id": id})).collect();

@@ -390,6 +390,10 @@ entries capture their own settings and context; edit, reorder, remove, pause or
 resume them. Failed entries return to the front with their original options.
 OpenCode uses its provider-owned inbox during execution when settings are unchanged.
 Those entries restore by message ID and support removal and admission/removal retry.
+**Send now** sends the draft or a selected local message ahead of queued work.
+It steers the current Codex or OpenCode turn when possible. If steering is
+unavailable, Caelum interrupts the turn and starts a new one with that message.
+The rest of a paused queue stays paused.
 **Stop** or Escape interrupts the active turn and pauses its queue. An expanded
 queue with focus, dropdowns, dialogs, mentions, focused code selections and
 search surfaces consume Escape before it reaches session cancellation.

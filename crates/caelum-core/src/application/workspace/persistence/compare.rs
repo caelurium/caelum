@@ -253,7 +253,7 @@ impl Session {
             && self.attachments == *attachments
             && self.failed_prompt == *failed_prompt
             && self.restorable_prompt() == pending_submission.as_ref()
-            && self.queue == *queue
+            && self.restorable_queue().eq(queue)
             && self.auto_resume() == *auto_resume
             && self.inbox.matches_saved(inbox)
             && self.archived() == *archived

@@ -17,7 +17,17 @@ pub(crate) struct Stop {
 
 pub(crate) struct SendNow {
     pub index: usize,
-    pub working: bool,
+    pub help: &'static str,
+}
+
+pub(crate) fn send_now_help(session: &caelum_core::application::Session) -> &'static str {
+    if session.can_steer() {
+        "Steer current turn now"
+    } else if session.working() {
+        "Stop current turn and send now"
+    } else {
+        "Send now ahead of queued messages"
+    }
 }
 
 pub(crate) fn actions() -> El {
@@ -65,11 +75,7 @@ pub(crate) fn controls(
                 .build_composer_tool(k)
                 .key(format!("{prefix}send-now"))
                 .label("Send now")
-                .help(if now.working {
-                    "Stop current turn and send now"
-                } else {
-                    "Send now ahead of queued messages"
-                })
+                .help(now.help)
         }))
         .children(submit.map(|mode| {
             let queued = matches!(mode, Submit::Queue);

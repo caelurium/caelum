@@ -405,71 +405,489 @@ fn cancellation_waits_for_admission_and_failures_remain_retryable() {
     assert!(workspace.sessions[other].can_send());
 }
 
-#[test]
-fn send_now_cancels_active_turn_and_dispatches_ahead_of_queued_work() {
-    let mut app = Workspace::default();
-    let sc = scope(Provider::Codex, "/a");
-    let index = started(&mut app, sc.clone(), "thread");
-    assert!(app.send(index, "later".into()));
-    assert!(app.commands().is_empty());
-
-    assert!(app.send_now(index, "urgent".into()));
-    assert!(!app.sessions[index].queue_paused());
-    assert_eq!(app.sessions[index].queue.len(), 2);
-    assert_eq!(app.sessions[index].queue[0].text, "urgent");
-    assert_eq!(app.sessions[index].queue[1].text, "later");
-
-    let (cancel, cmd) = app.commands().pop().unwrap();
-    assert!(matches!(cmd, Command::Cancel(_)));
-    app.apply(Event::Completed(cancel, Ok(Reply::Done)));
-    let (resume, _) = app
-        .commands()
-        .into_iter()
-        .find(|(_, c)| matches!(c, Command::Resume(_)))
-        .unwrap();
-    app.apply(Event::Completed(
-        resume,
-        Ok(Reply::Session(summary(sc, "thread"))),
-    ));
-    let (history, _) = app.commands().pop().unwrap();
-    app.apply(Event::Completed(history, Ok(page(vec![], false))));
-    assert!(
-        matches!(app.commands().as_slice(), [(_, Command::Send(_, prompt, ..))] if prompt == "urgent")
-    );
-    assert_eq!(app.sessions[index].queue.len(), 1);
-    assert_eq!(app.sessions[index].queue[0].text, "later");
+fn opencode(method: &str, mut data: serde_json::Value) -> Event {
+    data["sessionID"] = "ses_test".into();
+    Event::OpenCode(OpenCodeEvent {
+        project_path: "/a".into(),
+        event_type: method.into(),
+        data,
+        id: None,
+        created: None,
+        location: None,
+    })
 }
 
 #[test]
-fn send_queued_now_promotes_item_and_dispatches_after_interrupt_or_pause() {
+fn send_now_steers_the_started_codex_turn_and_adopts_its_user_echo() {
+    let mut app = Workspace::default();
+    let i = started(&mut app, scope(Provider::Codex, "/a"), "thread");
+    app.apply(codex(
+        "/a",
+        "thread",
+        "turn/started",
+        json!({"turn":{"id":"active"}}),
+    ));
+    app.apply(codex(
+        "/a",
+        "thread",
+        "item/agentMessage/delta",
+        json!({"itemId":"answer","delta":"Working"}),
+    ));
+    let start = app.sessions[i].conversation.turn_started_at();
+    assert!(app.send(i, "later".into()));
+    app.sessions[i].draft = "urgent".into();
+    assert!(app.send_now(i, "urgent".into()));
+    let commands = app.commands();
+    let [(request, Command::Steer(key, text, Steering::Codex { expected_turn_id }))] =
+        commands.as_slice()
+    else {
+        panic!("expected just turn/steer: {commands:?}");
+    };
+    assert_eq!(key.id, "thread");
+    assert_eq!(expected_turn_id, "active");
+    assert_eq!(text, "urgent");
+    let s = &app.sessions[i];
+    assert!(s.draft.is_empty() && s.working() && !s.stopping());
+    assert_eq!(s.queue.len(), 1);
+    assert_eq!(s.queue[0].text, "later");
+    assert_eq!(s.conversation.turn_started_at(), start);
+    assert!(s.conversation.entries[2].optimistic());
+    assert!(presentation::steering(&s.conversation.entries, 2));
+    assert_eq!(
+        app.snapshot().sessions[i]
+            .pending_submission
+            .as_ref()
+            .unwrap()
+            .text,
+        "urgent"
+    );
+
+    let item = json!({"turnId":"active","item":{"id":"follow","type":"userMessage","content":[{"type":"text","text":"urgent"}]}});
+    app.apply(codex("/a", "thread", "item/started", item.clone()));
+    app.apply(Event::Completed(*request, Ok(Reply::Done)));
+    app.apply(codex("/a", "thread", "item/completed", item));
+    app.apply(codex(
+        "/a",
+        "thread",
+        "item/agentMessage/delta",
+        json!({"itemId":"answer","delta":" still"}),
+    ));
+    let s = &app.sessions[i];
+    assert!(s.working() && !s.stopping() && !s.submitting());
+    assert_eq!(s.conversation.entries.len(), 3);
+    assert_eq!(s.conversation.entries[1].text, "Working still");
+    assert!(!s.conversation.entries[2].optimistic());
+    assert_eq!(s.conversation.entries[2].metadata["turnId"], "active");
+    assert!(presentation::steering(&s.conversation.entries, 2));
+    assert_eq!(
+        presentation::turn_start(&s.conversation.entries, 3),
+        Some(0)
+    );
+    // Item completion also invalidates the checkout.
+    assert!(app
+        .commands()
+        .iter()
+        .all(|(_, c)| matches!(c, Command::Task(_))));
+}
+
+#[test]
+fn codex_resume_recovers_only_the_current_in_progress_turn_for_steering() {
     let mut app = Workspace::default();
     let sc = scope(Provider::Codex, "/a");
-    let index = started(&mut app, sc.clone(), "thread");
-    assert!(app.send(index, "first".into()));
-    assert!(app.send(index, "second".into()));
-    assert!(app.commands().is_empty());
-
-    // While working, send_queued_now promotes item 1 and cancels without pausing the queue.
-    assert!(app.send_queued_now(index, 1));
-    assert!(!app.sessions[index].queue_paused());
-    assert_eq!(app.sessions[index].queue[0].text, "second");
-    let (cancel, cmd) = app.commands().pop().unwrap();
-    assert!(matches!(cmd, Command::Cancel(_)));
-    app.apply(Event::Completed(cancel, Ok(Reply::Done)));
-    let (resume, _) = app
-        .commands()
-        .into_iter()
-        .find(|(_, c)| matches!(c, Command::Resume(_)))
-        .unwrap();
+    let i = app.new_session(sc.clone());
+    app.sessions[i].remote_id = Some("thread".into());
+    app.sessions[i].invalidate_history();
+    app.refresh(i);
+    let (r, _) = app.commands().pop().unwrap();
+    let Reply::History(history) = page(
+        vec![json!({"status":"inProgress","id":"live","items":[]})],
+        true,
+    ) else {
+        unreachable!()
+    };
     app.apply(Event::Completed(
-        resume,
-        Ok(Reply::Session(summary(sc, "thread"))),
+        r,
+        Ok(Reply::Resumed(summary(sc, "thread"), history)),
     ));
-    let (history, _) = app.commands().pop().unwrap();
-    app.apply(Event::Completed(history, Ok(page(vec![], false))));
-    assert!(
-        matches!(app.commands().as_slice(), [(_, Command::Send(_, prompt, ..))] if prompt == "second")
+    assert!(app.sessions[i].can_steer());
+    assert!(app.send_now(i, "more".into()));
+    assert!(matches!(app.commands().as_slice(),
+        [(_, Command::Steer(_, _, Steering::Codex { expected_turn_id }))] if expected_turn_id == "live"));
+    app.apply(codex(
+        "/a",
+        "thread",
+        "turn/completed",
+        json!({"turn":{"id":"live","status":"completed"}}),
+    ));
+    assert!(!app.sessions[i].can_steer());
+}
+
+#[test]
+fn opencode_send_now_bypasses_inbox_and_reconciles_the_steer_without_a_queue_row() {
+    use crate::templates::{Catalog, Target, Template};
+    let mut app = Workspace::default();
+    let sc = scope(Provider::OpenCode, "/a");
+    let i = started(&mut app, sc.clone(), "ses_test");
+    assert!(app.send(i, "ordinary".into()));
+    let (enqueue, Command::Enqueue(_, queued, ..)) = app.commands().pop().unwrap() else {
+        panic!()
+    };
+    app.apply(Event::Completed(enqueue, Ok(Reply::Done)));
+    app.refresh_inbox(i);
+    let (snapshot, _) = app.commands().pop().unwrap();
+    app.skills.insert(
+        sc,
+        Ok(vec![crate::opencode::Skill {
+            id: "review".into(),
+            name: "Review".into(),
+            description: String::new(),
+        }]),
     );
-    assert_eq!(app.sessions[index].queue.len(), 1);
-    assert_eq!(app.sessions[index].queue[0].text, "first");
+    app.templates = Catalog::Ready {
+        target: Target::Checkout("/a".into()),
+        items: vec![Template::parse("explain".into(), "Now $1".into()).unwrap()],
+    };
+    app.attach(
+        i,
+        Attachment::new("notes.md".into(), "note".into(), None, false),
+    );
+    app.sessions[i].draft = "/explain $review".into();
+    assert!(app.send_now(i, "/explain $review".into()));
+    let commands = app.commands();
+    let [(r, Command::Steer(key, text, Steering::OpenCode { message_id, skills }))] =
+        commands.as_slice()
+    else {
+        panic!("expected just OpenCode steering: {commands:?}")
+    };
+    assert_eq!(key.id, "ses_test");
+    assert_eq!(skills, &["review"]);
+    let (expanded, files) = split_context(text);
+    assert_eq!(expanded, "Now $review");
+    assert_eq!(files[0].content, "note");
+    let s = &app.sessions[i];
+    assert!(s.draft.is_empty() && s.attachments.is_empty());
+    assert!(s.queue.is_empty() && !s.stopping());
+    assert_eq!(s.inbox.items.len(), 1);
+    assert_ne!(message_id, &queued);
+    assert!(s.conversation.entries[1].optimistic());
+    assert_eq!(
+        s.conversation.entries[1].id,
+        format!("opencode-{message_id}")
+    );
+    assert!(presentation::steering(&s.conversation.entries, 1));
+
+    let receipt =
+        json!({"id":message_id,"type":"user","delivery":"steer","payload":{"text":expanded}});
+    app.apply(Event::Completed(
+        snapshot,
+        Ok(Reply::Inbox(vec![
+            json!({"id":queued,"type":"user","delivery":"queue","payload":{"text":"ordinary"}}),
+            receipt.clone(),
+        ])),
+    ));
+    app.apply(opencode(
+        "session.inbox.enqueued",
+        json!({"inboxID":message_id,"item":receipt}),
+    ));
+    assert_eq!(app.sessions[i].inbox.items.len(), 1);
+    app.apply(opencode(
+        "session.inbox.delivered",
+        json!({"inboxID":message_id}),
+    ));
+    // Delivery can beat a lost HTTP response; never interrupt or deliver it twice.
+    app.apply(Event::Completed(*r, Err("response lost".into())));
+    let s = &app.sessions[i];
+    assert!(s.working() && !s.stopping() && s.queue.is_empty());
+    assert_eq!(s.inbox.items[0].id, queued);
+    assert_eq!(s.conversation.entries.len(), 2);
+    assert!(!s.conversation.entries[1].optimistic());
+    assert_eq!(&s.conversation.entries[1].text, text);
+    assert!(presentation::steering(&s.conversation.entries, 1));
+    assert!(app.commands().is_empty());
+}
+
+#[test]
+fn send_queued_now_steers_the_selected_snapshot_even_with_provider_work_pending() {
+    let mut app = Workspace::default();
+    let i = started(&mut app, scope(Provider::OpenCode, "/a"), "ses_test");
+    assert!(app.send(i, "inbox".into()));
+    app.commands();
+    app.sessions[i].pause_queue();
+    assert!(app.send(i, "first".into()));
+    app.attach(
+        i,
+        Attachment::new("note".into(), "captured".into(), None, false),
+    );
+    assert!(app.send(i, "second".into()));
+    app.sessions[i].queue[1].skills.push("saved".into());
+    app.sessions[i].draft = "independent".into();
+    assert!(app.send_queued_now(i, 1));
+    let (request, Command::Steer(_, text, Steering::OpenCode { skills, .. })) =
+        app.commands().pop().unwrap()
+    else {
+        panic!()
+    };
+    assert_eq!(skills, ["saved"]);
+    assert_eq!(split_context(&text).0, "second");
+    assert_eq!(split_context(&text).1[0].content, "captured");
+    app.apply(Event::Completed(request, Ok(Reply::Done)));
+    let s = &app.sessions[i];
+    assert_eq!(s.draft, "independent");
+    assert_eq!(s.inbox.items.len(), 1);
+    assert!(s.queue_paused() && s.working() && !s.stopping());
+    assert_eq!(s.queue.len(), 1);
+    assert_eq!(s.queue[0].text, "first");
+    assert_eq!(s.conversation.entries.last().unwrap().text, text);
+    assert!(app.commands().is_empty());
+}
+
+#[test]
+fn idle_send_now_dispatches_only_the_selected_work_despite_pause_inbox_and_refresh() {
+    for queued in [false, true] {
+        let mut app = Workspace::default();
+        let i = started(&mut app, scope(Provider::OpenCode, "/a"), "ses_test");
+        assert!(app.send(i, "inbox".into()));
+        app.commands();
+        app.sessions[i].pause_queue();
+        assert!(app.send(i, "later".into()));
+        if queued {
+            assert!(app.send(i, "urgent".into()));
+        }
+        app.sessions[i].conversation.settle();
+        app.refresh(i);
+        let (stale, _) = app.commands().pop().unwrap();
+        app.refresh_inbox(i);
+        app.commands();
+        app.sessions[i].error = Some("old failure".into());
+        assert!(if queued {
+            app.send_queued_now(i, 1)
+        } else {
+            app.send_now(i, "urgent".into())
+        });
+        assert!(
+            matches!(app.commands().as_slice(), [(_, Command::Send(_, text, ..))] if text == "urgent")
+        );
+        app.apply(Event::Completed(stale, Err("stale read".into())));
+        let s = &app.sessions[i];
+        assert!(s.working() && !s.loading() && s.error.is_none());
+        assert_eq!(s.queue.len(), 1);
+        assert_eq!(s.queue[0].text, "later");
+        assert!(s.queue_paused());
+        assert_eq!(s.inbox.items.len(), 1);
+        assert!(app.commands().is_empty());
+    }
+}
+
+#[test]
+fn unavailable_steering_interrupts_then_sends_before_refresh_or_queue_advancement() {
+    for provider in [Provider::Antigravity, Provider::Codex] {
+        let mut app = Workspace::default();
+        let i = started(&mut app, scope(provider, "/a"), "thread");
+        assert!(app.send(i, "later".into()));
+        assert!(app.send(i, "urgent".into()));
+        assert!(!app.sessions[i].can_steer());
+        assert!(app.send_queued_now(i, 1));
+        assert_eq!(app.sessions[i].queue.len(), 1);
+        let (cancel, Command::Cancel(_)) = app.commands().pop().unwrap() else {
+            panic!()
+        };
+        assert!(app.sessions[i].stopping());
+        app.refresh(i);
+        let (stale, _) = app.commands().pop().unwrap();
+        if provider == Provider::Codex {
+            app.apply(codex(
+                "/a",
+                "thread",
+                "turn/completed",
+                json!({"turn":{"status":"interrupted"}}),
+            ));
+        } else {
+            app.apply(Event::Antigravity(caelum_protocol::AntigravityEvent {
+                project_path: "/a".into(),
+                session_id: Some("thread".into()),
+                method: "antigravity/turnCompleted".into(),
+                params: json!({"stopReason":"cancelled"}),
+            }));
+        }
+        assert!(!app
+            .commands()
+            .iter()
+            .any(|(_, c)| matches!(c, Command::Send(..))));
+        let stopped = if provider == Provider::Codex {
+            Err("no active turn".into())
+        } else {
+            Ok(Reply::Done)
+        };
+        app.apply(Event::Completed(cancel, stopped));
+        assert!(
+            matches!(app.commands().as_slice(), [(_, Command::Send(_, text, ..))] if text == "urgent")
+        );
+        app.apply(Event::Completed(stale, Err("stale".into())));
+        let s = &app.sessions[i];
+        assert!(s.working() && !s.queue_paused() && !s.stopping() && !s.loading());
+        assert_eq!(s.queue[0].text, "later");
+        assert!(s.error.is_none());
+    }
+}
+
+#[test]
+fn rejected_steering_falls_back_once_without_losing_the_original_user_entry() {
+    for provider in [Provider::Codex, Provider::OpenCode] {
+        let mut app = Workspace::default();
+        let i = started(&mut app, scope(provider, "/a"), "ses_test");
+        if provider == Provider::Codex {
+            app.apply(codex(
+                "/a",
+                "ses_test",
+                "turn/started",
+                json!({"turn":{"id":"active"}}),
+            ));
+        } else {
+            assert!(app.send(i, "inbox".into()));
+            app.refresh_inbox(i);
+            app.commands();
+        }
+        assert!(app.send_now(i, "urgent".into()));
+        let (steer, Command::Steer(_, _, target)) = app.commands().pop().unwrap() else {
+            panic!()
+        };
+        app.apply(Event::Completed(steer, Err("unsupported method".into())));
+        let s = &app.sessions[i];
+        assert!(s.queue.is_empty() && s.stopping());
+        assert_eq!(s.conversation.entries.len(), 1);
+        assert_eq!(s.conversation.entries[0].text, "Hello");
+        let (cancel, Command::Cancel(_)) = app.commands().pop().unwrap() else {
+            panic!()
+        };
+        if provider == Provider::OpenCode {
+            app.apply(opencode("session.execution.interrupted", json!({})));
+            assert_eq!(app.sessions[i].inbox.items.len(), 1);
+            app.commands();
+        }
+        app.apply(Event::Completed(cancel, Ok(Reply::Done)));
+        let commands = app.commands();
+        let [(_, Command::Send(_, text, _, _, id, _))] = commands.as_slice() else {
+            panic!("expected immediate fallback, got {commands:?}");
+        };
+        assert_eq!(text, "urgent");
+        if let Steering::OpenCode { message_id, .. } = target {
+            assert_eq!(id.as_ref(), Some(&message_id));
+        }
+        let s = &app.sessions[i];
+        assert!(s.working() && s.queue.is_empty() && !s.stopping());
+        assert_eq!(s.conversation.entries.len(), 2);
+        assert!(!presentation::steering(&s.conversation.entries, 1));
+    }
+}
+
+#[test]
+fn failed_interrupt_recovers_the_priority_prompt_without_overwriting_a_new_draft() {
+    let mut app = Workspace::default();
+    let i = started(&mut app, scope(Provider::Codex, "/a"), "thread");
+    assert!(app.send_now(i, "urgent".into()));
+    let (cancel, Command::Cancel(_)) = app.commands().pop().unwrap() else {
+        panic!()
+    };
+    app.sessions[i].draft = "new draft".into();
+    app.apply(Event::Completed(cancel, Err("cannot stop".into())));
+    let s = &app.sessions[i];
+    assert_eq!(s.failed_prompt.as_deref(), Some("urgent"));
+    assert_eq!(s.draft, "new draft");
+    assert!(s.working() && !s.stopping() && s.queue.is_empty());
+    assert!(app.commands().is_empty());
+}
+
+#[test]
+fn opencode_send_now_cannot_overtake_the_initial_prompt_during_admission() {
+    let mut app = Workspace::default();
+    let sc = scope(Provider::OpenCode, "/a");
+    let i = app.new_session(sc.clone());
+    assert!(app.send(i, "first".into()));
+    let (create, Command::Start(..)) = app.commands().pop().unwrap() else {
+        panic!()
+    };
+    app.apply(Event::Completed(
+        create,
+        Ok(Reply::Session(summary(sc, "ses_test"))),
+    ));
+    let (admit, Command::Send(_, first, ..)) = app.commands().pop().unwrap() else {
+        panic!()
+    };
+    assert_eq!(first, "first");
+    assert!(app.send_now(i, "follow up".into()));
+    assert!(!app.send_now(i, "another".into()));
+    assert!(app.commands().is_empty() && app.sessions[i].queue.is_empty());
+    let saved = &app.snapshot().sessions[i];
+    assert_eq!(saved.pending_submission.as_ref().unwrap().text, "first");
+    assert_eq!(saved.queue[0].text, "follow up");
+
+    app.apply(Event::Completed(admit, Ok(Reply::Done)));
+    assert!(
+        matches!(app.commands().as_slice(), [(_, Command::Steer(_, text, ..))] if text == "follow up")
+    );
+    assert!(app.sessions[i].queue.is_empty() && !app.sessions[i].stopping());
+}
+
+#[test]
+fn rejected_steer_after_turn_completion_sends_directly_before_ordinary_work() {
+    let mut app = Workspace::default();
+    let i = started(&mut app, scope(Provider::Codex, "/a"), "thread");
+    app.apply(codex(
+        "/a",
+        "thread",
+        "turn/started",
+        json!({"turn":{"id":"live"}}),
+    ));
+    assert!(app.send(i, "later".into()));
+    assert!(app.send(i, "selected".into()));
+    assert!(app.send_queued_now(i, 1));
+    let (steer, Command::Steer(_, text, ..)) = app.commands().pop().unwrap() else {
+        panic!()
+    };
+    assert_eq!(text, "selected");
+    app.apply(codex(
+        "/a",
+        "thread",
+        "turn/completed",
+        json!({"turn":{"id":"live","status":"completed"}}),
+    ));
+    assert!(!app
+        .commands()
+        .iter()
+        .any(|(_, c)| matches!(c, Command::Send(..) | Command::Cancel(_))));
+    app.apply(Event::Completed(steer, Err("no active turn".into())));
+    assert!(
+        matches!(app.commands().as_slice(), [(_, Command::Send(_, text, ..))] if text == "selected")
+    );
+    assert_eq!(app.sessions[i].queue.len(), 1);
+    assert_eq!(app.sessions[i].queue[0].text, "later");
+    assert_eq!(app.sessions[i].conversation.entries.len(), 2);
+    assert!(!presentation::steering(
+        &app.sessions[i].conversation.entries,
+        1
+    ));
+}
+
+#[test]
+fn stop_during_a_steer_prevents_a_rejected_prompt_from_starting_a_new_turn() {
+    let mut app = Workspace::default();
+    let i = started(&mut app, scope(Provider::OpenCode, "/a"), "ses_test");
+    assert!(app.send_now(i, "urgent".into()));
+    let (steer, Command::Steer(..)) = app.commands().pop().unwrap() else {
+        panic!()
+    };
+    app.cancel(i);
+    assert!(app.sessions[i].stopping() && app.sessions[i].queue_paused());
+    assert!(app.commands().is_empty());
+    app.apply(Event::Completed(steer, Err("unsupported".into())));
+    let (cancel, Command::Cancel(_)) = app.commands().pop().unwrap() else {
+        panic!()
+    };
+    app.apply(Event::Completed(cancel, Ok(Reply::Done)));
+    assert_eq!(app.sessions[i].failed_prompt.as_deref(), Some("urgent"));
+    assert!(!app.sessions[i].working() && app.sessions[i].queue.is_empty());
+    assert!(matches!(
+        app.commands().as_slice(),
+        [(_, Command::Resume(_))]
+    ));
 }

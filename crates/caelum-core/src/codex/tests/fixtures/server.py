@@ -128,9 +128,11 @@ for raw in sys.stdin:
             models[params['threadId']] = params['model']
         if params.get('effort'):
             efforts[params['threadId']] = params['effort']
-        if prompt == 'stop-before-history':
-            turn = {'id': 'turn-starting', 'status': 'inProgress'}
+        if prompt in ('stop-before-history', 'stay-active'):
+            turn = {'id': 'turn-starting' if prompt == 'stop-before-history' else 'turn-active', 'status': 'inProgress'}
             active_turns[params['threadId']] = turn
+            if prompt == 'stay-active':
+                print(json.dumps({'method': 'turn/started', 'params': {'threadId': params['threadId'], 'turn': turn}}), flush=True)
             print(json.dumps({'id': request_id, 'result': {'turn': turn}}), flush=True)
             continue
         if prompt == 'request-approval':
@@ -153,6 +155,16 @@ for raw in sys.stdin:
         print(json.dumps({'method': 'item/agentMessage/delta', 'params': {'threadId': params['threadId'], 'itemId': 'item-1', 'delta': 'Hello from Codex'}}), flush=True)
         print(json.dumps({'method': 'turn/completed', 'params': {'turn': {'id': 'turn-1', 'status': 'completed'}}}), flush=True)
         result = {'turn': {'id': 'turn-1', 'status': 'inProgress'}}
+    elif method == 'turn/steer':
+        turn = active_turns.get(params['threadId'])
+        if not turn or params.get('expectedTurnId') != turn['id']:
+            print(json.dumps({'id': request_id, 'error': {'code': -32602, 'message': 'Active turn changed'}}), flush=True)
+            continue
+        with open('steer-request.json', 'w') as request:
+            json.dump(params, request)
+        item = {'type': 'userMessage', 'id': 'steered', 'content': params['input']}
+        print(json.dumps({'method': 'item/completed', 'params': {'threadId': params['threadId'], 'turnId': turn['id'], 'item': item}}), flush=True)
+        result = {'turnId': turn['id']}
     elif method == 'turn/interrupt':
         turn = active_turns.get(params['threadId'])
         expected = '' if turn and turn['id'] == 'turn-starting' else turn and turn['id']
