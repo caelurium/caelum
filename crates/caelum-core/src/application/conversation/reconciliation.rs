@@ -2,7 +2,7 @@
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 
 use super::super::{AttachmentKind, Provider};
-use super::{Conversation, Entry, EntryKind};
+use super::{entry::AcpPrefix, Conversation, Entry, EntryKind};
 
 pub(super) fn put_single(conversation: &mut Conversation, entry: Entry) {
     if entry.kind() != EntryKind::User
@@ -65,6 +65,8 @@ fn merge(
     let ids: HashSet<_> = history.iter().map(|entry| entry.id.as_str()).collect();
     let optimistic = if older || !live.iter().any(needs_adoption) {
         BTreeMap::new()
+    } else if provider == Some(Provider::Antigravity) {
+        acp_user_adoptions(&mut live, &history)
     } else {
         adoptions(&live, &history)
     };
@@ -120,19 +122,20 @@ fn merge(
             after.push(entry);
         }
     }
-    for (index, mut snapshot) in history.into_iter().enumerate() {
-        if let Some(adopted) = optimistic_context.remove(&index) {
-            for optimistic in &adopted {
-                preserve_optimistic_context(&mut snapshot, optimistic);
-            }
-        }
-        let entry = match existing
+    for (index, snapshot) in history.into_iter().enumerate() {
+        let mut entry = match existing
             .remove(&snapshot.id)
             .or_else(|| acp_existing.remove(&index))
         {
             Some(current) => merge_entry(snapshot, current),
             None => snapshot_entry(snapshot),
         };
+        // Keep the raw replay in entry.history, separate from local attachments.
+        if let Some(adopted) = optimistic_context.remove(&index) {
+            for optimistic in &adopted {
+                preserve_context(&mut entry, optimistic);
+            }
+        }
         before.push(entry);
         if let Some(extras) = turn_extras.remove(&index) {
             before.extend(extras);
@@ -145,6 +148,12 @@ fn merge(
 
 fn is_acp_live(entry: &Entry) -> bool {
     entry.previous_thread.is_none() && entry.id.starts_with("acp-live-")
+}
+
+fn is_acp_user(entry: &Entry) -> bool {
+    entry.previous_thread.is_none()
+        && entry.kind() == EntryKind::User
+        && entry.id.starts_with("acp-user-")
 }
 
 fn is_acp_replay(entry: &Entry) -> bool {
@@ -306,7 +315,6 @@ fn adoptions(live: &[Entry], history: &[Entry]) -> BTreeMap<usize, usize> {
         .collect();
     let mut matches = BTreeMap::new();
     let mut end = history.len();
-    let mut merged_acp: Option<(usize, usize)> = None;
 
     for (index, entry) in live
         .iter()
@@ -314,13 +322,6 @@ fn adoptions(live: &[Entry], history: &[Entry]) -> BTreeMap<usize, usize> {
         .rev()
         .filter(|(_, e)| needs_adoption(e))
     {
-        if let Some((history_index, byte_end)) = merged_acp {
-            if let Some(pos) = acp_merged_match(&history[history_index], entry, byte_end) {
-                matches.insert(index, history_index);
-                merged_acp = Some((history_index, pos));
-                continue;
-            }
-        }
         if let Some(history_index) = history[..end].iter().rposition(|snapshot| {
             positions
                 .get(snapshot.id.as_str())
@@ -329,38 +330,79 @@ fn adoptions(live: &[Entry], history: &[Entry]) -> BTreeMap<usize, usize> {
         }) {
             matches.insert(index, history_index);
             end = history_index;
-            merged_acp = None;
-            continue;
-        }
-        if let Some((history_index, pos)) =
-            history[..end]
-                .iter()
-                .enumerate()
-                .rev()
-                .find_map(|(history_index, snapshot)| {
-                    positions
-                        .get(snapshot.id.as_str())
-                        .is_none_or(|&known| known >= index)
-                        .then(|| acp_merged_match(snapshot, entry, snapshot.text.len()))
-                        .flatten()
-                        .map(|pos| (history_index, pos))
-                })
-        {
-            matches.insert(index, history_index);
-            end = history_index;
-            merged_acp = Some((history_index, pos));
         }
     }
     matches
 }
 
-fn acp_merged_match(history: &Entry, optimistic: &Entry, byte_end: usize) -> Option<usize> {
-    if history.kind() != EntryKind::User
-        || optimistic.kind() != EntryKind::User
-        || !history.id.starts_with("acp-user-")
-        || history.started_at.is_some()
-        || !history.media.is_empty()
-    {
+/// ACP replays the whole session and can append to the last user row. Remember
+/// what was visible at send time: after a missed adoption the live row itself
+/// may already contain the new text.
+pub(super) fn acp_prefix(live: &[Entry]) -> Option<AcpPrefix> {
+    let mut users = live.iter().filter(|e| is_acp_user(e));
+    let last = users.next_back()?;
+    let text = if last.history.is_empty() {
+        super::super::split_context(&last.text).0
+    } else {
+        &last.history
+    };
+    Some(AcpPrefix {
+        user: users.count(),
+        text: text.trim().to_owned(),
+    })
+}
+
+fn acp_user_adoptions(live: &mut [Entry], history: &[Entry]) -> BTreeMap<usize, usize> {
+    let users: Vec<_> = history
+        .iter()
+        .enumerate()
+        .filter(|(_, e)| is_acp_user(e))
+        .collect();
+    let mut matches = BTreeMap::new();
+    // Consume bytes in send order so a partial replay of two identical
+    // submissions confirms the first one, even across multiple refreshes.
+    let mut consumed = None;
+    for index in 0..live.len() {
+        if !needs_adoption(&live[index]) {
+            continue;
+        }
+        if let Some((user, text)) = consumed {
+            live[index].advance_acp_prefix(user, text);
+        }
+        let entry = &live[index];
+        let seen = entry.acp_prefix();
+        let first = seen.map_or(0, |p| p.user);
+        for (user, &(history_index, snapshot)) in users.iter().enumerate().skip(first) {
+            let start = if let Some(prefix) = seen.filter(|p| p.user == user) {
+                let Some(added) = snapshot.text.trim_start().strip_prefix(&prefix.text) else {
+                    continue;
+                };
+                snapshot.text.len() - added.len()
+            } else {
+                0
+            };
+            let end = if start == 0 && optimistic_matches(snapshot, entry) {
+                // Without a send-time prefix, an already-known whole row
+                // is ambiguous. Only a merged row can repair a stranded send.
+                if seen.is_none() && live[..index].iter().any(|e| e.id == snapshot.id) {
+                    continue;
+                }
+                snapshot.text.len()
+            } else if let Some(end) = acp_merged_match(snapshot, entry, start) {
+                end
+            } else {
+                continue;
+            };
+            matches.insert(index, history_index);
+            consumed = Some((user, snapshot.text[..end].trim()));
+            break;
+        }
+    }
+    matches
+}
+
+fn acp_merged_match(history: &Entry, optimistic: &Entry, start: usize) -> Option<usize> {
+    if start >= history.text.len() || history.started_at.is_some() || !history.media.is_empty() {
         return None;
     }
     let (history_text, history_attachments) = super::super::split_context(&history.text);
@@ -369,11 +411,11 @@ fn acp_merged_match(history: &Entry, optimistic: &Entry, byte_end: usize) -> Opt
     }
     let (optimistic_text, _) = super::super::split_context(&optimistic.text);
     let needle = optimistic_text.trim();
-    if needle.is_empty() {
+    if needle.is_empty() || needle == history_text.trim() {
         return None;
     }
-    let limit = byte_end.min(history_text.len());
-    history_text[..limit].rfind(needle)
+    let pos = history_text.get(start..)?.find(needle)?;
+    Some(start + pos + needle.len())
 }
 
 fn optimistic_matches(history: &Entry, optimistic: &Entry) -> bool {
@@ -390,13 +432,14 @@ fn optimistic_matches(history: &Entry, optimistic: &Entry) -> bool {
     }
     let (history_text, history_attachments) = super::super::split_context(&history.text);
     let (optimistic_text, attachments) = super::super::split_context(&optimistic.text);
-    let text_only_acp_replay = history.id.starts_with("acp-user-")
+    let text_only_acp_replay = is_acp_user(history)
         && history.started_at.is_none()
         && history_attachments.is_empty()
         && history.media.is_empty();
-    let text_matches = history_text == optimistic_text
-        || (text_only_acp_replay && history_text.trim() == optimistic_text.trim());
-    if !text_matches
+    if text_only_acp_replay && history_text.trim() == optimistic_text.trim() {
+        return true;
+    }
+    if history_text != optimistic_text
         || !attachments
             .iter()
             .any(|attachment| attachment.kind == AttachmentKind::Image)
@@ -421,17 +464,19 @@ fn optimistic_matches(history: &Entry, optimistic: &Entry) -> bool {
     recent
         || ((history.started_at.is_none() || optimistic.metadata["steering"] == true)
             && image_matches)
-        || text_only_acp_replay
 }
 
-fn preserve_optimistic_context(history: &mut Entry, optimistic: &Entry) {
-    if optimistic.metadata["steering"] == true {
+fn preserve_context(history: &mut Entry, source: &Entry) {
+    if source.metadata["steering"] == true {
         super::set_metadata(history, "steering", true);
-        history.started_at = optimistic.started_at;
+        history.started_at = source.started_at;
+    }
+    let (_, context) = super::super::split_context(&source.text);
+    if context.is_empty() {
+        return;
     }
     let (history_text, mut attachments) = super::super::split_context(&history.text);
-    let (_, optimistic_attachments) = super::super::split_context(&optimistic.text);
-    for attachment in optimistic_attachments {
+    for attachment in context {
         if attachments.iter().any(|existing| {
             existing.id == attachment.id
                 || (existing.kind == AttachmentKind::Image
@@ -528,6 +573,21 @@ fn merge_entry(mut snapshot: Entry, mut current: Entry) -> Entry {
             merge_missing_metadata(&mut snapshot.metadata, &current.metadata);
         } else {
             overlay_metadata(&mut snapshot.metadata, &current.metadata);
+        }
+        if is_acp_user(&current) && current.text != current.history {
+            // ACP omits submitted images. Reuse the enriched text on unchanged
+            // replays and carry its attachments forward only on prefix growth.
+            let mut entry = snapshot_entry(snapshot);
+            if entry.history == current.history {
+                entry.text = current.text;
+            } else if entry
+                .history
+                .trim_start()
+                .starts_with(current.history.trim())
+            {
+                preserve_context(&mut entry, &current);
+            }
+            return entry;
         }
         if snapshot.kind() == EntryKind::User && current.optimistic() && snapshot.media.is_empty() {
             // An inbox receipt confirms the ID, but may omit or resize the
