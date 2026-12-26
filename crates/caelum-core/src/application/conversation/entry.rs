@@ -13,10 +13,18 @@ pub enum EntryKind {
     Status,
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 enum User {
-    Optimistic,
+    Optimistic(Option<AcpPrefix>),
     Confirmed,
+}
+
+/// Already replayed user text, identified by user ordinal because non-user
+/// chunks can renumber the synthetic ACP IDs.
+#[derive(Debug, Clone)]
+pub(super) struct AcpPrefix {
+    pub(super) user: usize,
+    pub(super) text: String,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -139,7 +147,28 @@ impl Entry {
     }
 
     pub fn optimistic(&self) -> bool {
-        self.previous_thread.is_none() && matches!(self.state, State::User(User::Optimistic))
+        self.previous_thread.is_none() && matches!(self.state, State::User(User::Optimistic(_)))
+    }
+
+    pub(super) fn acp_prefix(&self) -> Option<&AcpPrefix> {
+        match &self.state {
+            State::User(User::Optimistic(prefix)) => prefix.as_ref(),
+            _ => None,
+        }
+    }
+
+    pub(super) fn advance_acp_prefix(&mut self, user: usize, text: &str) {
+        if let State::User(User::Optimistic(prefix)) = &mut self.state {
+            if prefix
+                .as_ref()
+                .is_none_or(|p| (p.user, p.text.len()) < (user, text.len()))
+            {
+                *prefix = Some(AcpPrefix {
+                    user,
+                    text: text.into(),
+                });
+            }
+        }
     }
 
     pub fn background(&self) -> bool {
@@ -156,9 +185,9 @@ impl Entry {
         self.state.progress().map_or("completed", Progress::label)
     }
 
-    pub(super) fn pending_user(id: String, text: String) -> Self {
+    pub(super) fn pending_user(id: String, text: String, prefix: Option<AcpPrefix>) -> Self {
         let mut entry = Self::new(id, EntryKind::User, text, true);
-        entry.state = State::User(User::Optimistic);
+        entry.state = State::User(User::Optimistic(prefix));
         entry
     }
 

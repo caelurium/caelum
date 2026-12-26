@@ -484,6 +484,176 @@ fn antigravity_merged_user_replay_adopts_all_optimistic_image_prompts_in_order()
 }
 
 #[test]
+fn antigravity_growing_user_replay_adopts_text_and_image_follow_ups() {
+    let first = "Check the open PRs ";
+    let second = "Sorry, I meant the ones for server reuse. ";
+    let images = [
+        Attachment::image("first.png".into(), b"\x89PNG\r\n\x1a\nfirst").unwrap(),
+        Attachment::image("second.png".into(), b"\x89PNG\r\n\x1a\nsecond").unwrap(),
+    ];
+    for (a, b) in [(&[][..], &[][..]), (&images[..1], &images[1..])] {
+        let mut conversation = Conversation::default();
+        conversation.optimistic(
+            "local-1".into(),
+            super::super::composer::with_context(first, a),
+        );
+        conversation.history(
+            Provider::Antigravity,
+            &[json!({"id":"acp-user-1","type":"user","text":first})],
+            false,
+        );
+        assert_eq!(conversation.entries.len(), 1);
+        assert_eq!(conversation.entries[0].id, "acp-user-1");
+
+        conversation.optimistic(
+            "local-2".into(),
+            super::super::composer::with_context(second, b),
+        );
+        let merged = format!("{first}{second}");
+        let replay = [
+            json!({"id":"acp-user-1","type":"user","text":merged}),
+            json!({"id":"acp-assistant-2","type":"assistant","text":"Resolved"}),
+        ];
+        for _ in 0..2 {
+            conversation.history(Provider::Antigravity, &replay, false);
+            let [user, reply] = conversation.entries.as_slice() else {
+                panic!("the follow-up should have joined the first prompt");
+            };
+            assert_eq!(user.id, "acp-user-1");
+            assert_eq!(reply.id, "acp-assistant-2");
+            let (text, attached) = split_context(&user.text);
+            assert_eq!(text, merged);
+            assert_eq!(attached, [a, b].concat());
+        }
+    }
+}
+
+#[test]
+fn antigravity_refresh_recovers_a_stranded_prompt_after_later_turns() {
+    let mut conversation = Conversation::default();
+    conversation.history(
+        Provider::Antigravity,
+        &[json!({"id":"acp-user-1","type":"user","text":"Check café"})],
+        false,
+    );
+    conversation.optimistic("local-2".into(), "Also check the tests ".into());
+    let replay = [
+        json!({"id":"acp-user-1","type":"user","text":"Check caféAlso check the tests"}),
+        json!({"id":"acp-assistant-2","type":"assistant","text":"Checked"}),
+        json!({"id":"acp-user-3","type":"user","text":"Ship it"}),
+        json!({"id":"acp-assistant-4","type":"assistant","text":"Shipped"}),
+    ];
+    // An initial load skips adoption, recreating the already-merged row
+    // and the stranded local at the bottom of the transcript.
+    conversation.history(Provider::Antigravity, &replay, true);
+    assert_eq!(
+        conversation.entries[0].text,
+        "Check caféAlso check the tests"
+    );
+    assert_eq!(conversation.entries.last().unwrap().id, "local-2");
+
+    conversation.history(Provider::Antigravity, &replay, false);
+    assert_eq!(conversation.entries.len(), replay.len());
+    assert!(conversation.entries.iter().all(|e| !e.optimistic()));
+    assert_eq!(conversation.entries.last().unwrap().id, "acp-assistant-4");
+}
+
+#[test]
+fn antigravity_trimmed_replay_adopts_a_text_only_prompt() {
+    let mut conversation = Conversation::default();
+    conversation.optimistic("local-1".into(), "  Run the tests \n".into());
+    conversation.history(
+        Provider::Antigravity,
+        &[json!({"id":"acp-user-1","type":"user","text":"Run the tests"})],
+        false,
+    );
+    assert_eq!(conversation.entries.len(), 1);
+    assert_eq!(conversation.entries[0].id, "acp-user-1");
+    assert_eq!(conversation.entries[0].text, "Run the tests");
+}
+
+#[test]
+fn antigravity_recovers_an_untracked_local_but_keeps_a_fresh_repeat() {
+    let mut conversation = Conversation::default();
+    conversation.optimistic("local-stranded".into(), "do it".into());
+    let replay = [
+        json!({"id":"acp-user-1","type":"user","text":"Check first.Then do it"}),
+        json!({"id":"acp-assistant-2","type":"assistant","text":"Done"}),
+        json!({"id":"acp-user-3","type":"user","text":"Ship it"}),
+        json!({"id":"acp-assistant-4","type":"assistant","text":"Shipped"}),
+    ];
+    conversation.history(Provider::Antigravity, &replay, true);
+    assert_eq!(conversation.entries.last().unwrap().id, "local-stranded");
+    conversation.optimistic("local-repeat".into(), "do it".into());
+    conversation.history(Provider::Antigravity, &replay, false);
+    assert_eq!(conversation.entries.len(), replay.len() + 1);
+    assert_eq!(conversation.entries.last().unwrap().id, "local-repeat");
+}
+
+#[test]
+fn antigravity_old_replay_cannot_claim_a_fresh_repeat_even_inside_a_merged_prompt() {
+    for previous in ["do it", "do it \n", "please do it", "do it twice"] {
+        let mut conversation = Conversation::default();
+        let mut replay = vec![
+            json!({"id":"acp-user-1","type":"user","text":previous}),
+            json!({"id":"acp-assistant-2","type":"assistant","text":"Done"}),
+        ];
+        conversation.history(Provider::Antigravity, &replay, false);
+        conversation.optimistic("local-repeat".into(), "do it".into());
+        for _ in 0..2 {
+            conversation.history(Provider::Antigravity, &replay, false);
+            assert_eq!(conversation.entries.len(), 3, "{previous}");
+            assert_eq!(conversation.entries[2].id, "local-repeat");
+            assert!(conversation.entries[2].optimistic());
+        }
+        replay.push(json!({"id":"acp-user-3","type":"user","text":"do it"}));
+        conversation.history(Provider::Antigravity, &replay, false);
+        assert_eq!(conversation.entries.len(), 3);
+        assert_eq!(conversation.entries[2].id, "acp-user-3");
+    }
+}
+
+#[test]
+fn antigravity_partial_replay_confirms_the_first_of_two_identical_sends() {
+    let mut conversation = Conversation::default();
+    let replay = |text: &str| [json!({"id":"acp-user-1","type":"user","text":text})];
+    conversation.history(Provider::Antigravity, &replay("Check first."), false);
+    conversation.optimistic("local-first".into(), "do it".into());
+    conversation.optimistic("local-repeat".into(), "do it".into());
+    for _ in 0..2 {
+        conversation.history(Provider::Antigravity, &replay("Check first.do it"), false);
+        assert_eq!(conversation.entries.len(), 2);
+        assert_eq!(conversation.entries[1].id, "local-repeat");
+    }
+    conversation.history(
+        Provider::Antigravity,
+        &replay("Check first.do itdo it"),
+        false,
+    );
+    assert_eq!(conversation.entries.len(), 1);
+    assert_eq!(conversation.entries[0].text, "Check first.do itdo it");
+}
+
+#[test]
+fn antigravity_only_new_bytes_of_a_growing_replay_can_claim_pending_prompts() {
+    let mut conversation = Conversation::default();
+    conversation.history(
+        Provider::Antigravity,
+        &[json!({"id":"acp-user-1","type":"user","text":"do it"})],
+        false,
+    );
+    conversation.optimistic("local-repeat".into(), "do it".into());
+    conversation.optimistic("local-next".into(), "then ship".into());
+    conversation.history(
+        Provider::Antigravity,
+        &[json!({"id":"acp-user-1","type":"user","text":"do itthen ship"})],
+        false,
+    );
+    assert_eq!(conversation.entries.len(), 2);
+    assert_eq!(conversation.entries[1].id, "local-repeat");
+}
+
+#[test]
 fn delayed_history_preserves_live_tool_output_snapshots() {
     let mut conversation = Conversation::default();
     let history = vec![json!({"id":"message","type":"assistant","content":[{

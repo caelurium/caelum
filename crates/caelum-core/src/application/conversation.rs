@@ -97,7 +97,8 @@ impl Conversation {
     }
 
     pub fn optimistic(&mut self, id: String, prompt: String) {
-        let mut entry = Entry::pending_user(id, prompt);
+        let prefix = reconciliation::acp_prefix(&self.entries);
+        let mut entry = Entry::pending_user(id, prompt, prefix);
         entry.started_at = Some(super::presentation::now());
         self.entries.push(entry);
         self.touch_rows();
