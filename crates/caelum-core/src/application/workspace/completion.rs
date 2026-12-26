@@ -236,6 +236,7 @@ impl Workspace {
                     }
                     Pending::Start(index) => self.complete_creation(index, request, Err(error)),
                     Pending::Send(index) => self.complete_admission(index, request, Err(error)),
+                    Pending::Steer(index) => self.complete_steer(index, request, Err(error)),
                     Pending::Cancel(index) => self.complete_stop(index, request, Err(error)),
                     Pending::Request {
                         approval_attempt,
@@ -570,6 +571,7 @@ impl Workspace {
                 self.complete_admission(index, request, Ok(()));
             }
             (Pending::Send(index), reply) => self.complete_admission(index, request, done(reply)),
+            (Pending::Steer(index), reply) => self.complete_steer(index, request, done(reply)),
             (Pending::Cancel(index), reply) => self.complete_stop(index, request, done(reply)),
             (Pending::Request { .. }, Reply::Done) => {}
             _ => self.error = Some("Unexpected application response".into()),

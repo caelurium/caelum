@@ -427,24 +427,11 @@ impl CodexProvider {
         if thread_id.trim().is_empty() {
             return Err(CodexError::InvalidThreadId);
         }
-        if prompt.trim().is_empty() {
-            return Err(CodexError::EmptyPrompt);
-        }
-        let (prompt, images) = crate::application::provider_prompt(prompt);
-        let mut input = Vec::new();
-        if !prompt.is_empty() {
-            input.push(json!({"type":"text","text":prompt}));
-        }
-        input.extend(
-            images
-                .iter()
-                .map(|a| json!({"type":"image","url":a.content})),
-        );
         let mut params = json!({
             "threadId": thread_id,
             "model": options.model,
             "effort": options.effort,
-            "input": input
+            "input": prompt_input(prompt)?
         });
         super::sandbox::configure(
             &mut params,
@@ -463,6 +450,29 @@ impl CodexProvider {
                 Err(error)
             }
         }
+    }
+
+    pub(crate) fn steer_prompt(
+        &self,
+        project_path: impl AsRef<Path>,
+        thread_id: &str,
+        expected_turn_id: &str,
+        prompt: &str,
+    ) -> Result<(), CodexError> {
+        if thread_id.trim().is_empty() {
+            return Err(CodexError::InvalidThreadId);
+        }
+        if expected_turn_id.trim().is_empty() {
+            return Err(CodexError::Protocol("Missing active Codex turn ID".into()));
+        }
+        let input = prompt_input(prompt)?;
+        let project = self.project(project_path)?;
+        let connection = self.connection_for_thread(&project, thread_id)?;
+        connection.request(
+            "turn/steer",
+            json!({"threadId": thread_id, "expectedTurnId": expected_turn_id, "input": input}),
+        )?;
+        Ok(())
     }
 
     pub fn session_details(
@@ -620,6 +630,23 @@ impl CodexProvider {
         );
         Ok(())
     }
+}
+
+fn prompt_input(prompt: &str) -> Result<Vec<Value>, CodexError> {
+    if prompt.trim().is_empty() {
+        return Err(CodexError::EmptyPrompt);
+    }
+    let (text, images) = crate::application::provider_prompt(prompt);
+    let mut input = Vec::new();
+    if !text.is_empty() {
+        input.push(json!({"type":"text","text":text}));
+    }
+    input.extend(
+        images
+            .iter()
+            .map(|a| json!({"type":"image","url":a.content})),
+    );
+    Ok(input)
 }
 
 impl CodexConnection {

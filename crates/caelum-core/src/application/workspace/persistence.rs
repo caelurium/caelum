@@ -1,10 +1,22 @@
 mod compare;
 
-use super::{Pending, Workspace};
+use super::{Pending, Session, Workspace};
 use crate::application::{Command, FeedSession, SavedSession, Snapshot, Store, Task};
 use std::{collections::HashMap, sync::Arc};
 
 type Requests = Vec<(u64, Command)>;
+
+impl Session {
+    fn restorable_queue(&self) -> impl Iterator<Item = &super::QueuedPrompt> {
+        // Admission and Send now can overlap. The snapshot has one pending
+        // submission slot; recover the second prompt paused immediately after it.
+        self.pending_prompt()
+            .and_then(|_| self.priority_attempt())
+            .map(|attempt| &attempt.prompt)
+            .into_iter()
+            .chain(&self.queue)
+    }
+}
 
 #[derive(Default)]
 pub(super) enum State {
@@ -322,7 +334,7 @@ impl Workspace {
                     attachments: s.attachments.clone(),
                     failed_prompt: s.failed_prompt.clone(),
                     pending_submission: s.restorable_prompt().cloned(),
-                    queue: s.queue.clone(),
+                    queue: s.restorable_queue().cloned().collect(),
                     auto_resume: s.auto_resume(),
                     inbox: s.inbox.items.iter().map(|item| item.saved()).collect(),
                     archived: s.archived(),

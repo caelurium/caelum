@@ -54,6 +54,56 @@ impl Drop for TestDirectory {
 const PYTHON_FAKE_SERVER: &str = include_str!("tests/fixtures/server.py");
 
 #[test]
+fn steering_targets_the_started_turn_and_preserves_multimodal_input() {
+    let dir = TestDirectory::new();
+    let root = dir.project();
+    let provider = CodexProvider::with_executable(
+        Arc::new(ProcessRegistry::default()),
+        ApprovalBroker::default(),
+        QuestionBroker::default(),
+        dir.fake_codex(true),
+    );
+    let events = provider.subscribe();
+    let thread = "thread-existing";
+    provider.send_prompt(&root, thread, "stay-active").unwrap();
+    let started = events.recv_timeout(Duration::from_secs(2)).unwrap();
+    assert_eq!(started.method, "turn/started");
+    let turn = started.params["turn"]["id"].as_str().unwrap();
+    assert!(matches!(
+        provider.steer_prompt(&root, thread, "stale", "wrong turn"),
+        Err(CodexError::Rpc(_))
+    ));
+    assert!(matches!(
+        provider.steer_prompt(&root, "foreign-thread", turn, "wrong checkout"),
+        Err(CodexError::ThreadNotInProject)
+    ));
+    let image =
+        crate::application::Attachment::image("café.png".into(), b"\x89PNG\r\n\x1a\n").unwrap();
+    let prompt = format!(
+        "Use this instead\n\n<caelum-image-context>\n{}\n</caelum-image-context>",
+        json!({"version":1,"images":[image]})
+    );
+    provider.steer_prompt(&root, thread, turn, &prompt).unwrap();
+    let params: Value =
+        serde_json::from_slice(&fs::read(root.join("steer-request.json")).unwrap()).unwrap();
+    assert_eq!(
+        params,
+        json!({
+            "threadId":thread, "expectedTurnId":turn,
+            "input":[{"type":"text","text":"Use this instead"},{"type":"image","url":image.content}]
+        })
+    );
+    let echo = events.recv_timeout(Duration::from_secs(2)).unwrap();
+    assert_eq!(echo.method, "item/completed");
+    assert_eq!(echo.params["turnId"], turn);
+    assert_eq!(echo.params["item"]["content"], params["input"]);
+    provider
+        .steer_prompt(&root, thread, turn, "One more thing")
+        .unwrap();
+    provider.shutdown();
+}
+
+#[test]
 fn codex_subagents_are_scoped_resumable_and_interruptible_but_not_sidebar_roots() {
     let dir = TestDirectory::new();
     let root = dir.project().canonicalize().unwrap();

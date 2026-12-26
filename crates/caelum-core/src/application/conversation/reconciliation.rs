@@ -379,6 +379,11 @@ fn optimistic_matches(history: &Entry, optimistic: &Entry) -> bool {
     if history.kind() != EntryKind::User || optimistic.kind() != EntryKind::User {
         return false;
     }
+    if optimistic.metadata["turnId"].is_string()
+        && history.metadata["turnId"] != optimistic.metadata["turnId"]
+    {
+        return false;
+    }
     if history.text == optimistic.text {
         return true;
     }
@@ -412,10 +417,17 @@ fn optimistic_matches(history: &Entry, optimistic: &Entry) -> bool {
                 .iter()
                 .any(|media| media.source == attachment.content || media.name == attachment.path)
         });
-    recent || (history.started_at.is_none() && image_matches) || text_only_acp_replay
+    recent
+        || ((history.started_at.is_none() || optimistic.metadata["steering"] == true)
+            && image_matches)
+        || text_only_acp_replay
 }
 
 fn preserve_optimistic_context(history: &mut Entry, optimistic: &Entry) {
+    if optimistic.metadata["steering"] == true {
+        super::set_metadata(history, "steering", true);
+        history.started_at = optimistic.started_at;
+    }
     let (history_text, mut attachments) = super::super::split_context(&history.text);
     let (_, optimistic_attachments) = super::super::split_context(&optimistic.text);
     for attachment in optimistic_attachments {

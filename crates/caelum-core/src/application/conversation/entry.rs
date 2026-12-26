@@ -162,6 +162,12 @@ impl Entry {
         entry
     }
 
+    pub(super) fn confirm_user(&mut self) {
+        if self.optimistic() {
+            self.state = State::User(User::Confirmed);
+        }
+    }
+
     pub(super) fn set_background(&mut self) {
         if let State::Tool { placement, .. } = &mut self.state {
             *placement = Placement::Background;

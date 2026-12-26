@@ -68,6 +68,10 @@ impl Conversation {
         !matches!(self.activity_state, Activity::Idle)
     }
 
+    pub(super) fn awaiting_provider(&self) -> bool {
+        matches!(self.turn, Some(turn::Turn::AwaitingProvider(_)))
+    }
+
     pub fn retrying(&self) -> bool {
         matches!(self.activity_state, Activity::Retrying)
     }
@@ -75,6 +79,7 @@ impl Conversation {
     pub fn set_working(&mut self, working: bool) {
         if !working {
             self.activity_state = Activity::Idle;
+            self.codex_turn = None;
         } else if !self.working() {
             self.activity_state = Activity::Working;
         }
@@ -96,12 +101,24 @@ impl Conversation {
         self.set_working(true);
     }
 
-    pub fn remove_optimistic(&mut self) {
-        let before = self.entries.len();
-        self.entries.retain(|entry| !entry.optimistic());
-        if self.entries.len() != before {
-            self.touch_rows();
-        }
+    pub(super) fn optimistic_steer(&mut self, id: String, prompt: String) {
+        self.optimistic(id, prompt);
+        let entry = self.entries.last_mut().unwrap();
+        set_metadata(entry, "steering", true);
+        turn::tag_turn(entry, self.codex_turn.as_deref());
+    }
+
+    pub(super) fn remove_pending_user(&mut self, id: &str) -> bool {
+        let Some(index) = self
+            .entries
+            .iter()
+            .rposition(|e| e.id == id && e.optimistic())
+        else {
+            return false;
+        };
+        self.entries.remove(index);
+        self.touch_rows();
+        true
     }
 
     pub fn history(&mut self, provider: Provider, data: &[Value], older: bool) {
@@ -234,7 +251,6 @@ impl Conversation {
         self.finish_turn(ended_at);
         self.tasks.settle(ended_at);
         self.step = None;
-        self.codex_turn = None;
         self.set_working(false);
         for entry in &mut self.entries {
             entry.settle();
@@ -291,6 +307,16 @@ impl Conversation {
                 .as_deref()
                 .zip(data["turn"]["id"].as_str().or(data["turnId"].as_str()))
                 .is_some_and(|(active, id)| active != id)
+    }
+
+    pub(super) fn active_codex_turn(&self) -> Option<&str> {
+        self.codex_turn
+            .as_deref()
+            .filter(|id| !id.trim().is_empty())
+    }
+
+    pub(super) fn resume_codex_turn(&mut self, turn: &Value) {
+        self.codex_turn = turn["id"].as_str().map(str::to_owned);
     }
 
     fn codex(&mut self, method: &str, data: &Value) {
@@ -432,7 +458,7 @@ impl Conversation {
                 }
             }
             "turn/started" => {
-                self.codex_turn = data["turn"]["id"].as_str().map(str::to_owned);
+                self.resume_codex_turn(&data["turn"]);
                 self.provider_started(data);
                 self.set_working(true);
             }
@@ -520,6 +546,9 @@ fn opencode_message(message: &Value) -> Vec<Entry> {
                 display(&message["text"]),
                 true,
             );
+            if message["metadata"]["caelumSteering"] == true {
+                set_metadata(&mut entry, "steering", true);
+            }
             entry
                 .media
                 .extend(super::presentation::media(&message["files"]));

@@ -1,10 +1,42 @@
-use super::{Options, Provider, ProviderRuntime, Reply, SessionKey, Summary};
+use super::{Options, Provider, ProviderRuntime, Reply, SessionKey, Steering, Summary};
 use crate::application::{Attachment, AttachmentKind, ExportFormat, ForkBoundary};
+use crate::opencode::Delivery;
 
 #[cfg(all(test, unix))]
 mod tests;
 
 impl ProviderRuntime {
+    pub(super) fn steer(
+        &self,
+        key: &SessionKey,
+        text: &str,
+        target: &Steering,
+    ) -> Result<(), String> {
+        match (key.scope.provider, target) {
+            (Provider::Codex, Steering::Codex { expected_turn_id }) => self
+                .codex
+                .steer_prompt(&key.scope.project, &key.id, expected_turn_id, text)
+                .map_err(|e| e.to_string()),
+            (Provider::OpenCode, Steering::OpenCode { message_id, skills }) => {
+                self.deliver_opencode(key, message_id, text, skills, Delivery::Steer)
+            }
+            _ => Err("Invalid steering target for this session".into()),
+        }
+    }
+
+    pub(super) fn deliver_opencode(
+        &self,
+        key: &SessionKey,
+        id: &str,
+        text: &str,
+        skills: &[String],
+        delivery: Delivery,
+    ) -> Result<(), String> {
+        self.opencode
+            .deliver_with_skills(&key.scope.project, &key.id, id, text, skills, delivery)
+            .map_err(|e| e.to_string())
+    }
+
     pub(super) fn regenerate_title(&self, key: &SessionKey) -> Result<(), String> {
         let project = &key.scope.project;
         match key.scope.provider {

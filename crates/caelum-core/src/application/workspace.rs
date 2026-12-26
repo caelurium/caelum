@@ -95,6 +95,7 @@ pub struct Session {
     history: history::State,
     history_epoch: uuid::Uuid,
     submission: submission::Submission,
+    priority: Option<queue::Priority>,
     native_command: Option<submission::NativeCommand>,
     pub error: Option<String>,
     /// A failed or cancelled submission stays available without replacing a
@@ -193,6 +194,7 @@ impl Session {
             history: Default::default(),
             history_epoch: uuid::Uuid::new_v4(),
             submission: Default::default(),
+            priority: None,
             native_command: None,
             error: None,
             failed_prompt: None,
@@ -301,6 +303,7 @@ impl Session {
             && !self.rewinding()
             && !self.relocation.pending()
             && !self.working()
+            && self.priority.is_none()
             && self.question_wait.is_none()
             && self.loaded()
             && !self.loading()
@@ -357,6 +360,7 @@ enum Pending {
     Home(home::Request),
     Inbox(usize, u64),
     Enqueue(usize, String),
+    Steer(usize),
     RemoveQueued(usize, String),
     Control(usize),
     Generate(usize),

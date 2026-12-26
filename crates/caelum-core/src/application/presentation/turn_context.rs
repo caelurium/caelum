@@ -45,10 +45,8 @@ pub fn turn_prompt(entries: &[Entry], position: usize) -> Option<&Entry> {
 
 /// Whether a user entry was a follow-up inside an assistant turn rather than a new turn.
 ///
-/// Provider histories do not keep an idle marker. When a turn spans several assistant
-/// steps, every step in it carries the same recorded output window; a prompt whose
-/// timestamp falls inside that window and whose next step repeats the same start is a
-/// real mid-turn follow-up. Old histories without both timestamps stay unlabelled.
+/// Prefer explicit steering and Codex turn identity. For older histories, require
+/// the prompt to fall inside the same recorded output window on both sides.
 pub fn steering(entries: &[Entry], position: usize) -> bool {
     let Some(user) = entries
         .get(position)
@@ -56,6 +54,16 @@ pub fn steering(entries: &[Entry], position: usize) -> bool {
     else {
         return false;
     };
+    if user.metadata["steering"] == true {
+        return true;
+    }
+    if let Some(turn) = user.metadata["turnId"].as_str() {
+        return entries[..position]
+            .iter()
+            .rev()
+            .find(|entry| entry.kind() == EntryKind::User)
+            .is_some_and(|previous| previous.metadata["turnId"] == turn);
+    }
     let Some(at) = user.started_at else {
         return false;
     };

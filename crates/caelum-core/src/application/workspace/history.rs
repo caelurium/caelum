@@ -319,6 +319,11 @@ impl Workspace {
             }
             if let Some(working) = page.is_working {
                 session.conversation.set_working(working);
+                if session.scope.provider == Provider::Codex && working {
+                    if let Some(turn) = page.data.last().filter(|t| t["status"] == "inProgress") {
+                        session.conversation.resume_codex_turn(turn);
+                    }
+                }
             }
             session.reconcile_brief();
             if page.model.is_some() && !session.options_dirty {

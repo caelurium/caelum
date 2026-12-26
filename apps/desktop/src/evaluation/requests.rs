@@ -28,6 +28,7 @@ pub(super) fn composer_queue(session: &mut Session, name: &str) {
         name,
         "composer-queued" | "composer-queue-error" | "composer-queue-waiting"
     ) {
+        session.remote_id = Some("ses_fixture".into());
         session.conversation.set_working(name == "composer-queued");
         session.queue = [
             "Review keyboard focus and session switching.",

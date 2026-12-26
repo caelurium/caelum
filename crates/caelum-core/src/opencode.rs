@@ -38,6 +38,7 @@ mod transport;
 
 pub use background::BackgroundTask;
 pub use config::ORCHESTRATOR_AGENT_ID;
+pub(crate) use prompt::Delivery;
 pub use shells::ShellEnd;
 pub use skills::Skill;
 

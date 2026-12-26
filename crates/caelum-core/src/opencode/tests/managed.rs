@@ -314,7 +314,14 @@ fn managed_server_lists_creates_restores_prompts_streams_and_shuts_down() {
         json!([{"uri":image.content,"name":"café.png"}])
     );
     provider
-        .enqueue_with_skills(&project_path, "ses_fake", "msg_image", &prompt, &skills)
+        .deliver_with_skills(
+            &project_path,
+            "ses_fake",
+            "msg_image",
+            &prompt,
+            &skills,
+            Delivery::Queue,
+        )
         .unwrap();
     let body: Value =
         serde_json::from_slice(&fs::read(project_path.join("prompt-request.json")).unwrap())
@@ -336,6 +343,26 @@ fn managed_server_lists_creates_restores_prompts_streams_and_shuts_down() {
     assert_eq!(inbox.len(), 1);
     assert_eq!(inbox[0]["delivery"], "queue");
     assert_eq!(inbox[0]["payload"]["text"], "Next task");
+    provider
+        .deliver_with_skills(
+            &project_path,
+            "ses_fake",
+            "msg_steer",
+            &prompt,
+            &skills,
+            Delivery::Steer,
+        )
+        .unwrap();
+    let body: Value =
+        serde_json::from_slice(&fs::read(project_path.join("prompt-request.json")).unwrap())
+            .unwrap();
+    assert_eq!(body["delivery"], "steer");
+    assert_eq!(body["id"], "msg_steer");
+    assert_eq!(body["text"], "$review describe this");
+    assert_eq!(body["skills"], json!([{"id":"review"}]));
+    assert_eq!(body["files"][0]["uri"], image.content);
+    assert_eq!(body["metadata"]["caelumSteering"], true);
+    assert_eq!(provider.inbox(&project_path, "ses_fake").unwrap(), inbox);
     assert!(provider
         .enqueue_prompt(&project_path, "ses_foreign", "msg_queue", "Wrong checkout")
         .is_err());

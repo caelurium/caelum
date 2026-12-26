@@ -41,7 +41,7 @@ pub use persistence::{
     MonitorKind, MonitorPreferences, Preferences, RecoveryCopy, RecoveryPreview, SavedSession,
     Snapshot, SnapshotList, Store, StoreLock, TranscriptDensity,
 };
-pub use runtime::{Command, Event, OpenCodeMove, ProviderRuntime, Reply, Runtime};
+pub use runtime::{Command, Event, OpenCodeMove, ProviderRuntime, Reply, Runtime, Steering};
 pub use services::{Checkout, Review, Services, Task, TaskReply};
 #[cfg(test)]
 use workspace::ArchiveFixture;
