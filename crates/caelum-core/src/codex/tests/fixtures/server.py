@@ -5,6 +5,11 @@ efforts = {'thread-existing': 'low'}
 archived = set()
 deleted = set()
 active_turns = {}
+if os.path.exists('subagents'):
+    for child in ('thread-worker', 'thread-unindexed'):
+        models[child] = 'worker-model'
+        efforts[child] = 'low'
+        active_turns[child] = {'id': 'turn-' + child, 'status': 'inProgress'}
 for raw in sys.stdin:
     request = json.loads(raw)
     method = request.get('method')
@@ -27,8 +32,17 @@ for raw in sys.stdin:
     elif method == 'thread/list':
         present = ('thread-existing' in archived) == params['archived'] and 'thread-existing' not in deleted
         result = {'data': [{'id': 'thread-existing', 'name': 'Existing', 'preview': 'Earlier work', 'updatedAt': 123, 'status': {'type': 'active' if os.path.exists('active-thread') else 'idle'}}] if present else [], 'nextCursor': None}
+        if 'thread-worker' in models and 'subAgentThreadSpawn' in params['sourceKinds']:
+            assert params['cwd'] == os.getcwd()
+            result['data'].append({'id': 'thread-worker', 'parentThreadId': 'thread-existing',
+                                   'cwd': os.getcwd(), 'status': {'type': 'active' if 'thread-worker' in active_turns else 'idle'}})
+            result['data'].append({'id': 'foreign-thread', 'parentThreadId': 'thread-existing', 'cwd': os.path.dirname(os.getcwd())})
     elif method == 'thread/read':
         result = {'thread': {'id': params['threadId'], 'cwd': os.path.dirname(os.getcwd()) if params['threadId'] == 'foreign-thread' else os.getcwd(), 'gitInfo': {'branch': 'feature/sidebar'}, 'status': {'type': 'active' if os.path.exists('active-thread') else 'idle'}}}
+        if params['threadId'] in ('thread-unindexed', 'foreign-thread', 'wrong-id'):
+            result['thread']['source'] = {'subAgent': {'thread_spawn': {'parent_thread_id': 'thread-existing'}}}
+        if params['threadId'] == 'wrong-id':
+            result['thread']['id'] = 'thread-worker'
     elif method == 'thread/fork':
         boundary = 'beforeTurnId' if os.path.exists('checkpoint-codex') else 'lastTurnId'
         assert params == {'threadId':'thread-existing',boundary:'turn-a','excludeTurns':True,'cwd':os.getcwd()}
@@ -86,6 +100,8 @@ for raw in sys.stdin:
                 print(json.dumps({'id': request_id, 'error': {'code': -32601, 'message': 'list_turns is not supported yet'}}), flush=True)
                 continue
             result = {'data': [turn]}
+        elif params['threadId'] in ('thread-worker', 'thread-unindexed'):
+            result = {'data': [dict(active_turns[params['threadId']], items=[{'id': 'answer', 'type': 'agentMessage', 'text': 'From the child'}])], 'nextCursor': None}
         elif params['limit'] == 1:
             if os.path.exists('missing-details'):
                 print(json.dumps({'id': request_id, 'error': {'code': -32000, 'message': 'no history yet'}}), flush=True)
@@ -144,6 +160,9 @@ for raw in sys.stdin:
             print(json.dumps({'id': request_id, 'error': {'code': -32602, 'message': 'Expected the active turn ID'}}), flush=True)
             continue
         del active_turns[params['threadId']]
+        if params['threadId'] in ('thread-worker', 'thread-unindexed'):
+            turn['status'] = 'interrupted'
+            print(json.dumps({'method': 'turn/completed', 'params': {'threadId': params['threadId'], 'turn': turn}}), flush=True)
         result = {}
     else:
         print(json.dumps({'id': request_id, 'error': {'code': -32601, 'message': 'Unknown method'}}), flush=True)

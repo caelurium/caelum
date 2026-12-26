@@ -1,4 +1,4 @@
-use crate::application::{subagents, FeedSession, Provider, Session, Workspace};
+use crate::application::{subagents, FeedSession, Session, Workspace};
 use crate::remote::Turn;
 
 /// High-level lifecycle grouping for conversations in the Overview screen.
@@ -77,10 +77,9 @@ impl Session {
         if self.working()
             || self.stopping()
             || !self.shells.is_empty()
-            || (self.scope.provider == Provider::OpenCode
-                && subagents::running_entries(&self.conversation.entries)
-                    .next_back()
-                    .is_some())
+            || subagents::running_entries(&self.conversation.entries)
+                .next_back()
+                .is_some()
         {
             return Some(OverviewActivity::Agent);
         }

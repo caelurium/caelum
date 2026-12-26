@@ -41,6 +41,13 @@ const APPROVAL_TIMEOUT: Duration = Duration::from_secs(5 * 60);
 type PendingRequests = Arc<Mutex<HashMap<String, Sender<Result<Value, String>>>>>;
 type EventSubscribers = Arc<Mutex<Vec<Sender<CodexEvent>>>>;
 
+#[derive(PartialEq, Eq)]
+enum ThreadList {
+    Active,
+    Archived,
+    WithSubagents,
+}
+
 /// Manages project-scoped Codex app-server connections and their threads.
 /// Each connection uses Codex's local stdio JSONL transport.
 #[derive(Clone)]
@@ -272,10 +279,14 @@ impl CodexProvider {
                 .unwrap_or_else(|p| p.into_inner())
                 .is_empty();
             if starting
-                || Self::list_sessions_on(&self.project(&path)?, &connection, false)?
-                    .threads
-                    .iter()
-                    .any(|thread| thread.is_working)
+                || Self::list_sessions_on(
+                    &self.project(&path)?,
+                    &connection,
+                    ThreadList::WithSubagents,
+                )?
+                .threads
+                .iter()
+                .any(|thread| thread.is_working)
             {
                 return Err(CodexError::Protocol(
                     "Stop running Codex sessions before removing this worktree.".into(),
@@ -453,18 +464,21 @@ impl CodexProvider {
         if let Some(access) = &self.inner.remote {
             // Resubscribing active threads lets Codex reissue its own pending
             // requests, even for a background session. Never restart a turn.
-            let subscribed = Self::list_sessions_on(project, &connection, false).and_then(|list| {
-                for thread in list.threads.into_iter().filter(|t| t.is_working) {
-                    match connection.request(
-                        "thread/resume",
-                        json!({"threadId":thread.id,"excludeTurns":true}),
-                    ) {
-                        Ok(_) | Err(CodexError::Rpc(_)) => {}
-                        Err(error) => return Err(error),
-                    }
-                }
-                Ok(())
-            });
+            let subscribed =
+                Self::list_sessions_on(project, &connection, ThreadList::WithSubagents).and_then(
+                    |list| {
+                        for thread in list.threads.into_iter().filter(|t| t.is_working) {
+                            match connection.request(
+                                "thread/resume",
+                                json!({"threadId":thread.id,"excludeTurns":true}),
+                            ) {
+                                Ok(_) | Err(CodexError::Rpc(_)) => {}
+                                Err(error) => return Err(error),
+                            }
+                        }
+                        Ok(())
+                    },
+                );
             if let Err(e) = subscribed {
                 connection.close(&self.inner.processes);
                 return Err(e);
@@ -479,13 +493,17 @@ impl CodexProvider {
         project: &Project,
         thread_id: &str,
     ) -> Result<Arc<CodexConnection>, CodexError> {
-        let mut connection = self.connection(project)?;
+        let connection = self.connection(project)?;
         if !connection.owns_thread(thread_id) {
-            self.list_sessions(project.path())?;
-            connection = self.connection(project)?;
+            Self::list_sessions_on(project, &connection, ThreadList::WithSubagents)?;
         }
         if !connection.owns_thread(thread_id) {
-            return Err(CodexError::ThreadNotInProject);
+            // A freshly spawned child can be readable before the list index catches up.
+            let thread = connection.owned_thread(project, thread_id, false)?;
+            if !sessions::is_subagent(&thread) || !thread["cwd"].is_string() {
+                return Err(CodexError::ThreadNotInProject);
+            }
+            connection.remember_thread(thread_id);
         }
         Ok(connection)
     }

@@ -53,7 +53,7 @@ impl Subagent {
             session_id: child_id(entry).map(str::to_owned).or_else(|| {
                 input["sessionID"]
                     .as_str()
-                    .filter(|id| valid_id(id))
+                    .filter(|id| opencode_id(id))
                     .map(str::to_owned)
             }),
             model: input["model"]
@@ -73,7 +73,13 @@ pub fn child_id(entry: &Entry) -> Option<&str> {
 }
 
 pub(crate) fn valid_id(id: &str) -> bool {
-    id.starts_with("ses_")
-        && id.len() > 4
-        && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+    (1..=128).contains(&id.len())
+        && id.as_bytes()[0].is_ascii_alphanumeric()
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
+}
+
+pub(super) fn opencode_id(id: &str) -> bool {
+    id.starts_with("ses_") && id.len() > 4 && !id.contains('-') && valid_id(id)
 }

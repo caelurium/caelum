@@ -269,6 +269,11 @@ fn same_codex_item(live: &Entry, snapshot: &Entry) -> bool {
     if snapshot.kind() != live.kind() {
         return false;
     }
+    if super::subagents::codex::is_task(snapshot) {
+        // Two parallel workers may be given identical prompts.
+        return crate::application::subagents::child_id(snapshot)
+            .is_some_and(|child| crate::application::subagents::child_id(live) == Some(child));
+    }
     match snapshot.kind() {
         EntryKind::Tool => {
             snapshot.name == live.name
@@ -468,6 +473,10 @@ fn merge_missing_metadata(target: &mut serde_json::Value, fallback: &serde_json:
 }
 
 fn merge_entry(mut snapshot: Entry, mut current: Entry) -> Entry {
+    if super::subagents::codex::is_task(&current) && super::subagents::codex::is_task(&snapshot) {
+        super::subagents::codex::merge(&mut current, &snapshot);
+        return current;
+    }
     snapshot.started_at = snapshot.started_at.or(current.started_at);
     if !current.background()
         && (!current.complete() || current.settled_by_parent())

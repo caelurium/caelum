@@ -1,4 +1,4 @@
-use super::{CodexConnection, CodexError, CodexProvider, PROVIDER_NAME};
+use super::{CodexConnection, CodexError, CodexProvider, ThreadList, PROVIDER_NAME};
 use crate::{
     application::{CodexPermissions, HistoryAction, Options},
     projects::Project,
@@ -9,6 +9,10 @@ use caelum_protocol::{
 };
 use serde_json::{json, Value};
 use std::{collections::HashSet, path::Path};
+
+pub(super) fn is_subagent(thread: &Value) -> bool {
+    thread["parentThreadId"].is_string() || !thread["source"]["subAgent"].is_null()
+}
 
 impl CodexProvider {
     pub(crate) fn side_command(
@@ -155,7 +159,7 @@ impl CodexProvider {
     ) -> Result<CodexSessionList, CodexError> {
         let project = self.project(project_path)?;
         let connection = self.connection(&project)?;
-        Self::list_sessions_on(&project, &connection, false)
+        Self::list_sessions_on(&project, &connection, ThreadList::Active)
     }
 
     /// Return archived Codex threads whose working directory is this project.
@@ -165,17 +169,23 @@ impl CodexProvider {
     ) -> Result<CodexSessionList, CodexError> {
         let project = self.project(project_path)?;
         let connection = self.connection(&project)?;
-        Self::list_sessions_on(&project, &connection, true)
+        Self::list_sessions_on(&project, &connection, ThreadList::Archived)
     }
 
     pub(super) fn list_sessions_on(
         project: &Project,
         connection: &CodexConnection,
-        archived: bool,
+        list: ThreadList,
     ) -> Result<CodexSessionList, CodexError> {
         let mut cursor = Value::Null;
         let mut seen_cursors = HashSet::new();
         let mut threads = Vec::new();
+        // Children participate in ownership, reconnect and idle checks, but
+        // are discovered in their parent's transcript, never as sidebar roots.
+        let mut sources = vec!["appServer", "cli", "vscode"];
+        if list == ThreadList::WithSubagents {
+            sources.extend(["subAgent", "subAgentThreadSpawn"]);
+        }
 
         for _ in 0..100 {
             let response = connection.request(
@@ -184,9 +194,9 @@ impl CodexProvider {
                     "cursor": cursor,
                     "limit": 100,
                     "sortKey": "updated_at",
-                    "archived": archived,
+                    "archived": list == ThreadList::Archived,
                     "cwd": project.path().to_string_lossy(),
-                    "sourceKinds": ["appServer", "cli", "vscode"]
+                    "sourceKinds": sources
                 }),
             )?;
             let data = response
@@ -196,7 +206,12 @@ impl CodexProvider {
                     CodexError::Protocol("thread/list response has no data array".into())
                 })?;
             for value in data {
-                if project.is_remote() && !in_checkout(value, project) {
+                if (project.is_remote() || value.get("cwd").is_some())
+                    && !in_checkout(value, project)
+                {
+                    continue;
+                }
+                if list != ThreadList::WithSubagents && is_subagent(value) {
                     continue;
                 }
                 if let Some(thread) = thread_info(value) {
@@ -663,7 +678,7 @@ impl CodexProvider {
                 "stop the running turn before deleting this session".into(),
             ));
         }
-        if !Self::list_sessions_on(&project, &connection, true)?
+        if !Self::list_sessions_on(&project, &connection, ThreadList::Archived)?
             .threads
             .iter()
             .any(|thread| thread.id == thread_id)

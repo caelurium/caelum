@@ -26,6 +26,179 @@ fn pane(size: (f32, f32)) -> Runtime<Workspace> {
     rt
 }
 
+const WORKER: &str = "019957f1-7066-7194-a819-c7ce81bb04f3";
+
+fn codex_event(thread: &str, method: &str, mut params: serde_json::Value) -> Event {
+    params["threadId"] = thread.into();
+    Event::Codex(caelum_protocol::CodexEvent {
+        project_path: "/project".into(),
+        method: method.into(),
+        params,
+        request_id: None,
+    })
+}
+
+fn codex_task() -> Runtime<Workspace> {
+    let mut rt = live_runtime_size((800., 620.));
+    rt.update(|s, _| {
+        let l = live::live_mut(s);
+        l.fixture = true;
+        l.app.sessions[0].remote_id = Some("parent".into());
+        l.app.sessions[0].conversation.history(
+            Provider::Codex,
+            &[json!({"id":"delegation", "status":"completed","items":[
+                {"id":"spawn","type":"collabAgentToolCall","tool":"spawnAgent",
+                 "status":"completed","senderThreadId":"parent","receiverThreadIds":[WORKER],
+                 "prompt":"Trace request flow\nFind the entry point.","model":"gpt-5.4",
+                 "agentsStates":{(WORKER):{"status":"running","message":null}}},
+                {"id":"started","type":"subAgentActivity","agentThreadId":WORKER,
+                 "agentPath":"/root/scout","kind":"started"}
+            ]})],
+            false,
+        );
+        l.app.commands();
+    });
+    advance(&mut rt, 0.3);
+    rt
+}
+
+fn codex_delta(text: &str) -> Event {
+    codex_event(
+        WORKER,
+        "item/agentMessage/delta",
+        json!({
+            "turnId":"child-turn","itemId":"reply","delta":text
+        }),
+    )
+}
+
+#[test]
+fn codex_task_has_one_transcript_row_and_a_live_child_detail_tab() {
+    let mut rt = codex_task();
+    let header = element(&rt, "subagent-0-codex-spawn");
+    assert_eq!(header.description.as_deref(), Some("Running"));
+    assert!(header.label.unwrap().contains("Trace request flow"));
+    assert_eq!(sidebar_counts(&rt), "1 subagent running");
+    assert!(composer_strip_text(&rt).contains("Trace request flow"));
+    assert!(rt.find("subagents-composer-toggle").is_none());
+    assert!(
+        !rt.elements()
+            .iter()
+            .any(|e| e.text.as_deref().is_some_and(|text| {
+                text.contains("subAgentActivity")
+                    || text.contains("spawnAgent")
+                    || text.contains(WORKER)
+            }))
+    );
+    click(&mut rt, "subagents-composer-inspect");
+    assert_list(&rt, "1 running · 1 subagent");
+    assert!(
+        live::live(&rt.state)
+            .app
+            .subagent_session(0, WORKER)
+            .is_none()
+    );
+    let row = "subagent-drawer-row-0-codex-spawn";
+    assert!(contents(&rt, row).contains("Trace request flow"));
+    click(&mut rt, row);
+    assert_eq!(element(&rt, "subagent-tab-0-codex-spawn").role, "tab");
+    assert!(contents(&rt, PROMPT).contains("Trace request flow"));
+    assert!(contents(&rt, FOOTER).contains("gpt-5.4"));
+    rt.update(|s, _| {
+        let l = live::live_mut(s);
+        assert_eq!(l.app.selected, Some(0));
+        assert!(l.app.commands().iter().any(|(_, command)| matches!(
+            command, Command::Resume(key) if key.scope.provider == Provider::Codex && key.id == WORKER
+        )));
+        assert!(l.apply_events([codex_delta("Reading ")]));
+        assert!(l.apply_events([codex_delta("the router.")]));
+    });
+    advance(&mut rt, 0.2);
+    assert!(contents(&rt, SCROLL).contains("Reading the router."));
+    click(&mut rt, LIST);
+    assert!(contents(&rt, row).contains("Reading the router."));
+    click(&mut rt, "subagent-tab-0-codex-spawn");
+    click(&mut rt, "subagent-detail-stop");
+    let l = live::live_mut(&mut rt.state);
+    assert!(l.app.commands().iter().any(|(_, command)| matches!(
+        command, Command::Cancel(key) if key.scope.provider == Provider::Codex && key.id == WORKER
+    )));
+    assert_eq!(l.app.selected, Some(0));
+    click(&mut rt, "subagent-detail-open");
+    let app = &live::live(&rt.state).app;
+    assert_eq!(app.selected, app.subagent_session(0, WORKER));
+    assert_eq!(app.selected_tab(), Some(FeedSession::Local(0)));
+    click(&mut rt, "subagent-parent");
+    assert_eq!(live::live(&rt.state).app.selected, Some(0));
+}
+
+#[test]
+fn codex_pane_tracks_parallel_workers_and_shows_child_failures_before_a_peek() {
+    let mut rt = codex_task();
+    rt.update(|s, _| {
+        live::live_mut(s).apply_events([codex_event("parent", "item/completed", json!({"item":{
+            "type":"subAgentActivity","kind":"started","id":"review","agentPath":"/root/reviewer",
+            "agentThreadId":"thread-review"
+        }}))]);
+    });
+    advance(&mut rt, 0.3);
+    assert_eq!(sidebar_counts(&rt), "2 subagents running");
+    click(&mut rt, "subagents-composer-inspect");
+    assert_list(&rt, "2 running · 2 subagents");
+    rt.update(|s, _| {
+        live::live_mut(s).apply_events([codex_event("thread-review", "turn/completed", json!({
+            "turn":{"id":"failed-review","status":"failed","error":{"message":"Missing repository."}}
+        }))]);
+    });
+    advance(&mut rt, 0.3);
+    assert_list(&rt, "1 running · 1 failed · 2 subagents");
+    let review = "subagent-drawer-row-0-codex-review";
+    assert!(contents(&rt, review).contains("Missing repository."));
+    click(&mut rt, "subagent-drawer-stop-all");
+    let commands = live::live_mut(&mut rt.state).app.commands();
+    let stopped: Vec<_> = commands
+        .iter()
+        .filter_map(|(_, command)| match command {
+            Command::Cancel(key) => Some(key.id.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(stopped, [WORKER]);
+    click(&mut rt, review);
+    assert!(contents(&rt, SCROLL).contains("Missing repository."));
+    assert!(rt.find("subagent-detail-stop").is_none());
+}
+
+#[test]
+fn expanded_codex_transcript_repaints_child_deltas_and_settles_in_place() {
+    let mut rt = codex_task();
+    let row = "subagent-0-codex-spawn";
+    click(&mut rt, row);
+    rt.update(|s, _| {
+        let l = live::live_mut(s);
+        assert!(l.apply_events([codex_delta("Tracing ")]));
+        assert!(l.apply_events([codex_delta("requests.")]));
+    });
+    advance(&mut rt, 0.2);
+    assert!(
+        rt.elements()
+            .iter()
+            .any(|e| !e.exiting && e.text.as_deref() == Some("Tracing requests."))
+    );
+    rt.update(|s, _| {
+        live::live_mut(s).apply_events([codex_event("parent", "item/completed", json!({"item":{
+            "type":"collabAgentToolCall","id":"wait","tool":"wait","status":"completed",
+            "receiverThreadIds":[WORKER],"agentsStates":{(WORKER):{"status":"completed","message":"Found it."}}
+        }}))]);
+    });
+    advance(&mut rt, 0.3);
+    assert_eq!(element(&rt, row).description.as_deref(), Some("Completed"));
+    assert_eq!(element(&rt, row).expanded, Some(true));
+    assert!(rt.find("subagent-Result-0-codex-spawn-copy").is_some());
+    assert!(rt.find("subagents-composer-strip").is_none());
+    assert!(rt.find("session-waiting-0").is_none());
+}
+
 #[test]
 fn completed_tasks_use_the_whole_pane_and_keep_their_tabs() {
     let families = spec().families;

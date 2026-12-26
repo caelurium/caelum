@@ -1,6 +1,6 @@
 use super::excerpt::message_excerpt;
 use super::tool_hint::{self, executable, tool_action};
-use crate::application::{subagents, Entry, EntryKind, Provider, Session, Workspace};
+use crate::application::{subagents, Entry, EntryKind, Session, Workspace};
 use crate::remote::{Speaker, Thread, ToolState, Turn};
 
 /// A turn's status, its latest public update and its start time in Unix milliseconds, when known.
@@ -36,9 +36,7 @@ impl Workspace {
     pub fn turn_preview(&self, session: &Session) -> TurnPreview {
         let c = &session.conversation;
         let root = self.checkout_directory(&session.scope.project);
-        let running_subagent = (session.scope.provider == Provider::OpenCode)
-            .then(|| subagents::running_entries(&c.entries).next_back())
-            .flatten();
+        let running_subagent = subagents::running_entries(&c.entries).next_back();
         let mut preview = TurnPreview {
             label: if session.stopping() {
                 "Stopping"

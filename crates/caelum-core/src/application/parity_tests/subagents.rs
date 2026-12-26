@@ -1,3 +1,4 @@
+mod codex;
 mod progress;
 
 use super::*;
@@ -15,6 +16,34 @@ fn result(id: &str, at: u64, state: &str) -> serde_json::Value {
     json!({"id": id, "type": "synthetic", "time": {"created": at}, "description": "Map request flow",
         "metadata": {"source": "subagent", "childID": "ses_child", "agent": "explore", "state": state},
         "text": format!("<subagent sessionID=\"ses_child\" state=\"{state}\" description=\"Map request flow\">\nFound the café handler.\n</subagent>")})
+}
+
+#[test]
+fn opencode_links_require_an_opencode_session_even_when_the_id_is_safe_for_codex() {
+    for id in [
+        "thread-worker",
+        "ses_child-with-hyphen",
+        "ses_",
+        "ses_child/other",
+    ] {
+        let mut app = workspace();
+        let mut task = launch("task", 1000);
+        let state = &mut task["content"][0]["state"];
+        state["metadata"]["sessionID"] = id.into();
+        state["input"]["sessionID"] = id.into();
+        let mut report = result("report", 1500, "completed");
+        report["metadata"]["childID"] = id.into();
+        let c = &mut app.sessions[0].conversation;
+        c.history(Provider::OpenCode, &[task, report], false);
+        assert_eq!(crate::application::subagents::count(&c.entries), 1);
+        assert!(!c.entries[0].background());
+        assert!(Subagent::from_entry(&c.entries[0])
+            .unwrap()
+            .session_id
+            .is_none());
+        assert!(app.peek_subagent(0, "opencode-tool-task").is_none());
+        assert_eq!(app.sessions.len(), 2);
+    }
 }
 
 #[test]

@@ -1,4 +1,4 @@
-use super::{submission::QuestionWait, Pending, Workspace};
+use super::{subagents::End, submission::QuestionWait, Pending, Workspace};
 use crate::application::{Command, Event, Notification, Provider, Scope, SessionKey, Task};
 use serde_json::Value;
 
@@ -607,7 +607,15 @@ impl Workspace {
         }
         // A parent can be open even if the child has never been selected.
         if let (Some(child), Some(outcome), Some(at)) = (id, outcome, data["_created"].as_u64()) {
-            self.subagent_finished(path, child, outcome, at);
+            self.subagent_finished(path, child, End::OpenCode(outcome), at);
+        }
+        if provider == Provider::Codex && method == "turn/completed" {
+            if let Some(child) = id {
+                let at = data["_created"]
+                    .as_u64()
+                    .unwrap_or_else(crate::application::presentation::now);
+                self.subagent_finished(path, child, End::Codex(&data["turn"]), at);
+            }
         }
         for (index, mut row) in records {
             (row.pr, row.pr_branch) = self.turn_pull_request(&self.sessions[index]);
@@ -615,10 +623,9 @@ impl Workspace {
         }
         for index in completed {
             let is_subagent = self.sessions[index].is_subagent();
-            let waiting_on_subagents = self.sessions[index].scope.provider == Provider::OpenCode
-                && crate::application::subagents::running(
-                    &self.sessions[index].conversation.entries,
-                ) > 0;
+            let waiting_on_subagents =
+                crate::application::subagents::running(&self.sessions[index].conversation.entries)
+                    > 0;
             if !is_subagent
                 && !waiting_on_subagents
                 && self.preferences.should_notify(
