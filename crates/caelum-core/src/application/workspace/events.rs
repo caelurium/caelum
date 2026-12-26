@@ -305,6 +305,7 @@ impl Workspace {
         let mut shells_completed = Vec::new();
         let mut focus_updates = Vec::new();
         let mut records = Vec::new();
+        let mut codex_parent = None;
         for (index, session) in self.sessions.iter_mut().enumerate() {
             if session.forgotten()
                 || session.detached()
@@ -444,6 +445,11 @@ impl Workspace {
                 focus_updates.push((index, false));
             }
             session.conversation.apply(provider, method, data);
+            if provider == Provider::Codex
+                && crate::application::conversation::codex_agent_activity(method, data)
+            {
+                codex_parent = Some(index);
+            }
             if matches!(method, "thread/tokenUsage/updated" | "usage_update") {
                 session.conversation.usage_model = session
                     .usage
@@ -600,6 +606,9 @@ impl Workspace {
                 session.title = title.into();
                 session.title_state.note_live_rename(self.next_request);
             }
+        }
+        if let Some(parent) = codex_parent {
+            self.reconcile_codex_children(parent);
         }
         // Remote cancellation has no local request completion to advance the queue.
         for index in cleared_inboxes {

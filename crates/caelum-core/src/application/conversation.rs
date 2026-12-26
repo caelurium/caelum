@@ -32,6 +32,9 @@ pub use context::{
 };
 pub use entry::{Entry, EntryKind};
 pub use latency::{ToolLatency, TurnLatencyBreakdown};
+pub(super) use subagents::codex::{
+    has_activity as codex_agent_activity, target_id as codex_target,
+};
 pub use tasks::{TaskRail, TaskStep, TaskStepStatus};
 
 #[derive(Debug, Default)]

@@ -413,6 +413,7 @@ impl Workspace {
                                 session
                             })
                             .collect();
+                        self.repair_codex_origins();
                         for index in 0..self.sessions.len() {
                             self.reconcile_relocated_chat(index, request);
                         }
