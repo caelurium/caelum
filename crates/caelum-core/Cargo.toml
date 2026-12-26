@@ -6,7 +6,7 @@ rust-version.workspace = true
 
 [dependencies]
 base64 = "0.23"
-boat-sdk = { git = "https://github.com/caelurium/boat-sdk-rs", tag = "v0.7.0" }
+boat-sdk = { git = "https://github.com/caelurium/boat-sdk-rs", tag = "v0.8.0" }
 caelum-protocol = { path = "../caelum-protocol" }
 futures-util = { version = "0.3", features = ["sink"] }
 ignore = "0.4"
