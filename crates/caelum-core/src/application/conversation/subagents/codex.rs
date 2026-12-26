@@ -1,5 +1,5 @@
-//! Codex reports the call, the agent lifecycle and the results of waits as
-//! distinct items. Only the receiver thread identifies the delegated work.
+//! Codex calls, lifecycle events and waits share a target. Only a launch
+//! establishes ownership: a worker can also message its parent or a peer.
 use std::collections::{HashMap, HashSet};
 
 use serde_json::{json, Value};
@@ -14,10 +14,31 @@ pub(in crate::application::conversation) fn is_item(item: &Value) -> bool {
     )
 }
 
+fn is_launch(item: &Value) -> bool {
+    match item["type"].as_str() {
+        Some("subAgentActivity") => item["kind"] == "started",
+        Some("collabAgentToolCall") => item["tool"] == "spawnAgent",
+        _ => false,
+    }
+}
+
+pub(in crate::application) fn has_activity(method: &str, data: &Value) -> bool {
+    match method {
+        "item/started" | "item/completed" => is_item(&data["item"]),
+        "turn/completed" => data["turn"]["items"]
+            .as_array()
+            .is_some_and(|items| items.iter().any(is_item)),
+        _ => false,
+    }
+}
+
 pub(in crate::application::conversation) fn is_task(entry: &Entry) -> bool {
-    entry.name == "subagent"
-        && entry.id.starts_with("codex-")
-        && entry.metadata["codexAction"].is_string()
+    entry.id.starts_with("codex-") && entry.metadata["codexAction"].is_string()
+}
+
+/// An activity target is only a correlation key. `child_id` proves ownership.
+pub(in crate::application) fn target_id(entry: &Entry) -> Option<&str> {
+    child_id(entry).or_else(|| entry.metadata["codexTarget"].as_str())
 }
 
 pub(in crate::application::conversation) fn items(
@@ -26,9 +47,9 @@ pub(in crate::application::conversation) fn items(
     complete: bool,
 ) -> Vec<Entry> {
     if item["type"] == "subAgentActivity" {
-        let child = item["agentThreadId"].as_str().filter(|id| valid_id(id));
+        let target = item["agentThreadId"].as_str().filter(|id| valid_id(id));
         let action = item["kind"].as_str().unwrap_or_default();
-        return vec![task(item, id, action, child, complete)];
+        return vec![task(item, id, action, target, complete)];
     }
 
     let action = item["tool"].as_str().unwrap_or_default();
@@ -52,23 +73,23 @@ pub(in crate::application::conversation) fn items(
     let multiple = receivers.len() > 1;
     receivers
         .into_iter()
-        .filter_map(|child| {
+        .filter_map(|target| {
             // A wait can time out or return a result for just one of its targets.
-            if matches!(action, "wait" | "listAgents") && item["agentsStates"][child].is_null() {
+            if matches!(action, "wait" | "listAgents") && item["agentsStates"][target].is_null() {
                 return None;
             }
             let key = if multiple {
-                format!("{id}:{child}")
+                format!("{id}:{target}")
             } else {
                 id.clone()
             };
-            Some(task(item, key, action, Some(child), complete))
+            Some(task(item, key, action, Some(target), complete))
         })
         .collect()
 }
 
-fn task(item: &Value, id: String, action: &str, child: Option<&str>, complete: bool) -> Entry {
-    let state = &item["agentsStates"][child.unwrap_or_default()];
+fn task(item: &Value, id: String, action: &str, target: Option<&str>, complete: bool) -> Entry {
+    let state = &item["agentsStates"][target.unwrap_or_default()];
     let call = item["status"].as_str().unwrap_or_default();
     let done = call == "completed" || (call.is_empty() && complete);
     // A completed spawn only acknowledges delivery. A linked worker can
@@ -81,17 +102,20 @@ fn task(item: &Value, id: String, action: &str, child: Option<&str>, complete: b
         Some("pendingInit" | "running") => "running",
         _ if matches!(call, "failed" | "errored") || !item["error"].is_null() => "error",
         _ if call == "interrupted" || action == "interrupted" => "cancelled",
-        _ if action == "completed" || (child.is_none() && done) => "completed",
+        _ if action == "completed" || (target.is_none() && done) => "completed",
         _ => "running",
     };
     let mut entry = Entry::new(id, EntryKind::Tool, String::new(), status != "running");
-    entry.name = "subagent".into();
-    entry.set_progress(status != "running", status);
-    entry.metadata = json!({"codexAction":action, "status":status});
-    if let Some(child) = child {
-        entry.metadata["sessionID"] = child.into();
-        entry.set_background();
+    entry.metadata = json!({"codexAction":action});
+    if let Some(target) = target {
+        if is_launch(item) {
+            entry.metadata["sessionID"] = target.into();
+            entry.set_background();
+        } else {
+            entry.metadata["codexTarget"] = target.into();
+        }
     }
+    set_status(&mut entry, status);
     let agent = item["agentPath"]
         .as_str()
         .and_then(|path| path.trim_end_matches('/').rsplit('/').next())
@@ -118,7 +142,7 @@ fn task(item: &Value, id: String, action: &str, child: Option<&str>, complete: b
             .or(message)
             .unwrap_or_default()
             .into();
-    } else if entry.complete() {
+    } else if status != "running" {
         entry.output = message
             .or(item["output"].as_str())
             .unwrap_or_default()
@@ -127,10 +151,40 @@ fn task(item: &Value, id: String, action: &str, child: Option<&str>, complete: b
     entry
 }
 
+fn followup(action: &str) -> bool {
+    matches!(
+        action,
+        "sendInput" | "sendMessage" | "resumeAgent" | "followupTask" | "interacted"
+    )
+}
+
+fn set_status(entry: &mut Entry, status: &str) {
+    // Keep the reported worker state for a late launch, but a delivered message
+    // by itself isn't a running background task in the sender's conversation.
+    entry.metadata["status"] = status.into();
+    let action = entry.metadata["codexAction"].as_str().unwrap_or_default();
+    let unlinked = entry.metadata["codexTarget"].is_string();
+    if unlinked && (status == "running" || followup(action)) {
+        entry.name = "Agent activity".into();
+    } else {
+        entry.name = "subagent".into();
+    }
+    let progress = if unlinked && status == "running" {
+        "completed"
+    } else {
+        status
+    };
+    entry.set_progress(progress != "running", progress.to_owned());
+}
+
 /// Preserve the launch ID (also the open detail tab's key) and its prompt.
 /// Resolved names and models often only arrive with the lifecycle item.
 pub(in crate::application::conversation) fn merge(task: &mut Entry, update: &Entry) {
     if let Some(child) = child_id(update) {
+        if task.metadata["codexTarget"].is_string() {
+            let pending = std::mem::replace(task, update.clone());
+            return merge(task, &pending);
+        }
         task.metadata["sessionID"] = child.into();
         task.set_background();
     }
@@ -141,39 +195,43 @@ pub(in crate::application::conversation) fn merge(task: &mut Entry, update: &Ent
     let action = update.metadata["codexAction"].as_str().unwrap_or_default();
     merge_details(task, update, action);
 
+    let status = update.metadata["status"]
+        .as_str()
+        .unwrap_or(update.status());
+    let complete = status != "running";
     // A sparse spawn receipt must not finish a child linked by an earlier event.
-    if child_id(task).is_some() && child_id(update).is_none() && update.status() == "completed" {
+    if child_id(task).is_some() && target_id(update).is_none() && status == "completed" {
         return;
     }
-    let followup = matches!(
-        action,
-        "sendInput" | "sendMessage" | "resumeAgent" | "followupTask" | "interacted"
-    );
-    let at = observed_at(update).or_else(|| update.started_at.filter(|_| !update.complete()));
+    let followup = followup(action);
+    let at = observed_at(update).or_else(|| update.started_at.filter(|_| !complete));
     if observed_at(task)
         .zip(at)
         .is_some_and(|(known, at)| at < known)
     {
         return;
     }
-    if task.complete() && !task.settled_by_parent() {
+    if task.metadata["status"] != "running" && !task.settled_by_parent() {
         // Closing a finished worker or replaying its launch is not a new result.
-        if !update.complete() {
+        if !complete {
             if !followup || observed_at(task).is_some_and(|end| at.is_none_or(|at| at <= end)) {
                 return;
             }
             task.output.clear();
             task.error.clear();
         } else if matches!(action, "closeAgent" | "interruptAgent" | "interrupted")
-            || (task.status() != update.status()
-                && (!task.output.is_empty() || !task.error.is_empty()))
-            || (task.status() != "completed" && update.status() == "completed")
+            || (task.status() != status && (!task.output.is_empty() || !task.error.is_empty()))
+            || (task.status() != "completed" && status == "completed")
         {
             return;
         }
     }
-    task.set_progress(update.complete(), update.status().to_owned());
-    task.metadata["status"] = update.status().into();
+    if task.metadata["codexTarget"].is_string() {
+        // Until the launch arrives, keep the action that produced this state
+        // so a follow-up can supersede earlier results when pages are joined.
+        task.metadata["codexAction"] = action.into();
+    }
+    set_status(task, status);
     if !update.error.is_empty() {
         task.error.clone_from(&update.error);
     }
@@ -181,7 +239,7 @@ pub(in crate::application::conversation) fn merge(task: &mut Entry, update: &Ent
         task.output.clone_from(&update.output);
     }
     task.history_output.clone_from(&task.output);
-    if update.complete() {
+    if complete {
         let end = update.metadata["ended"]
             .as_u64()
             .or(task.metadata["ended"].as_u64());
@@ -216,10 +274,10 @@ pub(super) fn reconcile(entries: &mut Vec<Entry>) {
         if update.previous_thread.is_some() || !is_task(update) {
             continue;
         }
-        let Some(child) = child_id(update) else {
+        let Some(target) = target_id(update) else {
             continue;
         };
-        let task = *tasks.entry(child.to_owned()).or_insert(index);
+        let task = *tasks.entry(target.to_owned()).or_insert(index);
         if task != index {
             merge(&mut before[task], update);
             consumed.insert(index);

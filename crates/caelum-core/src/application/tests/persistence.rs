@@ -1,6 +1,85 @@
 use super::*;
 
 #[test]
+fn repairing_codex_origins_persists_only_the_corrected_links() {
+    use caelum_protocol::SessionOrigin::Subagent;
+
+    let mut original = Workspace::default();
+    let scope = scope(Provider::Codex, "/scratch");
+    for (id, parent, entry) in [
+        ("worker", "chat", "codex-task"),
+        ("chat", "worker", "codex-message"),
+        ("nested", "worker", "codex-nested"),
+    ] {
+        let index = original.new_background_session(scope.clone());
+        let session = &mut original.sessions[index];
+        session.remote_id = Some(id.into());
+        session.origin = Some(Subagent {
+            parent_remote_id: parent.into(),
+            entry_id: entry.into(),
+        });
+    }
+    let mut snapshot = original.snapshot();
+    let chat = &mut snapshot.sessions[1];
+    chat.unbound = true;
+    chat.draft = "Unsent draft".into();
+    chat.queue.push(QueuedPrompt {
+        text: "Queued follow-up".into(),
+        options: Options::default(),
+        skills: Vec::new(),
+        provider_command: false,
+    });
+    chat.previous_threads = Arc::new(vec![crate::application::persistence::PreviousThread {
+        key: SessionKey {
+            scope: Scope {
+                provider: Provider::OpenCode,
+                ..scope
+            },
+            id: "ses_previous".into(),
+        },
+        context: crate::remote::Chat {
+            messages: vec![crate::remote::Message::User("Earlier prompt".into())],
+            clipped: false,
+        },
+    }]);
+    snapshot.sessions[2].archived = true;
+    let mut expected = snapshot.clone();
+    expected.sessions[1].origin = None;
+
+    for pass in 0..2 {
+        let decoded = serde_json::from_value(serde_json::to_value(snapshot).unwrap()).unwrap();
+        let mut app = Workspace::default();
+        app.enable_store("/unused-in-reducer-test".into());
+        let (load, _) = app.commands().pop().unwrap();
+        app.apply(Event::Completed(
+            load,
+            Ok(Reply::Snapshot(Some(Box::new(decoded)))),
+        ));
+        assert_eq!(
+            app.general_sidebar_sessions("", false),
+            [FeedSession::Local(1)]
+        );
+        assert_eq!(app.tab_owner(0), Some(1));
+        assert_eq!(app.snapshot(), expected);
+        let saves: Vec<_> = app
+            .commands()
+            .into_iter()
+            .filter_map(|(_, cmd)| match cmd {
+                Command::Save(_, saved) => Some(saved),
+                _ => None,
+            })
+            .collect();
+        if pass == 0 {
+            assert_eq!(saves.len(), 1);
+            assert_eq!(*saves[0], expected);
+        } else {
+            assert!(saves.is_empty());
+        }
+        snapshot = app.snapshot();
+    }
+}
+
+#[test]
 fn durable_submission_waits_for_its_snapshot_but_not_for_later_typing() {
     let mut app = Workspace::default();
     let index = app.new_session(scope(Provider::Codex, "/a"));

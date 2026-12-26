@@ -204,7 +204,7 @@ impl Workspace {
         &mut self,
         request: u64,
         index: usize,
-        summary: Summary,
+        mut summary: Summary,
         history: Option<SessionHistoryPage>,
     ) {
         let session = &mut self.sessions[index];
@@ -233,8 +233,12 @@ impl Workspace {
         if session.revision == revision {
             session.conversation.set_working(summary.working);
         }
+        let parent = summary.parent_id.take();
         update_summary(session, summary, request);
         let key = session.key().expect("resumed session");
+        if let Some(parent) = parent {
+            self.note_provider_parent(index, parent);
+        }
         let needs_page = history.is_none();
         if let Some(page) = history {
             self.complete_history(index, request, page);
@@ -354,5 +358,6 @@ impl Workspace {
                 self.subagent_finished(&key.scope.project, &key.id, end, at);
             }
         }
+        self.reconcile_codex_children(index);
     }
 }
