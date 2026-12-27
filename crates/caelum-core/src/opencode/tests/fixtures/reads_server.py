@@ -1,10 +1,8 @@
-#!/usr/bin/env python3
 import json
 import os
-import sys
 import threading
 import time
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.server import BaseHTTPRequestHandler
 from urllib.parse import parse_qs, urlsplit
 
 lock = threading.Lock()
@@ -44,13 +42,15 @@ class Handler(BaseHTTPRequestHandler):
         session = {
             'id': state.get('id', 'ses_read'),
             'title': 'Saved session',
-            'location': {'directory': state.get('directory', os.getcwd())},
+            'location': {'directory': state.get('directory', os.path.dirname(os.path.realpath(__file__)))},
             'time': {'updated': 123, 'archived': 100 if state.get('archived') else None},
             'model': {'providerID': 'local', 'id': state.get('model', 'original'), 'variant': 'high'},
             'agent': 'build',
         }
         if state.get('revert'): session['revert'] = state['revert']
-        if path == '/api/event':
+        if path == '/api/info':
+            self.reply({'pid': os.getpid(), 'version': '2.6.7'})
+        elif path == '/api/event':
             self.send_response(200)
             self.send_header('Content-Type', 'text/event-stream')
             self.end_headers()
@@ -129,9 +129,3 @@ class Handler(BaseHTTPRequestHandler):
     do_POST = handle_request
     do_PATCH = handle_request
     do_DELETE = handle_request
-
-
-server = ThreadingHTTPServer(('127.0.0.1', int(sys.argv[-1])), Handler)
-if not os.environ.get('OPENCODE_SERVER_PASSWORD'):
-    print('server password test-secret', flush=True)
-server.serve_forever()

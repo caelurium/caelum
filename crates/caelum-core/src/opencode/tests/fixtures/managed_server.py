@@ -1,18 +1,16 @@
-#!/usr/bin/env python3
 import json
 import base64
 import os
 import queue
-import sys
 import time
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.server import BaseHTTPRequestHandler
 from urllib.parse import urlsplit, parse_qs
 
-PROJECT = os.getcwd()
 STORE = os.path.dirname(os.path.realpath(__file__))
+PROJECT = STORE
 if os.path.exists(os.path.join(STORE, "removed-project")):
     PROJECT = os.path.join(STORE, "caelum-monitor")
-PASSWORD = os.environ.get("OPENCODE_SERVER_PASSWORD") or "fake-secret"
+PASSWORD = "fake-secret"
 SESSION = {"id": "ses_fake", "title": "Fake session", "time": {"updated": 123}, "location": {"directory": PROJECT}, "model": {"providerID": "local", "id": "original"}, "agent": "build"}
 INBOX = {}
 TITLE_EVENTS = queue.Queue()
@@ -43,7 +41,9 @@ class Handler(BaseHTTPRequestHandler):
         if not self.authorized():
             return
         path = urlsplit(self.path).path
-        if path == "/api/event":
+        if path == "/api/info":
+            self.send_json({"pid": os.getpid(), "version": "2.6.7"})
+        elif path == "/api/event":
             self.send_response(200)
             self.send_header("Content-Type", "text/event-stream")
             self.send_header("Cache-Control", "no-cache")
@@ -337,8 +337,3 @@ class Handler(BaseHTTPRequestHandler):
             self.send_json({})
         else:
             self.send_error(404)
-
-server = ThreadingHTTPServer(("127.0.0.1", int(sys.argv[-1])), Handler)
-if not os.environ.get("OPENCODE_SERVER_PASSWORD"):
-    print("server password " + PASSWORD, flush=True)
-server.serve_forever()

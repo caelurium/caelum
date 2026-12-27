@@ -154,11 +154,7 @@ pub(super) fn request_permission(
     thread::spawn(move || {
         // A shared service owns its wait. Timeout, dismissal and shutdown
         // must never manufacture a reject on behalf of another client.
-        let decision = if server.process_id.is_some() {
-            Some(waiter.wait(APPROVAL_TIMEOUT))
-        } else {
-            waiter.decision(APPROVAL_TIMEOUT)
-        };
+        let decision = waiter.decision(APPROVAL_TIMEOUT);
         {
             let mut revision = server.permission_revision.lock().unwrap();
             if decision.is_some() {

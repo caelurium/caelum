@@ -47,11 +47,8 @@ fn registered_service_streams_external_work_and_survives_provider_shutdown() {
         record["version"] = json!("2.2.1");
         fs::write(&registration, record.to_string()).unwrap();
 
-        let mut provider = OpenCodeProvider::new(
-            Arc::new(ProcessRegistry::default()),
-            ApprovalBroker::default(),
-            QuestionBroker::default(),
-        );
+        let mut provider =
+            OpenCodeProvider::new(ApprovalBroker::default(), QuestionBroker::default());
         Arc::get_mut(&mut provider.inner).unwrap().service_file = Some(registration.clone());
         let events = provider.subscribe();
         let sessions = provider.list_sessions(&directory.0).unwrap();
@@ -73,7 +70,7 @@ fn registered_service_streams_external_work_and_survives_provider_shutdown() {
             .unwrap()
             .current()
             .unwrap();
-        assert!(server.process_id.is_none());
+        assert_eq!(server.registered_pid, Some(u64::from(external.0.id())));
         let checkout = directory.0.canonicalize().unwrap();
         assert!(provider.ensure_checkout_idle(&checkout).is_err());
 
