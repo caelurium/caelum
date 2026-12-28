@@ -351,6 +351,8 @@ pub(crate) const SCENES: &[Scene] = &[
     ("review-threads", |s| scene(s, "review-threads")),
     ("providers", |s| scene(s, "providers")),
     ("provider-agents", |s| scene(s, "provider-agents")),
+    ("antigravity-settings", |s| scene(s, "antigravity-settings")),
+    ("antigravity-composer", |s| scene(s, "antigravity-composer")),
     ("notifications", |s| scene(s, "notifications")),
     ("storage", |s| scene(s, "storage")),
     ("about", |s| scene(s, "about")),

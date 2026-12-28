@@ -4,6 +4,24 @@ use caelum_core::application::{Provider, Scope};
 use serde_json::json;
 
 #[test]
+fn antigravity_mode_defaults_are_scoped_and_applied_to_new_sessions() {
+    let mut rt = design_runtime("antigravity-settings", (800., 620.));
+    let trigger = element(&rt, "Default mode-trigger");
+    assert_eq!(trigger.rect[2], 232.);
+    click(&mut rt, "Default mode-trigger");
+    click(&mut rt, "option2");
+    let app = &mut live_mut(&mut rt.state).app;
+    let mut scope = app.sessions[0].scope.clone();
+    scope.provider = Provider::Antigravity;
+    assert_eq!(
+        app.project_options(&scope).agent.as_deref(),
+        Some("accept-edits")
+    );
+    scope.provider = Provider::OpenCode;
+    assert_eq!(app.project_options(&scope).agent.as_deref(), Some("build"));
+}
+
+#[test]
 fn diagnostics_copy_only_statuses_and_clear_when_switching_providers() {
     let mut rt = design_runtime("provider-agents", (800., 620.));
     let clipboard = rune::clipboard::memory();

@@ -23,6 +23,12 @@ interactions = {
         {"t": 0.30, "type": "key", "name": "Tab", "ctrl": True},
     ]),
     "session-focus-model": ("provider-agents", [{"t": 0.25, "key": "settings-focus-model-trigger"}]),
+    "antigravity-modes": ("antigravity-composer", [{"t": 0.25, "key": "agent-trigger"}]),
+    "antigravity-subagent": ("antigravity-composer", [
+        {"t": 0.1, "type": "key", "name": "Escape"},
+        {"t": 0.35, "key": "subagent-0-acp-tool-review"},
+        {"t": 0.65, "type": "scroll", "key": "live-transcript-0", "dy": -180, "dur": 0.15},
+    ]),
     "ssh-providers": ("ssh-worktree", [{"t": 0.25, "key": "nav-settings"}, {"t": 0.5, "key": "settings-providers"}]),
     "ssh-provider-scope": ("ssh-worktree", [
         {"t": 0.2, "key": "nav-settings"}, {"t": 0.4, "key": "settings-providers"},
@@ -551,7 +557,8 @@ scenes += ("provider-timeout", "provider-rejection")
 scenes += ("turn-summary", "turn-summary-compact", "message-actions", "steering")
 scenes += ("overlapping-edits", "overlapping-edits-many")
 scenes += ("work-fold", "work-fold-codex", "work-fold-expanded", "work-fold-live", "work-fold-failed", "work-fold-exit")
-scenes += ("composer-skills", "codex-skills")
+scenes += ("composer-skills",)
+scenes += ("codex-skills", "antigravity-composer", "antigravity-settings")
 scenes += ("shells-collapsed", "scheduled-watch", "vercel", "vercel-settings", "sidebar-projects")
 scenes += ("shell-completed", "shell-output-completed", "shell-output-expired")
 scenes += ("checkout-output",)

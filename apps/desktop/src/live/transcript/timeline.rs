@@ -152,7 +152,7 @@ pub(super) fn timeline_row(
             for hint in items {
                 hints = hints.child(ui::caption(*hint, k));
             }
-            if session.scope.provider == caelum_core::application::Provider::OpenCode {
+            if session.scope.provider.supports_skills() {
                 hints = hints.child(ui::caption("$ Skills", k));
             }
             content = content

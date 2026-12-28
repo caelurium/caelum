@@ -49,10 +49,8 @@ pub(super) fn choices(l: &Live, owner: &EditorOwner, query: &str) -> Vec<Choice>
             Section::Templates,
         )
     }));
-    if let Some(s) = session
-        && let Some(commands) = l.app.provider_commands.get(&s.scope)
-    {
-        for c in commands {
+    if let Some(index) = owner.index() {
+        for c in l.app.commands_for(index) {
             if !items.iter().any(|i| i.value == c.name) {
                 items.push(make(
                     &c.name,

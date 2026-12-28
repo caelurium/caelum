@@ -2,6 +2,34 @@ use super::*;
 use crate::live::{live, live_mut};
 use caelum_core::application::{Provider, Scope};
 
+#[test]
+fn antigravity_modes_use_the_advertised_names_and_send_the_selected_id() {
+    use caelum_core::application::Command;
+    let mut rt = design_runtime("antigravity-composer", (800., 620.));
+    click(&mut rt, "agent-trigger");
+    assert_eq!(
+        element(&rt, "agent-popover").label.as_deref(),
+        Some("Choose mode")
+    );
+    for label in ["Default", "Accept edits", "Auto", "Plan"] {
+        assert!(
+            rt.elements()
+                .iter()
+                .any(|e| e.text.as_deref() == Some(label) && !e.text_cut)
+        );
+    }
+    click(&mut rt, "agent-choice-plan");
+    assert_eq!(
+        live(&rt.state).app.sessions[0].options.agent.as_deref(),
+        Some("plan")
+    );
+    fill(&mut rt, "live-draft-0", "Inspect the router");
+    key(&mut rt, Key::Enter, Mods::default());
+    assert!(live_mut(&mut rt.state).app.commands().iter().any(|(_, command)| matches!(
+        command, Command::Send(_, _, options, ..) if options.agent.as_deref() == Some("plan")
+    )));
+}
+
 fn reasoning_catalogue(l: &mut crate::live::Live, project: &str, provider: Provider) {
     l.app.choices.insert(Scope { project: project.into(), provider }, serde_json::from_value(serde_json::json!({
         "models":[{"id":"sample/reasoner","name":"Sample reasoner","efforts":[
