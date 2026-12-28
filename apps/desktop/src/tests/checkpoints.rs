@@ -30,6 +30,60 @@ fn checkpoint_restore_requires_the_reviewed_selection_and_an_idle_checkout() {
 }
 
 #[test]
+fn antigravity_checkpoints_review_local_files_before_restore() {
+    let mut rt = design_runtime("checkpoints", (800., 620.));
+    key(&mut rt, Key::Escape, Mods::default());
+    rt.update(|s, _| {
+        let app = &mut live_mut(s).app;
+        app.sessions[0].scope.provider = caelum_core::application::Provider::Antigravity;
+        app.commands();
+    });
+    fill(&mut rt, "live-draft-0", "/checkpoints");
+    key(&mut rt, Key::Enter, Mods::default());
+    let session = &live(&rt.state).app.sessions[0];
+    let checkpoint = session.checkpoints.last().unwrap().tree_oid.clone();
+    let project = session.scope.project.clone();
+    rt.update(|s, _| {
+        let l = live_mut(s);
+        let request = l
+            .app
+            .commands()
+            .into_iter()
+            .find_map(|(id, cmd)| match cmd {
+                Command::Task(Task::CheckpointDiff {
+                    project: path,
+                    tree_oid,
+                }) if path == project && tree_oid == checkpoint => Some(id),
+                _ => None,
+            })
+            .unwrap();
+        l.apply(Event::Completed(
+            request,
+            Ok(Reply::Task(TaskReply::CheckpointDiff(CheckpointDiff {
+                paths: vec!["src/main.rs".into()],
+                diff: "+reviewed".into(),
+                working_tree: "review-tree".into(),
+                truncated: false,
+            }))),
+        ));
+    });
+    advance(&mut rt, 0.2);
+    click(&mut rt, "checkpoint-restore");
+    click(&mut rt, "confirm-checkpoint-restore");
+    assert!(
+        live_mut(&mut rt.state)
+            .app
+            .commands()
+            .iter()
+            .any(|(_, command)| matches!(
+                command, Command::Task(Task::RestoreCheckpoint {
+                    tree_oid, expected_worktree: Some(tree), paths: Some(paths), ..
+                }) if tree_oid == &checkpoint && tree == "review-tree" && paths == &["src/main.rs"]
+            ))
+    );
+}
+
+#[test]
 fn late_checkpoint_diff_cannot_replace_the_new_selection() {
     let mut rt = design_runtime("checkpoints", (1280., 900.));
     click(&mut rt, "checkpoint-item-snapshot-0");

@@ -1,12 +1,4 @@
-use std::{
-    fs,
-    path::PathBuf,
-    sync::{
-        atomic::{AtomicU64, Ordering},
-        Arc,
-    },
-    time::Duration,
-};
+use std::{fs, path::PathBuf, sync::Arc, time::Duration};
 
 use caelum_protocol::ApprovalDecision;
 
@@ -15,7 +7,11 @@ use crate::{approvals::ApprovalBroker, processes::ProcessRegistry, questions::Qu
 
 const FAKE_SERVER: &str = include_str!("tests/fixtures/server.py");
 
+mod lifecycle;
+mod parity;
+
 struct Fixture {
+    _dir: tempfile::TempDir,
     root: PathBuf,
     project: PathBuf,
     server: PathBuf,
@@ -23,27 +19,31 @@ struct Fixture {
 
 impl Fixture {
     fn new() -> Self {
-        static NEXT: AtomicU64 = AtomicU64::new(0);
-        let root = std::env::temp_dir().join(format!(
-            "caelum-antigravity-test-{}-{}",
-            std::process::id(),
-            NEXT.fetch_add(1, Ordering::Relaxed)
-        ));
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
         let project = root.join("project");
         let server = root.join("fake-agy");
         fs::create_dir_all(&project).unwrap();
         crate::test_support::write_executable(&server, FAKE_SERVER);
         Self {
+            _dir: dir,
             root,
             project,
             server,
         }
     }
-}
 
-impl Drop for Fixture {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.root);
+    fn provider(&self) -> AntigravityProvider {
+        let provider = AntigravityProvider::with_executable(
+            Some(self.server.clone()),
+            Arc::default(),
+            ApprovalBroker::default(),
+            QuestionBroker::default(),
+        );
+        provider
+            .open_metadata(self.root.join("sessions.json"))
+            .unwrap();
+        provider
     }
 }
 
@@ -175,6 +175,10 @@ fn starts_lists_streams_replays_history_and_resolves_permissions() {
     assert_eq!(subagent.agent, "research");
     assert_eq!(subagent.description, "Codebase Researcher");
     assert_eq!(subagent.prompt, "Inspect lib.rs");
+    assert_eq!(subagent.model, None);
+    assert_eq!(subagent.session_id, None);
+    assert_eq!(subagent_entry.output, "Found 1 symbol");
+    assert_eq!(subagent_entry.status(), "completed");
 
     let details = provider
         .session_details(&fixture.project, &session_id)

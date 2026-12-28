@@ -1,6 +1,7 @@
 use super::{Options, Provider, ProviderRuntime, Reply, SessionKey, Steering, Summary};
 use crate::application::{
-    Attachment, AttachmentKind, CodexPermissions, ExportFormat, ForkBoundary, Scope,
+    commands::CodexCommand, Attachment, AttachmentKind, CodexPermissions, ExportFormat,
+    ForkBoundary, Scope,
 };
 use crate::opencode::Delivery;
 
@@ -31,6 +32,26 @@ impl Summary {
 }
 
 impl ProviderRuntime {
+    pub(super) fn commands(&self, scope: &Scope) -> Result<Reply, String> {
+        let path = &scope.project;
+        match scope.provider {
+            Provider::OpenCode => self.opencode.commands(path).map_err(|e| e.to_string()),
+            Provider::Antigravity => self.antigravity.commands(path).map_err(|e| e.to_string()),
+            Provider::Codex => Ok(CodexCommand::catalog()),
+        }
+        .map(Reply::Commands)
+    }
+
+    pub(super) fn skills(&self, scope: &Scope) -> Result<Reply, String> {
+        let path = &scope.project;
+        match scope.provider {
+            Provider::OpenCode => self.opencode.skills(path).map_err(|e| e.to_string()),
+            Provider::Antigravity => self.antigravity.skills(path).map_err(|e| e.to_string()),
+            Provider::Codex => self.codex.skills(path).map_err(|e| e.to_string()),
+        }
+        .map(Reply::Skills)
+    }
+
     pub(super) fn steer(
         &self,
         key: &SessionKey,
@@ -222,16 +243,13 @@ impl ProviderRuntime {
         from: &str,
         to: &str,
     ) -> Result<Reply, String> {
-        if key.scope.provider == Provider::Codex {
+        if matches!(key.scope.provider, Provider::Codex | Provider::Antigravity) {
             return crate::checkpoints::diff_since(&key.scope.project, from).map(|diff| {
                 Reply::ReviewedCheckpointFiles {
                     paths: diff.paths,
                     working_tree: diff.working_tree,
                 }
             });
-        }
-        if key.scope.provider != Provider::OpenCode {
-            return Err("File restoration is unavailable for this provider.".into());
         }
         self.opencode
             .checkpoint_files(&key.scope.project, &key.id, from, to)

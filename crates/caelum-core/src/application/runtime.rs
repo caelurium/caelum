@@ -114,10 +114,9 @@ impl ProviderRuntime {
         self.opencode.shutdown();
         // Disconnect before broker teardown can deny a detached turn's approvals.
         self.codex.shutdown();
-        self.approvals.shutdown();
-
-        self.processes.shutdown();
         self.antigravity.shutdown();
+        self.approvals.shutdown();
+        self.processes.shutdown();
     }
 
     fn execute(&self, command: &Command) -> Result<Reply, String> {
@@ -230,34 +229,8 @@ impl ProviderRuntime {
                 return Ok(Reply::Snapshot(snapshot.map(Box::new)));
             }
             Command::Save(store, state) => return store.save(state).map(|()| Reply::Done),
-            Command::Commands(scope) => {
-                return match scope.provider {
-                    Provider::OpenCode => self
-                        .opencode
-                        .commands(&scope.project)
-                        .map(Reply::Commands)
-                        .map_err(|e| e.to_string()),
-                    Provider::Antigravity => self
-                        .antigravity
-                        .commands(&scope.project)
-                        .map(Reply::Commands)
-                        .map_err(|e| e.to_string()),
-                    Provider::Codex => {
-                        Ok(Reply::Commands(super::commands::CodexCommand::catalog()))
-                    }
-                };
-            }
-            Command::Skills(scope) => {
-                return match scope.provider {
-                    Provider::Codex => self.codex.skills(&scope.project).map_err(|e| e.to_string()),
-                    Provider::OpenCode => self
-                        .opencode
-                        .skills(&scope.project)
-                        .map_err(|e| e.to_string()),
-                    Provider::Antigravity => Ok(Vec::new()),
-                }
-                .map(Reply::Skills);
-            }
+            Command::Commands(scope) => return self.commands(scope),
+            Command::Skills(scope) => return self.skills(scope),
             Command::BackgroundTasks(key) => {
                 return self
                     .opencode

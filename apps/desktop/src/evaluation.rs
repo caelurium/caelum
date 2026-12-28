@@ -681,6 +681,12 @@ pub(crate) fn density_scene(
 
 /// Populated regression scenes share the production renderer and use no services.
 pub fn scene(state: &mut Workspace, name: &str) {
+    if name == "antigravity-settings" {
+        return models::modes(state);
+    }
+    if name == "antigravity-composer" {
+        return models::acp_composer(state);
+    }
     if name == "handoff" {
         return handoff::scene(state);
     }

@@ -294,7 +294,8 @@ current models and saved favourites remain visible; arrow keys navigate the
 windowed catalogue, including after Tab moves focus. Escape or an outside click
 closes it; its footer can save the current model, effort and agent as provider defaults.
 For [Codex](codex.md#composer) models that offer **Fast mode**, the footer also
-lets you change and save the speed. Type `$` to pick a Codex or OpenCode skill.
+lets you change and save the speed. Type `$` to pick a Codex, OpenCode or
+[Antigravity](#antigravity) skill.
 Hover a response or Tab to its actions to copy, fork or bookmark it.
 The duration beside the agent below a completed response measures elapsed time from the
 original message through completion, including thinking, tool work and retries.
@@ -520,6 +521,30 @@ Antigravity support `/stats` and `/btw question` (`/ask` is an alias).
 sessions; choose a result to load that conversation.
 In an idle Codex session, `/compact` compacts the conversation and `/review`
 reviews uncommitted changes or follows the instructions after the command.
+
+### Antigravity
+
+Choose a mode in the composer or cycle with **Shift+Tab**. Settings → Providers
+sets the default for new conversations. Caelum uses the modes advertised by
+`agy` (Default, Accept edits, Auto and Plan in 1.6.4). It remembers the last
+confirmed mode, model and thinking level per checkout and session, and reapplies
+choices still available after a restart.
+
+Type **$** for skills. Caelum matches `agy --no-server --print /skills
+--output-format json` against the checkout's ACP commands. A prompt such as
+`Check this change $review` is sent as `/review Check this change`. Unknown
+mentions stay in the prompt. Type **/** for commands and workflows. In a
+conversation with history, `/compact` runs through `session/prompt` when
+advertised. It can finish without an assistant message.
+
+Open a subagent task to inspect its type, role, prompt, status and any reported
+output. In `agy` 1.6.4, `invoke_subagent` can finish with the answer only in
+the parent conversation. A tool-call ID identifies the launch, not a child
+conversation. Child history needs a separate session ID from the provider.
+
+After restarting, Caelum can [reload saved history](opencode.md#antigravity-recovery)
+and send a new turn. Use `/checkpoints` to review and restore local Git files.
+Restoring files leaves the Antigravity conversation intact.
 
 ### Prompt templates
 

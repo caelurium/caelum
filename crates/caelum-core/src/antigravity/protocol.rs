@@ -9,7 +9,7 @@ use caelum_protocol::{
 };
 use serde_json::{json, Value};
 
-use super::SessionOptionState;
+use super::{metadata::SessionMetadataStore, SessionOptionState};
 
 pub(crate) fn permission_option(
     params: &Value,
@@ -30,7 +30,7 @@ pub(super) fn parse_session_list(
     result: &Value,
     project_path: &Path,
     working: &HashSet<String>,
-    options: &HashMap<String, SessionOptionState>,
+    metadata: &SessionMetadataStore,
 ) -> Vec<AntigravitySession> {
     let expected = project_path.to_string_lossy();
     let Some(items) = result["sessions"].as_array() else {
@@ -50,18 +50,26 @@ pub(super) fn parse_session_list(
             }
             let title = item["title"].as_str().unwrap_or_default().trim().to_owned();
             let updated_at = parse_timestamp_ms(&item["updatedAt"]);
-            let opts = options.get(id);
+            let mut opts = metadata.options(project_path, id);
+            update_options(&mut opts, item);
             Some(AntigravitySession {
                 id: id.to_owned(),
                 title,
                 updated_at,
                 is_working: working.contains(id),
-                model: opts.and_then(|o| o.model.clone()),
-                effort: opts.and_then(|o| o.effort.clone()),
-                agent: opts.and_then(|o| o.agent.clone()),
+                model: opts.model,
+                effort: opts.effort,
+                agent: opts.agent,
             })
         })
         .collect()
+}
+
+pub(super) fn mode_option(result: &Value) -> Option<&Value> {
+    result["configOptions"]
+        .as_array()?
+        .iter()
+        .find(|o| o["id"] == "mode" || o["category"] == "mode")
 }
 
 pub(super) fn parse_choices(result: &Value) -> ProviderChoices {
@@ -161,12 +169,21 @@ pub(super) fn parse_choices(result: &Value) -> ProviderChoices {
         }
     }
 
-    let agents: Vec<ProviderChoice> = result["modes"]["availableModes"]
+    let modes = result["modes"]["availableModes"]
         .as_array()
+        .filter(|m| !m.is_empty())
+        .or_else(|| mode_option(result)?["options"].as_array());
+    let agents = modes
         .into_iter()
         .flatten()
         .filter_map(|mode| {
-            let id = mode["id"].as_str()?;
+            let id = mode["id"]
+                .as_str()
+                .or_else(|| mode["value"].as_str())?
+                .trim();
+            if id.is_empty() {
+                return None;
+            }
             let name = mode["name"].as_str().unwrap_or(id);
             Some(ProviderChoice {
                 id: id.to_owned(),
@@ -183,12 +200,33 @@ pub(super) fn parse_choices(result: &Value) -> ProviderChoices {
     }
 }
 
+/// Mode notifications and config replies can be partial. Changing model can
+/// also select a new default thinking level.
+pub(crate) fn update_options(current: &mut SessionOptionState, value: &Value) {
+    merge_options(current, parse_current_options(value));
+}
+
+pub(crate) fn merge_options(current: &mut SessionOptionState, next: SessionOptionState) {
+    if next.model.is_some() {
+        current.model = next.model;
+    }
+    if next.effort.is_some() {
+        current.effort = next.effort;
+    }
+    if next.agent.is_some() {
+        current.agent = next.agent;
+    }
+}
+
 pub(super) fn parse_current_options(result: &Value) -> SessionOptionState {
     let mut state = SessionOptionState::default();
     if let Some(options) = result["configOptions"].as_array() {
         for opt in options {
-            let value = opt["currentValue"].as_str().map(str::to_owned);
-            match opt["id"].as_str() {
+            let value = opt["currentValue"]
+                .as_str()
+                .filter(|s| !s.is_empty())
+                .map(str::to_owned);
+            match opt["category"].as_str().or_else(|| opt["id"].as_str()) {
                 Some("model") => state.model = value,
                 Some("thought_level") => state.effort = value,
                 Some("mode") => state.agent = value,
@@ -202,19 +240,24 @@ pub(super) fn parse_current_options(result: &Value) -> SessionOptionState {
             .map(str::to_owned);
     }
     if state.agent.is_none() {
-        state.agent = result["modes"]["currentModeId"].as_str().map(str::to_owned);
+        state.agent = result["modes"]["currentModeId"]
+            .as_str()
+            .or_else(|| result["currentModeId"].as_str())
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned);
     }
     state
 }
 
-pub(super) fn parse_available_commands(update: &Value) -> Vec<OpenCodeCommandInfo> {
+pub(crate) fn parse_available_commands(update: &Value) -> Vec<OpenCodeCommandInfo> {
+    let mut seen = HashSet::new();
     update["availableCommands"]
         .as_array()
         .into_iter()
         .flatten()
         .filter_map(|item| {
-            let name = item["name"].as_str()?.trim();
-            if name.is_empty() {
+            let name = item["name"].as_str()?.trim().trim_start_matches('/');
+            if name.is_empty() || name.contains(char::is_whitespace) || !seen.insert(name) {
                 return None;
             }
             Some(OpenCodeCommandInfo {
@@ -284,7 +327,7 @@ pub(crate) fn format_plan_entries(entries: &[Value]) -> String {
 /// Convert replayed ACP `session/update` payloads into normalized history items.
 pub(super) fn history_from_updates(
     updates: &[Value],
-    is_working: bool,
+    session_id: &str,
     opts: &SessionOptionState,
     project_path: Option<&Path>,
 ) -> SessionHistoryPage {
@@ -358,7 +401,8 @@ pub(super) fn history_from_updates(
                     .entry(tool_id.to_owned())
                     .or_insert_with(|| Value::Object(serde_json::Map::new()));
                 super::tools::merge_raw_tool(raw_state, update);
-                let normalized = super::tools::normalize_tool(raw_state, project_path);
+                let normalized =
+                    super::tools::normalize_tool(raw_state, project_path, Some(session_id));
                 let item = json!({
                     "id": format!("acp-tool-{tool_id}"),
                     "type": "tool",
@@ -417,7 +461,7 @@ pub(super) fn history_from_updates(
     SessionHistoryPage {
         data,
         next_cursor: None,
-        is_working: Some(is_working),
+        is_working: Some(false),
         model: opts.model.clone(),
         effort: opts.effort.clone(),
         agent: opts.agent.clone(),

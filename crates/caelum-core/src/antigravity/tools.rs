@@ -25,7 +25,7 @@ pub(crate) fn merge_raw_tool(target: &mut Value, update: &Value) {
     let Some(map) = target.as_object_mut() else {
         return;
     };
-    for key in ["toolCallId", "name", "kind", "title", "status"] {
+    for key in ["toolCallId", "name", "kind", "title", "status", "error"] {
         if let Some(value) = update[key].as_str().filter(|s| !s.is_empty()) {
             map.insert(key.to_owned(), Value::String(value.to_owned()));
         }
@@ -38,11 +38,18 @@ pub(crate) fn merge_raw_tool(target: &mut Value, update: &Value) {
     }
     if let Some(content) = update["content"].as_array().filter(|a| !a.is_empty()) {
         map.insert("content".into(), Value::Array(content.clone()));
+    } else if map
+        .get("name")
+        .is_some_and(|name| name == "invoke_subagent")
+        && (update["rawOutput"].is_string() || update["rawOutput"]["output"].is_string())
+    {
+        // A structured final report supersedes earlier progress text.
+        map.remove("content");
     }
-    if !update["rawOutput"].is_null() {
-        map.insert("rawOutput".into(), update["rawOutput"].clone());
+    if update["sessionUpdate"] == "tool_call" && !map.contains_key("status") {
+        map.insert("status".into(), json!("pending"));
     }
-    for key in ["args", "rawInput"] {
+    for key in ["args", "rawInput", "rawOutput"] {
         let incoming = &update[key];
         if incoming.is_null() {
             continue;
@@ -63,7 +70,11 @@ pub(crate) fn merge_raw_tool(target: &mut Value, update: &Value) {
 }
 
 /// Normalize an accumulated ACP tool payload into Caelum's canonical `Entry` fields.
-pub(crate) fn normalize_tool(raw: &Value, project_path: Option<&Path>) -> NormalizedTool {
+pub(crate) fn normalize_tool(
+    raw: &Value,
+    project_path: Option<&Path>,
+    parent: Option<&str>,
+) -> NormalizedTool {
     let raw_name = raw["name"].as_str().unwrap_or_default().trim();
     let kind = raw["kind"].as_str().unwrap_or_default().trim();
     let title = raw["title"].as_str().unwrap_or_default().trim();
@@ -79,6 +90,45 @@ pub(crate) fn normalize_tool(raw: &Value, project_path: Option<&Path>) -> Normal
 
     let mut metadata = Map::new();
     metadata.insert("acp".into(), raw.clone());
+
+    if raw_name == "invoke_subagent" {
+        // agy normally sends both args and rawInput. Updates can contain
+        // only part of either, and the tool call ID identifies the launch,
+        // never the child conversation.
+        let field = |keys: &[&str]| args_str(&args, keys).or_else(|| args_str(&raw["args"], keys));
+        let agent = field(&["TypeName", "agent"]).unwrap_or_else(|| "Subagent".into());
+        let description = field(&["Description", "description", "Role", "role"])
+            .or_else(|| (!title.is_empty() && title != "Run invoke_subagent").then(|| title.into()))
+            .unwrap_or_else(|| "Delegated task".into());
+        let prompt = field(&["Prompt", "prompt"]).unwrap_or_default();
+        let model = field(&["Model", "model"]).filter(|m| !m.eq_ignore_ascii_case("inherit"));
+        let result = &raw["rawOutput"];
+        let (mut output, error, _) = extract_output(raw, OutputKind::Other);
+        // Only structured provider output can link a session. Never guess
+        // an ID from the prompt, the parent session or arbitrary report text.
+        if let Some(child) = args_str(
+            result,
+            &["childSessionId", "sessionId", "sessionID", "conversationId"],
+        )
+        .filter(|id| {
+            crate::application::subagents::valid_id(id)
+                && Some(id.as_str()) != parent
+                && raw["toolCallId"] != id.as_str()
+        }) {
+            metadata.insert("sessionID".into(), json!(child));
+        }
+        if raw["content"].is_null() && result.is_object() && result["output"].is_null() {
+            output = args_str(result, &["text", "result"]).unwrap_or_default();
+        }
+        return NormalizedTool {
+            name: "subagent".into(),
+            status,
+            input: json!({ "agent": agent, "description": description, "prompt": prompt, "model": model }).to_string(),
+            output,
+            error,
+            metadata: Value::Object(metadata),
+        };
+    }
 
     if is_edit_tool(raw_name, kind, has_diff_content) {
         let (path, patch) = build_patch(raw, &args, title, project_path);
@@ -217,32 +267,6 @@ pub(crate) fn normalize_tool(raw: &Value, project_path: Option<&Path>) -> Normal
         };
     }
 
-    if raw_name == "invoke_subagent" {
-        let agent = args_str(&args, &["TypeName", "agent"]).unwrap_or_else(|| "Subagent".into());
-        let description =
-            args_str(&args, &["Role", "description"]).unwrap_or_else(|| "Delegated task".into());
-        let prompt = args_str(&args, &["Prompt", "prompt"]).unwrap_or_default();
-        let model = args_str(&args, &["Model", "model"]).filter(|m| m != "inherit");
-        let mut input_obj = Map::new();
-        input_obj.insert("agent".into(), Value::String(agent));
-        input_obj.insert("description".into(), Value::String(description));
-        if !prompt.is_empty() {
-            input_obj.insert("prompt".into(), Value::String(prompt));
-        }
-        if let Some(model) = model {
-            input_obj.insert("model".into(), Value::String(model));
-        }
-        let (output, error, _) = extract_output(raw, OutputKind::Other);
-        return NormalizedTool {
-            name: "subagent".into(),
-            status,
-            input: Value::Object(input_obj).to_string(),
-            output,
-            error,
-            metadata: Value::Object(metadata),
-        };
-    }
-
     let name = if !raw_name.is_empty() {
         raw_name
     } else if !title.is_empty() {
@@ -288,7 +312,7 @@ pub(crate) fn session_line_changes(items: &[Value]) -> Option<LineChanges> {
             continue;
         }
         let status = item["status"].as_str().unwrap_or_default();
-        if matches!(status, "pending" | "in_progress" | "running" | "failed") {
+        if !matches!(status, "completed" | "success" | "succeeded") {
             continue;
         }
         let input_str = item["input"].as_str().unwrap_or_default();

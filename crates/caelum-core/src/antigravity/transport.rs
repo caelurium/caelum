@@ -2,7 +2,6 @@ use std::{
     collections::{HashMap, HashSet},
     io::{BufRead, BufReader},
     path::{Path, PathBuf},
-    process::{Command, Stdio},
     sync::{
         atomic::{AtomicBool, AtomicU64, Ordering},
         mpsc, Arc, Mutex,
@@ -10,20 +9,17 @@ use std::{
     thread,
 };
 
-use caelum_protocol::{AntigravityEvent, ApprovalDecision, PermissionRequest};
+use caelum_protocol::{AntigravityEvent, PermissionRequest};
 use serde_json::{json, Value};
 
 use super::{
-    lock,
+    lock, process,
     progress::{ProgressEffect, SessionProgressTracker, REACTIVE_SETTLE_DELAY},
     protocol, questions, AcpConnection, AntigravityError, AntigravityProvider, Connection,
-    EventSubscribers, NeutralDir, PendingCall, PendingRequests, ReaderContext, APPROVAL_TIMEOUT,
-    PROVIDER_NAME, REQUEST_TIMEOUT,
+    EventSubscribers, PendingCall, PendingRequests, ReaderContext, APPROVAL_TIMEOUT, PROVIDER_NAME,
+    REQUEST_TIMEOUT,
 };
-use crate::{
-    approvals::ApprovalBroker, json_lines::JsonLines, processes::ProcessRegistry,
-    questions::QuestionBroker,
-};
+use crate::{approvals::ApprovalBroker, json_lines::JsonLines, questions::QuestionBroker};
 
 impl AntigravityProvider {
     /// Whether the Antigravity CLI executable is available on this machine.
@@ -49,20 +45,33 @@ impl AntigravityProvider {
         if let Some(existing) = self.live_connection()? {
             return Ok(existing);
         }
-        let connection = spawn_connection(
-            self.executable(),
-            project.path(),
-            &self.inner.processes,
-            self.inner.approvals.clone(),
-            self.inner.questions.clone(),
-            self.inner.subscribers.clone(),
-        )?;
+        let connection = spawn_connection(self.executable()?, project.path(), &self.inner)?;
         let mut slot = lock(&self.inner.connection);
         if matches!(*slot, Connection::Closed) {
             drop(slot);
-            connection.alive.store(false, Ordering::Release);
-            let _ = self.inner.processes.terminate(connection.process_id);
+            connection.close(&self.inner.processes);
             return Err(AntigravityError::ConnectionClosed);
+        }
+        // Shutdown must be able to interrupt an unresponsive initialize RPC.
+        *slot = Connection::Starting(connection.clone());
+        drop(slot);
+        let initialized = connection.request(
+            "initialize",
+            json!({
+                "protocolVersion": 1,
+                "clientCapabilities": {},
+                "clientInfo": {"name":"caelum", "version":env!("CARGO_PKG_VERSION")},
+            }),
+        );
+        let mut slot = lock(&self.inner.connection);
+        if matches!(*slot, Connection::Closed) {
+            return Err(AntigravityError::ConnectionClosed);
+        }
+        if let Err(error) = initialized {
+            *slot = Connection::Vacant;
+            drop(slot);
+            connection.close(&self.inner.processes);
+            return Err(error);
         }
         *slot = Connection::Connected(connection.clone());
         Ok(connection)
@@ -74,13 +83,20 @@ impl AntigravityProvider {
             Connection::Connected(connection) if connection.alive.load(Ordering::Acquire) => {
                 Ok(Some(connection.clone()))
             }
-            Connection::Vacant | Connection::Connected(_) => Ok(None),
+            Connection::Vacant | Connection::Starting(_) | Connection::Connected(_) => Ok(None),
         }
     }
 
     pub(super) fn executable(&self) -> Result<PathBuf, AntigravityError> {
         if let Some(path) = &self.inner.executable {
             return Ok(path.clone());
+        }
+        // Unit tests must opt into a fixture explicitly; never start the
+        // developer's signed-in CLI just because it is installed on PATH.
+        if cfg!(test) {
+            return Err(AntigravityError::Launch(
+                "No Antigravity test executable".into(),
+            ));
         }
         if let Some(env_path) = std::env::var_os("CAELUM_ANTIGRAVITY_BIN") {
             let path = PathBuf::from(env_path);
@@ -97,6 +113,12 @@ impl AntigravityProvider {
     }
 }
 
+pub(super) enum ReplyRoute {
+    New(String),
+    Load(String),
+    Other,
+}
+
 impl AcpConnection {
     pub(super) fn request(&self, method: &str, params: Value) -> Result<Value, AntigravityError> {
         if !self.alive.load(Ordering::Acquire) {
@@ -105,7 +127,12 @@ impl AcpConnection {
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
         let id_key = id.to_string();
         let (sender, receiver) = mpsc::channel();
-        lock(&self.pending).insert(id_key.clone(), PendingCall::Reply(sender));
+        let route = match method {
+            "session/new" => ReplyRoute::New(params["cwd"].as_str().unwrap().into()),
+            "session/load" => ReplyRoute::Load(params["sessionId"].as_str().unwrap().into()),
+            _ => ReplyRoute::Other,
+        };
+        lock(&self.pending).insert(id_key.clone(), PendingCall::Reply { sender, route });
         if let Err(error) = self
             .writer
             .send(&json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": params }))
@@ -179,44 +206,13 @@ pub(super) fn send_prompt_parts(
     Ok(())
 }
 
-pub(super) fn spawn_connection(
-    executable: Result<PathBuf, AntigravityError>,
+fn spawn_connection(
+    executable: PathBuf,
     project_path: &Path,
-    processes: &Arc<ProcessRegistry>,
-    approvals: ApprovalBroker,
-    questions: QuestionBroker,
-    subscribers: EventSubscribers,
+    inner: &super::ProviderInner,
 ) -> Result<Arc<AcpConnection>, AntigravityError> {
-    let executable = executable?;
-    // Spawn the shared ACP front-end in an empty neutral directory with per-session
-    // workers so unrelated repos and their AGENTS.md never leak across sessions.
-    let launch_dir = NeutralDir::create()?;
-    let mut command = Command::new(&executable);
-    command
-        .args(["acp", "--stdio", "--process-per-session"])
-        .current_dir(&launch_dir.0)
-        .env("PATH", crate::executable::path(&executable))
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null());
-
-    let mut child = command.spawn().map_err(|error| {
-        AntigravityError::Launch(format!(
-            "Could not launch `{}` acp --stdio --process-per-session: {error}",
-            executable.display()
-        ))
-    })?;
-    let stdin = child
-        .stdin
-        .take()
-        .ok_or_else(|| AntigravityError::Launch("Antigravity ACP stdin unavailable".into()))?;
-    let stdout = child
-        .stdout
-        .take()
-        .ok_or_else(|| AntigravityError::Launch("Antigravity ACP stdout unavailable".into()))?;
-    let process_id = processes
-        .register(child)
-        .map_err(|e| AntigravityError::Launch(e.to_string()))?;
+    let (process, launch_dir, stdin, stdout) =
+        process::Process::launch(&executable, &inner.processes)?;
 
     let writer = JsonLines::new(stdin);
     let pending = Arc::new(Mutex::new(HashMap::new()));
@@ -224,26 +220,24 @@ pub(super) fn spawn_connection(
     let alive = Arc::new(AtomicBool::new(true));
     let progress = Arc::new(Mutex::new(SessionProgressTracker::default()));
     let replays = Arc::new(Mutex::new(HashMap::new()));
-    let commands = Arc::new(Mutex::new(Vec::new()));
-    let session_options = Arc::new(Mutex::new(HashMap::new()));
+    let commands = Arc::new(super::catalogue::Commands::default());
     let session_titles = Arc::new(Mutex::new(HashMap::new()));
     let session_projects = Arc::new(Mutex::new(HashMap::new()));
     let transcripts = Arc::new(Mutex::new(super::titles::TranscriptStore::default()));
 
     let connection = Arc::new(AcpConnection {
-        process_id,
+        process,
         _launch_dir: launch_dir,
         writer: writer.clone(),
         pending: pending.clone(),
         next_id: next_id.clone(),
         alive: alive.clone(),
-        loaded_sessions: Mutex::new(HashSet::new()),
+        workers: Mutex::default(),
         progress: progress.clone(),
         replays: replays.clone(),
-        choices: Arc::new(Mutex::new(None)),
+        choices: Mutex::default(),
         tier: Arc::new(Mutex::new(None)),
         commands: commands.clone(),
-        session_options: session_options.clone(),
         session_titles: session_titles.clone(),
         session_projects: session_projects.clone(),
         session_changes: Mutex::new(HashMap::new()),
@@ -253,35 +247,25 @@ pub(super) fn spawn_connection(
     spawn_reader(
         stdout,
         ReaderContext {
+            processes: Arc::downgrade(&inner.processes),
+            process,
             pending,
             writer,
             next_id,
             alive,
-            subscribers,
-            approvals,
-            questions,
+            subscribers: inner.subscribers.clone(),
+            approvals: inner.approvals.clone(),
+            questions: inner.questions.clone(),
             default_project: project_path.to_path_buf(),
             progress,
             replays,
             commands,
-            session_options,
+            metadata: inner.metadata.clone(),
             session_titles,
             session_projects,
             transcripts,
         },
     );
-
-    connection.request(
-        "initialize",
-        json!({
-            "protocolVersion": 1,
-            "clientCapabilities": {},
-            "clientInfo": {
-                "name": "caelum",
-                "version": env!("CARGO_PKG_VERSION"),
-            }
-        }),
-    )?;
 
     Ok(connection)
 }
@@ -299,6 +283,8 @@ fn resolve_project(
 fn spawn_reader(stdout: std::process::ChildStdout, context: ReaderContext) {
     thread::spawn(move || {
         let ReaderContext {
+            processes,
+            process,
             pending,
             writer,
             next_id,
@@ -310,7 +296,7 @@ fn spawn_reader(stdout: std::process::ChildStdout, context: ReaderContext) {
             progress,
             replays,
             commands,
-            session_options,
+            metadata,
             session_titles,
             session_projects,
             transcripts,
@@ -344,7 +330,19 @@ fn spawn_reader(stdout: std::process::ChildStdout, context: ReaderContext) {
                     Ok(message.get("result").cloned().unwrap_or(Value::Null))
                 };
                 match call {
-                    Some(PendingCall::Reply(sender)) => {
+                    Some(PendingCall::Reply { sender, route }) => {
+                        // The very next line can already be a live notification.
+                        match (route, &result) {
+                            (ReplyRoute::New(project), Ok(reply)) => {
+                                if let Some(id) = reply["sessionId"].as_str() {
+                                    lock(&session_projects).insert(id.into(), project);
+                                }
+                            }
+                            (ReplyRoute::Load(id), _) => {
+                                lock(&replays).remove(&id);
+                            }
+                            _ => {}
+                        }
                         let _ = sender.send(result);
                     }
                     Some(PendingCall::Prompt {
@@ -387,16 +385,15 @@ fn spawn_reader(stdout: std::process::ChildStdout, context: ReaderContext) {
                 let method = message["method"].as_str().unwrap_or_default().to_owned();
                 let id = message["id"].clone();
                 let params = message.get("params").cloned().unwrap_or(Value::Null);
-                let writer = writer.clone();
-                let approvals = approvals.clone();
-                let project = resolve_project(
-                    &session_projects,
-                    params["sessionId"].as_str(),
-                    &default_project,
-                );
-                thread::spawn(move || {
-                    handle_server_request(&writer, &approvals, &project, id, &method, &params);
-                });
+                let project = params["sessionId"]
+                    .as_str()
+                    .and_then(|sid| lock(&session_projects).get(sid).cloned());
+                let Some(project) = project else {
+                    let _ = writer.send(&json!({"jsonrpc":"2.0","id":id,
+                        "error":{"code":-32602,"message":"Unknown Antigravity session"}}));
+                    continue;
+                };
+                handle_server_request(&writer, &approvals, &project, id, &method, &params);
                 continue;
             }
 
@@ -404,11 +401,43 @@ fn spawn_reader(stdout: std::process::ChildStdout, context: ReaderContext) {
                 let method = message["method"].as_str().unwrap_or_default();
                 let params = message.get("params").cloned().unwrap_or(Value::Null);
                 if method == "session/update" {
-                    let project = resolve_project(
-                        &session_projects,
-                        params["sessionId"].as_str(),
-                        &default_project,
-                    );
+                    let update = &params["update"];
+                    let Some(sid) = params["sessionId"].as_str() else {
+                        continue;
+                    };
+                    // Never attribute a late update from a closed probe to
+                    // the first project that started this shared transport.
+                    let Some(project) = lock(&session_projects).get(sid).cloned() else {
+                        continue;
+                    };
+                    let kind = update["sessionUpdate"].as_str();
+                    if kind == Some("session_info_update") {
+                        if let Some(title) = update["title"]
+                            .as_str()
+                            .map(str::trim)
+                            .filter(|s| !s.is_empty())
+                        {
+                            lock(&session_titles).insert(sid.to_owned(), title.to_owned());
+                        }
+                    }
+                    // Command updates describe the live worker even if
+                    // advertised before the session/load response.
+                    if kind != Some("available_commands_update") {
+                        if let Some(replay) = lock(&replays).get(sid) {
+                            let _ = replay.send(update.clone());
+                            continue;
+                        }
+                    }
+                    match kind {
+                        Some("available_commands_update") => commands.update(&project, update),
+                        Some("current_mode_update" | "config_option_update") => {
+                            let mut store = lock(&metadata);
+                            let mut options = store.options(Path::new(&project), sid);
+                            protocol::update_options(&mut options, update);
+                            let _ = store.set_options(Path::new(&project), sid, &options);
+                        }
+                        _ => {}
+                    }
                     handle_session_update(
                         &project,
                         &params,
@@ -419,27 +448,28 @@ fn spawn_reader(stdout: std::process::ChildStdout, context: ReaderContext) {
                         &questions,
                         &subscribers,
                         &progress,
-                        &replays,
-                        &commands,
-                        &session_options,
-                        &session_titles,
                         &transcripts,
                     );
                 }
             }
         }
 
-        alive.store(false, Ordering::Release);
         let mut affected_projects: HashSet<String> =
             lock(&session_projects).values().cloned().collect();
         affected_projects.insert(default_project.clone());
         for project in &affected_projects {
             questions.clear(PROVIDER_NAME, project, None);
+            approvals.dismiss_project(PROVIDER_NAME, project);
+        }
+        if alive.swap(false, Ordering::AcqRel) {
+            if let Some(processes) = processes.upgrade() {
+                process.terminate(&processes);
+            }
         }
         let remaining: Vec<_> = lock(&pending).drain().map(|(_, call)| call).collect();
         for call in remaining {
             match call {
-                PendingCall::Reply(sender) => {
+                PendingCall::Reply { sender, .. } => {
                     let _ = sender.send(Err("Antigravity ACP connection closed".into()));
                 }
                 PendingCall::Prompt {
@@ -506,51 +536,11 @@ fn handle_session_update(
     questions: &QuestionBroker,
     subscribers: &EventSubscribers,
     progress: &Arc<Mutex<SessionProgressTracker>>,
-    replays: &super::ReplayBuffers,
-    commands: &Arc<Mutex<Vec<caelum_protocol::OpenCodeCommandInfo>>>,
-    session_options: &Arc<Mutex<HashMap<String, super::SessionOptionState>>>,
-    session_titles: &Arc<Mutex<HashMap<String, String>>>,
     transcripts: &Arc<Mutex<super::titles::TranscriptStore>>,
 ) {
     let session_id = params["sessionId"].as_str().map(str::to_owned);
     let update = &params["update"];
     let kind = update["sessionUpdate"].as_str().unwrap_or_default();
-
-    if kind == "available_commands_update" {
-        let parsed = protocol::parse_available_commands(update);
-        if !parsed.is_empty() {
-            *lock(commands) = parsed;
-        }
-    }
-
-    if kind == "current_mode_update" {
-        if let (Some(sid), Some(mode)) = (session_id.as_deref(), update["currentModeId"].as_str()) {
-            lock(session_options)
-                .entry(sid.to_owned())
-                .or_default()
-                .agent = Some(mode.to_owned());
-        }
-    }
-
-    if kind == "session_info_update" {
-        if let (Some(sid), Some(title)) = (
-            session_id.as_deref(),
-            update["title"]
-                .as_str()
-                .map(str::trim)
-                .filter(|t| !t.is_empty()),
-        ) {
-            lock(session_titles).insert(sid.to_owned(), title.to_owned());
-        }
-    }
-
-    if let Some(sid) = session_id.as_deref() {
-        let mut buffers = lock(replays);
-        if let Some(buffer) = buffers.get_mut(sid) {
-            buffer.push(update.clone());
-            return;
-        }
-    }
 
     if kind == "agent_message_chunk"
         && session_id
@@ -719,28 +709,31 @@ fn handle_server_request(
     } else {
         summary.clone()
     };
-    let decision = approvals
-        .request(PermissionRequest {
-            provider: PROVIDER_NAME.into(),
-            project_path: project.to_owned(),
-            session_id,
-            request_id,
-            summary,
-            description,
-            provider_details: params.clone(),
-        })
-        .map(|waiter| waiter.wait(APPROVAL_TIMEOUT))
-        .unwrap_or(ApprovalDecision::Deny);
-
-    let outcome = super::protocol::permission_option(params, decision)
-        .map(|option_id| json!({ "outcome": "selected", "optionId": option_id }))
-        .unwrap_or_else(|| json!({ "outcome": "cancelled" }));
-
-    let _ = writer.send(&json!({
-        "jsonrpc": "2.0",
-        "id": id,
-        "result": { "outcome": outcome }
-    }));
+    // Register in wire order so EOF cannot dismiss requests before they exist.
+    let waiter = approvals.request(PermissionRequest {
+        provider: PROVIDER_NAME.into(),
+        project_path: project.to_owned(),
+        session_id,
+        request_id,
+        summary,
+        description,
+        provider_details: params.clone(),
+    });
+    let writer = writer.clone();
+    let params = params.clone();
+    thread::spawn(move || {
+        let outcome = waiter
+            .ok()
+            .and_then(|w| w.decision(APPROVAL_TIMEOUT))
+            .and_then(|decision| protocol::permission_option(&params, decision))
+            .map(|option_id| json!({ "outcome": "selected", "optionId": option_id }))
+            .unwrap_or_else(|| json!({ "outcome": "cancelled" }));
+        let _ = writer.send(&json!({
+            "jsonrpc": "2.0",
+            "id": id,
+            "result": { "outcome": outcome }
+        }));
+    });
 }
 
 pub(super) fn publish_event(subscribers: &EventSubscribers, event: AntigravityEvent) {

@@ -64,6 +64,7 @@ impl Session {
             self.title_state = super::titles::TitleState::Manual;
         }
         self.remote_id = None;
+        self.acp_commands = None;
         self.details = None;
         self.history = Default::default();
         self.history_epoch = uuid::Uuid::new_v4();

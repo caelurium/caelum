@@ -61,11 +61,40 @@ impl Workspace {
                     .and_then(|r| r.as_ref().err())
                     .cloned()
                     .unwrap_or_else(|| {
-                        "OpenCode skills are loading. Try sending again in a moment.".into()
+                        format!(
+                            "{} skills are loading. Try sending again in a moment.",
+                            scope.provider.name()
+                        )
                     });
                 self.load_skills(scope.clone());
                 Err(error)
             }
         }
+    }
+}
+
+/// ACP expands leading slash skills, not literal `$` mentions. Do this before
+/// recording the optimistic message so replay can match the actual prompt.
+pub(super) fn acp_prompt(draft: String, skills: &[String]) -> String {
+    if skills.is_empty() {
+        return draft;
+    }
+    let mut body = String::new();
+    let mut last = 0;
+    for (start, tail) in crate::application::skill_mentions(&draft) {
+        if let Some(id) = skills.iter().find(|id| {
+            tail.strip_prefix(id.as_str())
+                .is_some_and(|s| s.is_empty() || s.starts_with(char::is_whitespace))
+        }) {
+            body.push_str(&draft[last..start]);
+            last = start + id.len() + 1;
+        }
+    }
+    body.push_str(&draft[last..]);
+    let prefix = format!("/{}", skills.join(" /"));
+    if body.trim().is_empty() {
+        prefix
+    } else {
+        format!("{prefix} {}", body.trim())
     }
 }

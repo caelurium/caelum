@@ -97,6 +97,7 @@ pub struct Session {
     submission: submission::Submission,
     priority: Option<queue::Priority>,
     native_command: Option<controls::NativeCommand>,
+    acp_commands: Option<Vec<caelum_protocol::OpenCodeCommandInfo>>,
     pub error: Option<String>,
     /// A failed or cancelled submission stays available without replacing a
     /// newer editor draft. The UI can explicitly restore/copy it.
@@ -196,6 +197,7 @@ impl Session {
             submission: Default::default(),
             priority: None,
             native_command: None,
+            acp_commands: None,
             error: None,
             failed_prompt: None,
             draft: String::new(),
