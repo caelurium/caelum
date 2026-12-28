@@ -2,7 +2,10 @@
 //! can change without a reducer event, so an event-only dirty flag is insufficient.
 use super::super::{Session, Workspace};
 use crate::application::{persistence::FileWorkspace, Preferences, SavedSession, Snapshot};
-use std::collections::{BTreeMap, HashMap};
+use std::{
+    borrow::Cow,
+    collections::{BTreeMap, HashMap},
+};
 
 #[cfg(test)]
 mod tests;
@@ -24,59 +27,38 @@ impl Workspace {
             managed_worktrees,
             project_roots,
         } = snapshot;
-        let retained = || self.sessions.iter().filter(|s| !s.forgotten());
-        let saved_indices: Option<Vec<Option<usize>>> = (self.sessions.len() != sessions.len())
-            .then(|| {
-                let mut next = 0usize;
-                self.sessions
-                    .iter()
-                    .map(|s| {
-                        if s.forgotten() {
-                            None
-                        } else {
-                            let idx = next;
-                            next += 1;
-                            Some(idx)
-                        }
-                    })
-                    .collect()
-            });
-        let saved_index = |index: usize| match &saved_indices {
-            Some(map) => map.get(index).copied().flatten(),
-            None => self
-                .sessions
-                .get(index)
-                .filter(|s| !s.forgotten())
-                .map(|_| index),
-        };
+        let mut retained = self.retained_sessions();
+        if *version != 1
+            || *recovered
+            || self.remote.saved != *remote
+            || self.home.draft != *home
+            || self.projects != *projects
+            || sessions.len() > self.sessions.len()
+            || !sessions
+                .iter()
+                .all(|saved| retained.next().is_some_and(|s| s.matches_saved(saved)))
+            || retained.next().is_some()
+        {
+            return false;
+        }
+        let saved_index = self.saved_index(sessions.len());
         let remembered_matches =
             |current: &HashMap<String, usize>, saved: &BTreeMap<String, usize>| {
-                let mut count = 0usize;
-                for (key, &index) in current {
-                    if let Some(mapped) = saved_index(index) {
-                        if saved.get(key) != Some(&mapped) {
-                            return false;
-                        }
-                        count += 1;
-                    }
-                }
-                count == saved.len()
+                saved.len() <= current.len()
+                    && saved.iter().all(|(key, &index)| {
+                        current.get(key).copied().and_then(&saved_index) == Some(index)
+                    })
+                    // Extra live keys must all point to missing or forgotten slots.
+                    && (saved.len() == current.len()
+                        || current.values().copied().filter_map(&saved_index).count() == saved.len())
             };
-        *version == 1
-            && !recovered
-            && self.remote.saved == *remote
-            && self.home.draft == *home
-            && self.projects == *projects
-            && retained().count() == sessions.len()
-            && retained()
-                .zip(sessions)
-                .all(|(s, saved)| s.matches_saved(saved))
+        self.selected
+            .and_then(|i| self.tab_owner(i))
+            .and_then(&saved_index)
+            == *selected
             && self
-                .selected
-                .and_then(|i| self.tab_owner(i))
-                .and_then(saved_index)
-                == *selected
-            && self.saved_tabs(saved_index).eq(open_tabs.iter().cloned())
+                .saved_tabs(&saved_index)
+                .eq(open_tabs.iter().map(Cow::Borrowed))
             && self.managed_worktrees == *managed_worktrees
             && self.project_roots == *project_roots
             && remembered_matches(&self.remembered, remembered)
@@ -254,7 +236,7 @@ impl Session {
             && self.failed_prompt == *failed_prompt
             && self.restorable_prompt() == pending_submission.as_ref()
             && self.restorable_queue().eq(queue)
-            && self.auto_resume() == *auto_resume
+            && self.waiting_resume() == auto_resume.waiting()
             && self.inbox.matches_saved(inbox)
             && self.archived() == *archived
             && self.local_visibility == *local_visibility

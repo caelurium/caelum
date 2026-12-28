@@ -1,5 +1,6 @@
 use super::{update_summary, Pending, Session, Workspace};
 use crate::application::{Command, Provider, Scope, Summary};
+use std::collections::{HashMap, HashSet};
 
 impl Session {
     fn unsent_thread(&self) -> bool {
@@ -115,8 +116,7 @@ impl Workspace {
         if scopes.is_empty() {
             return;
         }
-        let mut needed: std::collections::HashMap<_, _> =
-            scopes.iter().map(|s| (s, (true, true))).collect();
+        let mut needed: HashMap<_, _> = scopes.iter().map(|s| (s, (true, true))).collect();
         for pending in self.pending.values() {
             match pending {
                 Pending::List(scope) => {
@@ -631,15 +631,31 @@ impl Workspace {
         summaries: Vec<Summary>,
         archived: bool,
     ) {
+        if summaries.is_empty() {
+            self.schedule_details();
+            return;
+        }
+        // A listing can cover hundreds of threads. Index this scope once,
+        // preserving the first local slot even if it has been forgotten.
+        let mut owners = HashMap::new();
+        let mut previous = HashSet::new();
+        for (index, session) in self.sessions.iter().enumerate() {
+            if session.scope == *scope {
+                if let Some(id) = &session.remote_id {
+                    owners.entry(id.clone()).or_insert(index);
+                }
+            }
+            for thread in session.provider_switch.threads.iter() {
+                if thread.key.scope == *scope {
+                    previous.insert(thread.key.id.clone());
+                }
+            }
+        }
         for summary in summaries
             .into_iter()
             .filter(|summary| summary.key.scope == *scope)
         {
-            if self
-                .sessions
-                .iter()
-                .any(|s| s.has_previous_key(&summary.key))
-            {
+            if previous.contains(&summary.key.id) {
                 continue;
             }
             if scope.provider == Provider::OpenCode {
@@ -651,21 +667,15 @@ impl Workspace {
                     self.reconcile_relocated_chat(index, request);
                 }
             }
+            let owner = owners.get(&summary.key.id).copied();
             if let Some(parent_remote_id) = summary.parent_id {
-                if let Some(index) = self
-                    .sessions
-                    .iter()
-                    .position(|session| session.key().as_ref() == Some(&summary.key))
-                {
+                if let Some(index) = owner {
                     self.note_provider_parent(index, parent_remote_id);
                 }
                 continue;
             }
-            if let Some(session) = self
-                .sessions
-                .iter_mut()
-                .find(|session| session.key().as_ref() == Some(&summary.key))
-            {
+            if let Some(index) = owner {
+                let session = &mut self.sessions[index];
                 if session.forgotten() {
                     continue;
                 }
@@ -675,6 +685,8 @@ impl Workspace {
                     update_summary(session, summary, request);
                 }
             } else {
+                let index = self.sessions.len();
+                owners.insert(summary.key.id.clone(), index);
                 let mut session = Session::new(scope.clone());
                 session.remote_id = Some(summary.key.id.clone());
                 session.invalidate_history();
@@ -684,7 +696,7 @@ impl Workspace {
                     self.provider_options(scope).and_then(|o| o.permissions);
                 update_summary(&mut session, summary, request);
                 self.sessions.push(session);
-                self.detail_queue.push(self.sessions.len() - 1);
+                self.detail_queue.push(index);
             }
         }
         self.schedule_details();
@@ -698,6 +710,7 @@ impl Workspace {
             .pending
             .values()
             .filter(|p| matches!(p, Pending::Details(_)))
+            .take(2)
             .count();
         for _ in count..2 {
             let Some(index) = self.detail_queue.pop() else {

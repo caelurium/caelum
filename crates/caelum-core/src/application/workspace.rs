@@ -60,7 +60,10 @@ pub use remote::ssh::SshLaunch;
 pub use tasks::WorktreeDestination;
 pub use worktree_lifecycle::WorktreePruneGuard;
 
-use std::collections::{BTreeSet, HashMap};
+use std::{
+    collections::{BTreeSet, HashMap, HashSet, VecDeque},
+    sync::Arc,
+};
 
 use caelum_protocol::{ApprovalPrompt, ProjectInfo, ProviderChoices, QuestionPrompt};
 
@@ -142,8 +145,8 @@ pub struct Session {
 
 #[derive(Default)]
 struct SeenEvents {
-    order: std::collections::VecDeque<String>,
-    ids: std::collections::HashSet<String>,
+    order: VecDeque<Arc<str>>,
+    ids: HashSet<Arc<str>>,
 }
 
 impl SeenEvents {
@@ -151,14 +154,14 @@ impl SeenEvents {
         if self.ids.contains(id) {
             return false;
         }
-        let owned = id.to_owned();
-        self.ids.insert(owned.clone());
-        self.order.push_back(owned);
-        if self.order.len() > 512 {
+        if self.order.len() == 512 {
             if let Some(evicted) = self.order.pop_front() {
                 self.ids.remove(&evicted);
             }
         }
+        let owned: Arc<str> = id.into();
+        self.ids.insert(Arc::clone(&owned));
+        self.order.push_back(owned);
         true
     }
 
@@ -436,7 +439,7 @@ pub struct Workspace {
     pub choices: HashMap<Scope, ProviderChoices>,
     pub skills: HashMap<Scope, Result<Vec<crate::opencode::Skill>, String>>,
     pub notices: HashMap<Scope, String>,
-    dirty_checkouts: std::collections::HashSet<String>,
+    dirty_checkouts: HashSet<String>,
     refresh_after: HashMap<String, Task>,
     pub approvals: Vec<ApprovalPrompt>,
     pub questions: Vec<QuestionPrompt>,
@@ -465,7 +468,7 @@ pub struct Workspace {
     remembered_checkouts: HashMap<String, usize>,
     managed_worktrees: BTreeSet<String>,
     worktree_lifecycle: worktree_lifecycle::State,
-    worktree_discards: std::collections::VecDeque<(u64, String, crate::worktrees::WorktreeChanges)>,
+    worktree_discards: VecDeque<(u64, String, crate::worktrees::WorktreeChanges)>,
     deferred_lists: HashMap<Scope, (u64, Vec<Summary>)>,
     /// Closing only removes open navigation. Reject earlier discovery/open replies
     /// without invalidating the stable sessions or their in-flight work.
@@ -592,7 +595,7 @@ fn update_summary(session: &mut Session, summary: Summary, request: u64) {
             .map(str::trim)
             .find(|line| !line.is_empty())
         {
-            session.title = title.to_owned();
+            title.clone_into(&mut session.title);
         }
     }
     if !session.options_dirty {

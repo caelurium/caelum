@@ -126,9 +126,6 @@ impl Workspace {
             Pending::Control(index),
         );
         let session = &mut self.sessions[index];
-        if prompt.is_some() {
-            session.draft.clear();
-        }
         session.native_command = Some(NativeCommand { request, prompt });
         true
     }

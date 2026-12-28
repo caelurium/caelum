@@ -153,7 +153,7 @@ impl Conversation {
                 .collect(),
             Provider::Antigravity => antigravity::history_entries(data),
         };
-        reconciliation::merge_history(self, provider, entries, older);
+        reconciliation::merge(self, entries, older, Some(provider));
         if !older {
             for entry in &self.entries {
                 self.tasks.apply_entry(entry, entry.started_at);
@@ -161,9 +161,11 @@ impl Conversation {
         }
         if provider == Provider::OpenCode {
             let timings = self.output_history.update(data, older);
-            for entry in &mut self.entries {
-                if let Some(&(start, end)) = timings.get(&entry.id) {
-                    set_output_duration(entry, start, end);
+            if !timings.is_empty() {
+                for entry in &mut self.entries {
+                    if let Some(&(start, end)) = timings.get(entry.id.as_str()) {
+                        set_output_duration(entry, start, end);
+                    }
                 }
             }
         }
@@ -219,25 +221,14 @@ impl Conversation {
         let was_visible = output || super::presentation::entry_visible(entry);
         self.activity += 1;
         if output {
-            let prev_len = entry.stream_output.len();
-            entry.stream_output.push_str(delta);
-            if entry.history_output.is_empty() && entry.output.len() == prev_len {
-                entry.output.push_str(delta);
-            } else {
-                reconciliation::reconcile_into(
-                    &mut entry.output,
-                    &entry.history_output,
-                    &entry.stream_output,
-                );
-            }
+            reconciliation::append_delta(
+                &mut entry.output,
+                &entry.history_output,
+                &mut entry.stream_output,
+                delta,
+            );
         } else {
-            let prev_len = entry.stream.len();
-            entry.stream.push_str(delta);
-            if entry.history.is_empty() && entry.text.len() == prev_len {
-                entry.text.push_str(delta);
-            } else {
-                reconciliation::reconcile_into(&mut entry.text, &entry.history, &entry.stream);
-            }
+            reconciliation::append_delta(&mut entry.text, &entry.history, &mut entry.stream, delta);
         }
         if !was_visible && super::presentation::entry_visible(entry) {
             self.touch_rows();
@@ -351,19 +342,21 @@ impl Conversation {
                     } else {
                         set_metadata(&mut entry, "ended", at);
                     }
-                    let already_complete = self
-                        .entries
-                        .iter()
-                        .any(|e| e.id == entry.id && e.complete());
-                    if !already_complete || entry.complete() || entry.background() {
-                        if !already_complete && context::successful_compaction(&entry) {
-                            self.clear_context_usage(at);
+                    let already_complete = || {
+                        self.entries
+                            .iter()
+                            .rev()
+                            .any(|e| e.id == entry.id && e.complete())
+                    };
+                    if !entry.complete() && !entry.background() {
+                        if already_complete() {
+                            continue;
                         }
-                        if !entry.complete() && !entry.background() {
-                            self.set_working(true);
-                        }
-                        self.put(entry);
+                        self.set_working(true);
+                    } else if context::successful_compaction(&entry) && !already_complete() {
+                        self.clear_context_usage(at);
                     }
+                    self.put(entry);
                 }
             }
             "item/agentMessage/delta" | "item/plan/delta" | "item/commandExecution/outputDelta" => {
@@ -412,52 +405,7 @@ impl Conversation {
                     if !delta.is_empty() {
                         self.activity += 1;
                     }
-                    let had_summary = entry.reasoning.keys().any(|(s, _)| *s);
-                    let existed = entry.reasoning.contains_key(&(summary, index));
-                    entry
-                        .reasoning
-                        .entry((summary, index))
-                        .or_default()
-                        .push_str(delta);
-                    let has_summary = had_summary || summary;
-                    let is_tail = summary == has_summary
-                        && index < u64::MAX
-                        && entry
-                            .reasoning
-                            .range((summary, index + 1)..=(summary, u64::MAX))
-                            .next()
-                            .is_none();
-                    let prev_len = entry.stream.len();
-                    if existed && is_tail && had_summary == has_summary {
-                        entry.stream.push_str(delta);
-                        if entry.history.is_empty() && entry.text.len() == prev_len {
-                            entry.text.push_str(delta);
-                        } else {
-                            reconciliation::reconcile_into(
-                                &mut entry.text,
-                                &entry.history,
-                                &entry.stream,
-                            );
-                        }
-                    } else {
-                        entry.stream.clear();
-                        for (i, (_, text)) in entry
-                            .reasoning
-                            .iter()
-                            .filter(|((s, _), _)| *s == has_summary)
-                            .enumerate()
-                        {
-                            if i > 0 {
-                                entry.stream.push_str("\n\n");
-                            }
-                            entry.stream.push_str(text);
-                        }
-                        reconciliation::reconcile_into(
-                            &mut entry.text,
-                            &entry.history,
-                            &entry.stream,
-                        );
-                    }
+                    entry.append_reasoning(summary, index, delta);
                     self.set_working(true);
                 }
             }
@@ -589,8 +537,6 @@ fn opencode_message(message: &Value) -> Vec<Entry> {
                             if let Some(agent) = agent_name(&message["agent"]) {
                                 set_metadata(&mut entry, "agent", agent);
                             }
-                        }
-                        if entry_kind == EntryKind::Assistant {
                             if let Some(end) = message["time"]["completed"].as_u64() {
                                 set_metadata(&mut entry, "ended", Value::from(end));
                             }

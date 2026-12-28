@@ -1,6 +1,8 @@
 //! Merge provider history snapshots with the conversation's live stream.
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 
+use serde_json::Value;
+
 use super::super::{AttachmentKind, Provider};
 use super::{entry::AcpPrefix, Conversation, Entry, EntryKind};
 
@@ -49,28 +51,43 @@ pub(super) fn subagent_relevant(entry: &Entry) -> bool {
         || crate::application::subagents::child_id(entry).is_some()
 }
 
-pub(super) fn merge_history(
-    conversation: &mut Conversation,
-    provider: Provider,
-    history: Vec<Entry>,
-    older: bool,
-) {
-    merge(conversation, history, older, Some(provider));
-}
-
-fn merge(
+pub(super) fn merge(
     conversation: &mut Conversation,
     mut history: Vec<Entry>,
     older: bool,
     provider: Option<Provider>,
 ) {
-    let mut live = std::mem::take(&mut conversation.entries);
-    let mut before = conversation.handoff_rows(&mut live, &mut history);
+    if !history.is_empty() {
+        let mut live = std::mem::take(&mut conversation.entries);
+        let mut rows = conversation.handoff_rows(&mut live, &mut history);
+        if live.is_empty() {
+            rows.extend(history.into_iter().map(snapshot_entry));
+        } else {
+            merge_rows(&mut rows, live, history, older, provider);
+        }
+        conversation.entries = rows;
+    }
+    super::subagents::reconcile(&mut conversation.entries);
+}
+
+fn merge_rows(
+    before: &mut Vec<Entry>,
+    mut live: Vec<Entry>,
+    history: Vec<Entry>,
+    older: bool,
+    provider: Option<Provider>,
+) {
+    // Duplicate IDs consume the last live row at the first replay occurrence.
+    let ids: HashMap<_, _> = history
+        .iter()
+        .enumerate()
+        .rev()
+        .map(|(index, entry)| (entry.id.as_str(), index))
+        .collect();
     let codex_refresh = provider == Some(Provider::Codex) && !older;
     if codex_refresh {
-        reconcile_codex_ids(&mut live, &history);
+        reconcile_codex_ids(&mut live, &history, &ids);
     }
-    let ids: HashSet<_> = history.iter().map(|entry| entry.id.as_str()).collect();
     let optimistic = if older || !live.iter().any(needs_adoption) {
         BTreeMap::new()
     } else if provider == Some(Provider::Antigravity) {
@@ -84,16 +101,15 @@ fn merge(
         acp_adoptions(&live, &history, &optimistic)
     };
     let mut optimistic_context: BTreeMap<usize, Vec<Entry>> = BTreeMap::new();
-    let mut acp_existing = BTreeMap::new();
     let insertion = live
         .iter()
-        .position(|entry| ids.contains(entry.id.as_str()))
+        .position(|entry| ids.contains_key(entry.id.as_str()))
         .into_iter()
         .chain(optimistic.first_key_value().map(|(&index, _)| index))
         .chain(acp_live.first_key_value().map(|(&index, _)| index))
         .min()
         .unwrap_or(if older { 0 } else { live.len() });
-    let acp_snapshot = !history.is_empty() && history.iter().any(is_acp_replay);
+    let acp_snapshot = history.iter().any(is_acp_replay);
     // A history page can omit live Codex items. Keep them with their turn
     // instead of moving them past every subsequent reply on each refresh.
     let turn_ends: HashMap<_, _> = if codex_refresh {
@@ -107,18 +123,19 @@ fn merge(
     };
     let mut turn_extras: HashMap<usize, Vec<Entry>> = HashMap::new();
     let mut after = Vec::new();
-    let mut existing = BTreeMap::new();
-    for (index, entry) in live.drain(..).enumerate() {
+    let mut existing = vec![None; history.len()];
+    before.reserve(history.len());
+    for (index, entry) in live.into_iter().enumerate() {
         if let Some(&history_index) = optimistic.get(&index) {
             optimistic_context
                 .entry(history_index)
                 .or_default()
                 .push(entry);
         } else if let Some(&history_index) = acp_live.get(&index) {
-            acp_existing.insert(history_index, entry);
-        } else if ids.contains(entry.id.as_str()) {
-            existing.insert(entry.id.clone(), entry);
-        } else if (!older && !history.is_empty() && is_acp_live(&entry) && entry.complete())
+            existing[history_index].get_or_insert(entry);
+        } else if let Some(&history_index) = ids.get(entry.id.as_str()) {
+            existing[history_index] = Some(entry);
+        } else if (!older && is_acp_live(&entry) && entry.complete())
             || (acp_snapshot && is_acp_stale_on_snapshot(&entry))
         {
             continue;
@@ -130,11 +147,8 @@ fn merge(
             after.push(entry);
         }
     }
-    for (index, snapshot) in history.into_iter().enumerate() {
-        let mut entry = match existing
-            .remove(&snapshot.id)
-            .or_else(|| acp_existing.remove(&index))
-        {
+    for (index, (snapshot, current)) in history.into_iter().zip(existing).enumerate() {
+        let mut entry = match current {
             Some(current) => merge_entry(snapshot, current),
             None => snapshot_entry(snapshot),
         };
@@ -150,8 +164,6 @@ fn merge(
         }
     }
     before.extend(after);
-    conversation.entries = before;
-    super::subagents::reconcile(&mut conversation.entries);
 }
 
 fn is_acp_live(entry: &Entry) -> bool {
@@ -236,20 +248,19 @@ fn codex_turn(entry: &Entry) -> Option<&str> {
 
 /// Codex legacy history renumbers live provider item IDs as `item-N`. Adopt
 /// those IDs in turn order so the normal history merge keeps the live metadata.
-fn reconcile_codex_ids(live: &mut [Entry], history: &[Entry]) {
+fn reconcile_codex_ids(live: &mut [Entry], history: &[Entry], history_ids: &HashMap<&str, usize>) {
     let numbered = |entry: &Entry| {
         entry.id.strip_prefix("codex-item-").is_some_and(|suffix| {
             !suffix.is_empty() && suffix.bytes().all(|byte| byte.is_ascii_digit())
         })
     };
-    if live.is_empty() || !history.iter().any(numbered) {
+    if !history.iter().any(numbered) {
         return;
     }
     let live_ids: HashSet<&str> = live.iter().map(|entry| entry.id.as_str()).collect();
-    let history_ids: HashSet<&str> = history.iter().map(|entry| entry.id.as_str()).collect();
     let mut turns: HashMap<&str, VecDeque<usize>> = HashMap::new();
     for (index, entry) in live.iter().enumerate() {
-        if entry.complete() && !numbered(entry) && !history_ids.contains(entry.id.as_str()) {
+        if entry.complete() && !numbered(entry) && !history_ids.contains_key(entry.id.as_str()) {
             if let Some(turn) = codex_turn(entry) {
                 turns.entry(turn).or_default().push_back(index);
             }
@@ -507,34 +518,31 @@ fn preserve_context(history: &mut Entry, source: &Entry) {
 }
 
 fn snapshot_entry(mut entry: Entry) -> Entry {
-    entry.history = entry.text.clone();
-    entry.history_output = entry.output.clone();
+    // Finished rows reject deltas. Only ACP users still need their raw
+    // replay text to distinguish a growing prompt from local attachments.
+    if !entry.complete() || is_acp_user(&entry) {
+        entry.history.clone_from(&entry.text);
+    }
+    if !entry.complete() {
+        entry.history_output.clone_from(&entry.output);
+    }
     entry
 }
 
-fn overlay_metadata(target: &mut serde_json::Value, source: &serde_json::Value) {
-    let Some(source) = source.as_object() else {
+fn merge_metadata(target: &mut Value, source: Value, overwrite: bool) {
+    let Value::Object(source) = source else {
         return;
     };
-    if !target.is_object() {
-        *target = serde_json::json!({});
-    }
-    let target = target.as_object_mut().expect("metadata was made an object");
-    for (key, value) in source {
-        target.insert(key.clone(), value.clone());
-    }
-}
-
-fn merge_missing_metadata(target: &mut serde_json::Value, fallback: &serde_json::Value) {
-    let Some(fallback) = fallback.as_object() else {
+    let Value::Object(target) = target else {
+        *target = Value::Object(source);
         return;
     };
-    if !target.is_object() {
-        *target = serde_json::json!({});
-    }
-    let target = target.as_object_mut().expect("metadata was made an object");
-    for (key, value) in fallback {
-        target.entry(key.clone()).or_insert_with(|| value.clone());
+    if overwrite {
+        target.extend(source);
+    } else {
+        for (key, value) in source {
+            target.entry(key).or_insert(value);
+        }
     }
 }
 
@@ -577,15 +585,10 @@ fn merge_entry(mut snapshot: Entry, mut current: Entry) -> Entry {
         if shell {
             super::shells::merge_result(&mut snapshot, &current);
         }
-        if shell
+        let prefer_snapshot = shell
             || codex_tool
             || snapshot.metadata["acp"].is_object()
-            || (snapshot.background() && !current.complete())
-        {
-            merge_missing_metadata(&mut snapshot.metadata, &current.metadata);
-        } else {
-            overlay_metadata(&mut snapshot.metadata, &current.metadata);
-        }
+            || (snapshot.background() && !current.complete());
         if is_acp_user(&current) && current.text != current.history {
             // ACP omits submitted images. Reuse the enriched text on unchanged
             // replays and carry its attachments forward only on prefix growth.
@@ -599,6 +602,7 @@ fn merge_entry(mut snapshot: Entry, mut current: Entry) -> Entry {
             {
                 preserve_context(&mut entry, &current);
             }
+            merge_metadata(&mut entry.metadata, current.metadata, !prefer_snapshot);
             return entry;
         }
         if snapshot.kind() == EntryKind::User && current.optimistic() && snapshot.media.is_empty() {
@@ -628,25 +632,28 @@ fn merge_entry(mut snapshot: Entry, mut current: Entry) -> Entry {
                 snapshot.error = current.error;
             }
         }
+        merge_metadata(&mut snapshot.metadata, current.metadata, !prefer_snapshot);
         return snapshot_entry(snapshot);
     }
     if current.complete() || codex_tool {
-        merge_missing_metadata(&mut current.metadata, &snapshot.metadata);
+        merge_metadata(&mut current.metadata, snapshot.metadata, false);
     }
     if current.complete() {
         current.started_at = current.started_at.or(snapshot.started_at);
         return current;
     }
     current.history = snapshot.text;
-    current.text = reconcile(&current.history, &current.stream);
-
-    let live_output = if current.stream_output.is_empty() {
-        &current.output
-    } else {
-        &current.stream_output
-    };
+    reconcile_into(&mut current.text, &current.history, &current.stream);
     current.history_output = snapshot.output;
-    current.output = reconcile(&current.history_output, live_output);
+    if current.stream_output.is_empty() {
+        current.output = reconcile(&current.history_output, &current.output);
+    } else {
+        reconcile_into(
+            &mut current.output,
+            &current.history_output,
+            &current.stream_output,
+        );
+    }
     if current.name.is_empty() {
         current.name = snapshot.name;
     }
@@ -654,6 +661,16 @@ fn merge_entry(mut snapshot: Entry, mut current: Entry) -> Entry {
         current.input = snapshot.input;
     }
     current
+}
+
+pub(super) fn append_delta(target: &mut String, snapshot: &str, stream: &mut String, delta: &str) {
+    let append = snapshot.is_empty() && target.len() == stream.len();
+    stream.push_str(delta);
+    if append {
+        target.push_str(delta);
+    } else {
+        reconcile_into(target, snapshot, stream);
+    }
 }
 
 /// Linear-time snapshot/live overlap, including a stream that lags the snapshot.
@@ -674,7 +691,10 @@ pub(super) fn reconcile_into(target: &mut String, snapshot: &str, stream: &str) 
         target.push_str(stream);
         return;
     }
-    let pattern = stream.as_bytes();
+    // Only the last `limit` snapshot bytes can overlap the stream prefix.
+    // Containment above still considers both complete strings.
+    let limit = snapshot.len().min(stream.len());
+    let pattern = &stream.as_bytes()[..limit];
     let mut failure = vec![0; pattern.len()];
     let mut matched = 0;
     for index in 1..pattern.len() {
@@ -687,8 +707,8 @@ pub(super) fn reconcile_into(target: &mut String, snapshot: &str, stream: &str) 
         failure[index] = matched;
     }
     matched = 0;
-    for &byte in snapshot.as_bytes() {
-        while matched > 0 && (matched == pattern.len() || byte != pattern[matched]) {
+    for &byte in &snapshot.as_bytes()[snapshot.len() - limit..] {
+        while matched > 0 && byte != pattern[matched] {
             matched = failure[matched - 1];
         }
         if byte == pattern[matched] {

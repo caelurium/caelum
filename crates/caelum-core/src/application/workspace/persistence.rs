@@ -2,11 +2,48 @@ mod compare;
 
 use super::{Pending, Session, Workspace};
 use crate::application::{Command, FeedSession, SavedSession, Snapshot, Store, Task};
-use std::{collections::HashMap, sync::Arc};
+use std::{borrow::Cow, collections::HashMap, sync::Arc};
 
 type Requests = Vec<(u64, Command)>;
 
 impl Session {
+    fn saved(&self) -> SavedSession {
+        SavedSession {
+            projects: self.projects.clone(),
+            local_id: self.local_id,
+            external: self.external.is_some(),
+            previous_threads: self.provider_switch.threads.clone(),
+            needs_context: self.provider_switch.needs_context,
+            native_handoff: self.native_handoff.clone(),
+            vm_link: self.vm_link.clone(),
+            last_activity: self.last_activity,
+            scope: self.scope.clone(),
+            remote_id: self.remote_id.clone(),
+            title: self.title.clone(),
+            title_refresh_turns: self.title_state.turns(),
+            manual_title: self.title_state.manual(),
+            brief: self.focus.saved.clone(),
+            options: self.options.clone(),
+            draft: self.draft.clone(),
+            attachments: self.attachments.clone(),
+            failed_prompt: self.failed_prompt.clone(),
+            pending_submission: self.restorable_prompt().cloned(),
+            queue: self.restorable_queue().cloned().collect(),
+            auto_resume: self.auto_resume(),
+            inbox: self.inbox.items.iter().map(|item| item.saved()).collect(),
+            archived: self.archived(),
+            local_visibility: self.local_visibility,
+            reading: self.reading,
+            unread: self.unread,
+            origin: self.origin.clone(),
+            pinned: self.pinned,
+            unbound: self.unbound,
+            draft_only: self.composer_draft(),
+            bookmarked_entries: self.bookmarked_entries.clone(),
+            checkpoints: self.checkpoints.clone(),
+        }
+    }
+
     fn restorable_queue(&self) -> impl Iterator<Item = &super::QueuedPrompt> {
         // Admission and Send now can overlap. The snapshot has one pending
         // submission slot; recover the second prompt paused immediately after it.
@@ -59,93 +96,94 @@ impl State {
     }
 }
 
+fn can_dispatch_before_save(command: &Command, restored: bool) -> bool {
+    match command {
+        Command::Open(_)
+        | Command::Archive(..)
+        | Command::DeleteSession(..)
+        | Command::List(..)
+        | Command::ListArchived(..)
+        | Command::Choices(..)
+        | Command::SetSubagentModel { .. }
+        | Command::SetOrchestratorPreset { .. }
+        | Command::Details(..)
+        | Command::Commands(..)
+        | Command::Skills(..)
+        | Command::Shells(..)
+        | Command::BackgroundTasks(..)
+        | Command::Resume(..)
+        | Command::Attach(..)
+        | Command::History(..)
+        | Command::HandoffChat(..)
+        | Command::CodexControlHistory(..)
+        | Command::Inbox(..)
+        | Command::Task(
+            Task::ReviewCache { .. }
+            | Task::Details { .. }
+            | Task::ReviewFiles { .. }
+            | Task::Feedback { .. }
+            | Task::CheckLogs { .. }
+            | Task::Worktrees { .. }
+            | Task::CreateWorktree { .. }
+            | Task::RemoveWorktree { .. }
+            | Task::RenameWorktree { .. }
+            | Task::WorktreeLifecycle { .. }
+            | Task::PruneMerged { .. }
+            | Task::Discover { .. }
+            | Task::Search { .. }
+            | Task::Completions { .. }
+            | Task::Stats { .. }
+            | Task::Usage { .. }
+            | Task::Image { .. }
+            | Task::Reveal { .. },
+        ) => restored,
+        Command::Load(_)
+        | Command::RecordUsage(_)
+        | Command::SideTurn(..)
+        | Command::Generate(..)
+        | Command::SessionFocus(..)
+        | Command::Cancel(_)
+        | Command::Remote(
+            crate::remote::Operation::Interrupt(..) | crate::remote::Operation::Templates(_),
+        )
+        | Command::Task(
+            Task::Updates
+            | Task::Update(_)
+            | Task::HostStats
+            | Task::InstalledProviders
+            | Task::Templates { .. }
+            | Task::Shell { .. }
+            | Task::Git { .. }
+            | Task::Diff { .. }
+            | Task::CheckpointDiff { .. }
+            | Task::RestoreCheckpoint { .. }
+            | Task::File { .. }
+            | Task::Directory { .. },
+        )
+        | Command::Approve(..)
+        | Command::Answer(..)
+        | Command::Notify(..)
+        | Command::Sound(_) => true,
+        _ => false,
+    }
+}
+
 impl Workspace {
     pub fn commands(&mut self) -> Vec<(u64, Command)> {
         self.drop_retired_shell_actions();
         if matches!(self.persistence, State::Disabled | State::Unavailable(_)) {
             return std::mem::take(&mut self.outgoing);
         }
-        let mut immediate = std::mem::take(&mut self.ready_outgoing);
-        for request in std::mem::take(&mut self.outgoing) {
-            if (self.restored()
-                && matches!(
-                    request.1,
-                    Command::Open(_)
-                        | Command::Archive(..)
-                        | Command::DeleteSession(..)
-                        | Command::List(..)
-                        | Command::ListArchived(..)
-                        | Command::Choices(..)
-                        | Command::SetSubagentModel { .. }
-                        | Command::SetOrchestratorPreset { .. }
-                        | Command::Details(..)
-                        | Command::Commands(..)
-                        | Command::Skills(..)
-                        | Command::Shells(..)
-                        | Command::BackgroundTasks(..)
-                        | Command::Resume(..)
-                        | Command::Attach(..)
-                        | Command::History(..)
-                        | Command::HandoffChat(..)
-                        | Command::CodexControlHistory(..)
-                        | Command::Inbox(..)
-                        | Command::Task(
-                            Task::ReviewCache { .. }
-                                | Task::Details { .. }
-                                | Task::ReviewFiles { .. }
-                                | Task::Feedback { .. }
-                                | Task::CheckLogs { .. }
-                                | Task::Worktrees { .. }
-                                | Task::CreateWorktree { .. }
-                                | Task::RemoveWorktree { .. }
-                                | Task::RenameWorktree { .. }
-                                | Task::WorktreeLifecycle { .. }
-                                | Task::PruneMerged { .. }
-                                | Task::Discover { .. }
-                                | Task::Search { .. }
-                                | Task::Completions { .. }
-                                | Task::Stats { .. }
-                                | Task::Usage { .. }
-                                | Task::Image { .. }
-                                | Task::Reveal { .. }
-                        )
-                ))
-                || matches!(
-                    request.1,
-                    Command::Load(_)
-                        | Command::RecordUsage(_)
-                        | Command::SideTurn(..)
-                        | Command::Generate(..)
-                        | Command::SessionFocus(..)
-                        | Command::Task(
-                            Task::Updates
-                                | Task::Update(_)
-                                | Task::HostStats
-                                | Task::InstalledProviders,
-                        )
-                        | Command::Cancel(_)
-                        | Command::Remote(crate::remote::Operation::Interrupt(..))
-                        | Command::Remote(crate::remote::Operation::Templates(_))
-                        | Command::Task(Task::Templates { .. })
-                        | Command::Task(
-                            Task::Shell { .. }
-                                | Task::Git { .. }
-                                | Task::Diff { .. }
-                                | Task::CheckpointDiff { .. }
-                                | Task::RestoreCheckpoint { .. }
-                                | Task::File { .. }
-                                | Task::Directory { .. }
-                        )
-                        | Command::Approve(..)
-                        | Command::Answer(..)
-                        | Command::Notify(..)
-                        | Command::Sound(_)
-                )
-            {
-                immediate.push(request);
-            } else {
-                self.durable_outgoing.push(request);
-            }
+        let restored = self.restored();
+        let mut immediate = std::mem::take(&mut self.outgoing);
+        self.durable_outgoing
+            .extend(immediate.extract_if(.., |(_, command)| {
+                !can_dispatch_before_save(command, restored)
+            }));
+        if !self.ready_outgoing.is_empty() {
+            // Commands released by the previous save precede this frame's requests.
+            self.ready_outgoing.append(&mut immediate);
+            immediate = std::mem::take(&mut self.ready_outgoing);
         }
         let State::Loaded(Loaded {
             store,
@@ -300,56 +338,17 @@ impl Workspace {
                 continue;
             }
             let files = preferences.files.entry(project.clone()).or_default();
-            files.tabs = checkout.tabs.clone();
-            files.selected = checkout.selected_file.clone();
+            files.tabs.clone_from(&checkout.tabs);
+            files.selected.clone_from(&checkout.selected_file);
         }
-        let mut session_indices = HashMap::new();
-        let sessions = self
-            .sessions
-            .iter()
-            .enumerate()
-            .filter_map(|(index, s)| {
-                if s.forgotten() {
-                    return None;
-                }
-                let saved_index = session_indices.len();
-                session_indices.insert(index, saved_index);
-                Some(SavedSession {
-                    projects: s.projects.clone(),
-                    local_id: s.local_id,
-                    external: s.external.is_some(),
-                    previous_threads: s.provider_switch.threads.clone(),
-                    needs_context: s.provider_switch.needs_context,
-                    native_handoff: s.native_handoff.clone(),
-                    vm_link: s.vm_link.clone(),
-                    last_activity: s.last_activity,
-                    scope: s.scope.clone(),
-                    remote_id: s.remote_id.clone(),
-                    title: s.title.clone(),
-                    title_refresh_turns: s.title_state.turns(),
-                    manual_title: s.title_state.manual(),
-                    brief: s.focus.saved.clone(),
-                    options: s.options.clone(),
-                    draft: s.draft.clone(),
-                    attachments: s.attachments.clone(),
-                    failed_prompt: s.failed_prompt.clone(),
-                    pending_submission: s.restorable_prompt().cloned(),
-                    queue: s.restorable_queue().cloned().collect(),
-                    auto_resume: s.auto_resume(),
-                    inbox: s.inbox.items.iter().map(|item| item.saved()).collect(),
-                    archived: s.archived(),
-                    local_visibility: s.local_visibility,
-                    reading: s.reading,
-                    unread: s.unread,
-                    origin: s.origin.clone(),
-                    pinned: s.pinned,
-                    unbound: s.unbound,
-                    draft_only: s.composer_draft(),
-                    bookmarked_entries: s.bookmarked_entries.clone(),
-                    checkpoints: s.checkpoints.clone(),
-                })
-            })
-            .collect();
+        let sessions: Vec<_> = self.retained_sessions().map(Session::saved).collect();
+        let saved_index = self.saved_index(sessions.len());
+        let remembered = |current: &HashMap<String, usize>| {
+            current
+                .iter()
+                .filter_map(|(key, &index)| saved_index(index).map(|i| (key.clone(), i)))
+                .collect()
+        };
         Snapshot {
             version: 1,
             recovered: false,
@@ -359,44 +358,44 @@ impl Workspace {
             selected: self
                 .selected
                 .and_then(|index| self.tab_owner(index))
-                .and_then(|index| session_indices.get(&index).copied()),
-            open_tabs: self
-                .saved_tabs(|i| session_indices.get(&i).copied())
-                .collect(),
+                .and_then(&saved_index),
+            open_tabs: self.saved_tabs(&saved_index).map(Cow::into_owned).collect(),
             preferences,
-            remembered: self
-                .remembered
-                .iter()
-                .filter_map(|(key, index)| {
-                    session_indices
-                        .get(index)
-                        .map(|index| (key.clone(), *index))
-                })
-                .collect(),
+            remembered: remembered(&self.remembered),
             project_roots: self.project_roots.clone(),
             managed_worktrees: self.managed_worktrees.clone(),
-            remembered_checkouts: self
-                .remembered_checkouts
-                .iter()
-                .filter_map(|(key, index)| {
-                    session_indices
-                        .get(index)
-                        .map(|index| (key.clone(), *index))
-                })
-                .collect(),
+            remembered_checkouts: remembered(&self.remembered_checkouts),
             sessions,
         }
     }
 
-    // Local tab positions refer to the compacted session array in the same snapshot.
+    fn retained_sessions(&self) -> impl Iterator<Item = &Session> {
+        self.sessions.iter().filter(|s| !s.forgotten())
+    }
+
+    // Local indices are already snapshot indices unless a forgotten slot was skipped.
+    fn saved_index(&self, retained: usize) -> impl Fn(usize) -> Option<usize> {
+        let compact = (self.sessions.len() != retained).then(|| {
+            let mut indices = 0..retained;
+            self.sessions
+                .iter()
+                .map(|s| if s.forgotten() { None } else { indices.next() })
+                .collect::<Vec<_>>()
+        });
+        move |index| match &compact {
+            Some(map) => map.get(index).copied().flatten(),
+            None => (index < retained).then_some(index),
+        }
+    }
+
     fn saved_tabs<'a>(
         &'a self,
         index: impl Fn(usize) -> Option<usize> + 'a,
-    ) -> impl Iterator<Item = FeedSession> + 'a {
+    ) -> impl Iterator<Item = Cow<'a, FeedSession>> + 'a {
         self.open_tabs.iter().filter_map(move |tab| match tab {
             FeedSession::Local(i) if !self.sessions.get(*i)?.can_open_tab() => None,
-            FeedSession::Local(i) => index(*i).map(FeedSession::Local),
-            FeedSession::Vm(_) => Some(tab.clone()),
+            FeedSession::Local(i) => Some(Cow::Owned(FeedSession::Local(index(*i)?))),
+            FeedSession::Vm(_) => Some(Cow::Borrowed(tab)),
         })
     }
 

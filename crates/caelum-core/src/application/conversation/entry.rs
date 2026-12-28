@@ -123,10 +123,45 @@ pub struct Entry {
     pub(super) stream: String,
     pub(super) history_output: String,
     pub(super) stream_output: String,
-    pub(super) reasoning: BTreeMap<(bool, u64), String>,
+    reasoning: BTreeMap<(bool, u64), String>,
 }
 
 impl Entry {
+    pub(super) fn append_reasoning(&mut self, summary: bool, index: u64, delta: &str) {
+        // Summary buckets sort after raw reasoning and supersede it. Most
+        // deltas extend the last visible bucket without changing the layout.
+        let key = (summary, index);
+        if let Some(mut tail) = self.reasoning.last_entry() {
+            if *tail.key() == key {
+                tail.get_mut().push_str(delta);
+                super::reconciliation::append_delta(
+                    &mut self.text,
+                    &self.history,
+                    &mut self.stream,
+                    delta,
+                );
+                return;
+            }
+            if tail.key().0 && !summary {
+                self.reasoning.entry(key).or_default().push_str(delta);
+                return;
+            }
+        }
+        self.reasoning.entry(key).or_default().push_str(delta);
+        self.stream.clear();
+        for (i, (_, text)) in self
+            .reasoning
+            .range((summary, 0)..=(summary, u64::MAX))
+            .enumerate()
+        {
+            if i > 0 {
+                self.stream.push_str("\n\n");
+            }
+            self.stream.push_str(text);
+        }
+        super::reconciliation::reconcile_into(&mut self.text, &self.history, &self.stream);
+    }
+
     pub fn kind(&self) -> EntryKind {
         match self.state {
             State::User(_) => EntryKind::User,

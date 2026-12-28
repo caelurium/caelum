@@ -419,6 +419,11 @@ fn streaming_deltas_and_utf8_reconcile_match_full_reconciliation() {
         reconciliation::reconcile("hello world", "world!"),
         "hello world!"
     );
+    // The overlap window can start or end in the middle of a code point.
+    assert_eq!(reconciliation::reconcile("🙂ab", "ab!"), "🙂ab!");
+    assert_eq!(reconciliation::reconcile("!ab", "ab🙂"), "!ab🙂");
+    assert_eq!(reconciliation::reconcile("ab", "abcab"), "abcab");
+    assert_eq!(reconciliation::reconcile("abcab", "bc"), "abcab");
 
     let mut conversation = Conversation::default();
     conversation.put(Entry::new(
@@ -483,6 +488,11 @@ fn codex_reasoning_deltas_preserve_bucket_ordering_and_summary_precedence() {
         Provider::Codex,
         "item/reasoning/summaryTextDelta",
         &json!({ "itemId": "r1", "summaryIndex": 0, "delta": " (edit)" }),
+    );
+    conversation.apply(
+        Provider::Codex,
+        "item/reasoning/textDelta",
+        &json!({ "itemId": "r1", "contentIndex": 1, "delta": "late raw text" }),
     );
     assert_eq!(
         conversation.entries[0].text,

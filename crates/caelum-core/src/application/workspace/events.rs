@@ -1,7 +1,7 @@
 use super::{
     subagents::End,
     submission::{QuestionWait, Submission},
-    Pending, Workspace,
+    Pending, Session, Workspace,
 };
 use crate::application::{Command, Event, Notification, Provider, Scope, SessionKey, Task};
 use serde_json::Value;
@@ -9,13 +9,12 @@ use serde_json::Value;
 impl Workspace {
     fn sync_user_wait_timers(&mut self) {
         let now = crate::application::presentation::now();
-        let waiting: Vec<bool> = self
-            .sessions
-            .iter()
-            .map(|session| session.working() && self.needs_input(session))
-            .collect();
-        for (session, is_waiting) in self.sessions.iter_mut().zip(waiting) {
-            session.conversation.set_user_wait(is_waiting, now);
+        for index in 0..self.sessions.len() {
+            let session = &self.sessions[index];
+            let waiting = session.working() && self.needs_input(session);
+            self.sessions[index]
+                .conversation
+                .set_user_wait(waiting, now);
         }
     }
 
@@ -272,34 +271,115 @@ impl Workspace {
                 Provider::Antigravity => data["sessionId"].as_str(),
             };
             if let Some(id) = deleted {
-                let indices = self
-                    .sessions
-                    .iter()
-                    .enumerate()
-                    .filter(|(_, session)| {
-                        session.scope.project == path
-                            && session.scope.provider == provider
-                            && session.remote_id.as_deref() == Some(id)
-                    })
-                    .map(|(index, _)| index)
-                    .collect::<Vec<_>>();
-                for index in indices {
-                    self.forget_deleted_session(index);
+                for index in 0..self.sessions.len() {
+                    let session = &self.sessions[index];
+                    if session.scope.provider == provider
+                        && session.remote_id.as_deref() == Some(id)
+                        && session.scope.project == path
+                    {
+                        self.forget_deleted_session(index);
+                    }
                 }
             }
             return;
         }
-        let disconnected = matches!(
+        if matches!(
             method,
             "codex/processExited" | "server.disconnected" | "antigravity/processExited"
-        );
+        ) {
+            self.provider_disconnected(path, provider);
+            return;
+        }
         let id = match provider {
-            Provider::Codex => data["threadId"].as_str().or(data["thread"]["id"].as_str()),
+            Provider::Codex => data["threadId"]
+                .as_str()
+                .or_else(|| data["thread"]["id"].as_str()),
             Provider::OpenCode => data["sessionID"]
                 .as_str()
-                .or(data["session"]["id"].as_str()),
+                .or_else(|| data["session"]["id"].as_str()),
             Provider::Antigravity => data["sessionId"].as_str(),
         };
+        if let Some(id) = id {
+            self.session_event(path, provider, id, method, data);
+        }
+        if matches!(
+            method,
+            "item/completed"
+                | "turn/completed"
+                | "antigravity/turnCompleted"
+                | "tool_call_update"
+                | "session.shell.ended"
+                | "session.execution.succeeded"
+                | "session.tool.success"
+                | "session.tool.failed"
+                | "session.execution.failed"
+                | "session.execution.interrupted"
+                | "filesystem.changed"
+        ) {
+            self.checkout_changed(path);
+        }
+    }
+
+    fn provider_disconnected(&mut self, path: &str, provider: Provider) {
+        let mut recover = Vec::new();
+        for (index, session) in self.sessions.iter_mut().enumerate() {
+            // A draft has no thread to resume. A pending Start resolves
+            // through its own completion, including provider failures.
+            if session.scope.provider != provider
+                || session.scope.project != path
+                || session.remote_id.is_none()
+                || session.forgotten()
+                || session.detached()
+            {
+                continue;
+            }
+            session.focus.cancel_live();
+            session.usage = Default::default();
+            session.acp_commands = None;
+            if matches!(session.submission, Submission::AwaitingAcpStop) {
+                session.submission = Submission::Idle;
+                session.cancel_priority();
+            }
+            session.question_wait = None;
+            session.interrupt_side_question("Provider disconnected.");
+            if !session.disconnected {
+                session.attaching_events.clear();
+                session.cancel_history_read();
+                if provider == Provider::OpenCode {
+                    session.shell_revision += 1;
+                    if let Some(owner) = session.key() {
+                        for shell in &session.shells {
+                            self.services.invalidate_shell(&owner, &shell.id);
+                        }
+                    }
+                }
+                if (session.working() || self.selected == Some(index)) && !session.submitting() {
+                    recover.push(index);
+                }
+            }
+            session.revision += 1;
+            session.conversation.set_working(false);
+            session.pause_queue();
+            session.disconnected = true;
+            session.error = Some(
+                "Provider disconnected. Refresh this session to reconnect and recover history."
+                    .into(),
+            );
+        }
+        for index in recover {
+            self.refresh(index);
+            self.discover_session_pull_requests(index);
+        }
+    }
+
+    fn session_event(
+        &mut self,
+        path: &str,
+        provider: Provider,
+        id: &str,
+        method: &str,
+        data: &Value,
+    ) {
         let mut outcome = method.strip_prefix("session.execution.").filter(|state| {
             provider == Provider::OpenCode
                 && matches!(*state, "succeeded" | "failed" | "interrupted")
@@ -310,58 +390,21 @@ impl Workspace {
         let mut focus_updates = Vec::new();
         let mut records = Vec::new();
         let mut codex_parent = None;
+        let codex_failure = provider == Provider::Codex
+            && method == "turn/completed"
+            && !data["turn"]["error"].is_null();
+        let created = data["_created"].as_u64();
+        let started = matches!(
+            method,
+            "turn/started" | "session.execution.started" | "antigravity/turnStarted"
+        );
         for (index, session) in self.sessions.iter_mut().enumerate() {
-            if session.forgotten()
-                || session.detached()
+            if session.scope.provider != provider
+                || session.remote_id.as_deref() != Some(id)
                 || session.scope.project != path
-                || session.scope.provider != provider
+                || session.forgotten()
+                || session.detached()
             {
-                continue;
-            }
-            if disconnected {
-                // A draft has no thread to resume. A pending Start resolves
-                // through its own completion, including provider failures.
-                if session.remote_id.is_none() {
-                    continue;
-                }
-                session.focus.cancel_live();
-                session.usage = Default::default();
-                session.acp_commands = None;
-                if matches!(session.submission, Submission::AwaitingAcpStop) {
-                    session.submission = Submission::Idle;
-                    session.cancel_priority();
-                }
-                session.question_wait = None;
-                session.interrupt_side_question("Provider disconnected.");
-                let first_disconnect = !session.disconnected;
-                let recover =
-                    first_disconnect && (session.working() || self.selected == Some(index));
-                if first_disconnect {
-                    session.attaching_events.clear();
-                    session.cancel_history_read();
-                    if provider == Provider::OpenCode {
-                        session.shell_revision += 1;
-                        if let Some(owner) = session.key() {
-                            for shell in &session.shells {
-                                self.services.invalidate_shell(&owner, &shell.id);
-                            }
-                        }
-                    }
-                }
-                session.revision += 1;
-                session.conversation.set_working(false);
-                session.pause_queue();
-                session.disconnected = true;
-                session.error = Some(
-                    "Provider disconnected. Refresh this session to reconnect and recover history."
-                        .into(),
-                );
-                if recover && !session.submitting() && !session.loading() {
-                    completed.push(index);
-                }
-                continue;
-            }
-            if id.is_none() || session.remote_id.as_deref() != id {
                 continue;
             }
             if provider == Provider::Antigravity {
@@ -397,16 +440,10 @@ impl Workspace {
             if provider == Provider::Codex && session.conversation.stale_codex_turn(method, data) {
                 continue;
             }
-            let codex_failure = provider == Provider::Codex
-                && method == "turn/completed"
-                && !data["turn"]["error"].is_null();
             if (codex_failure
                 || outcome == Some("failed")
                 || (outcome.is_some() && session.is_subagent()))
-                && session
-                    .conversation
-                    .failure
-                    .is_stale(data["_created"].as_u64())
+                && session.conversation.failure.is_stale(created)
             {
                 outcome = None;
                 continue;
@@ -417,7 +454,7 @@ impl Workspace {
                 }
             }
             let was_working = session.working();
-            let replacing_turn = session.stopping() && session.priority.is_some();
+            let replacing_turn = session.priority.is_some() && session.stopping();
             if method == "antigravity/turnCompleted" {
                 if data["stopReason"] == "disconnected" {
                     session.cancel_priority();
@@ -465,10 +502,7 @@ impl Workspace {
                 }
             }
             session.revision += 1;
-            if matches!(
-                method,
-                "turn/started" | "session.execution.started" | "antigravity/turnStarted"
-            ) {
+            if started {
                 let options = session
                     .pending_prompt()
                     .map_or(&session.options, |prompt| &prompt.options);
@@ -505,8 +539,8 @@ impl Workspace {
                     "",
                 );
             }
-            let model = match method {
-                "turn/started" | "antigravity/turnStarted" | "session.execution.started" => session
+            let model = if started {
+                session
                     .pending_prompt()
                     .and_then(|p| p.options.model.clone())
                     .or_else(|| session.options.model.clone())
@@ -514,8 +548,9 @@ impl Workspace {
                         self.choices
                             .get(&session.scope)
                             .and_then(|c| c.default_model.clone())
-                    }),
-                _ => None,
+                    })
+            } else {
+                None
             };
             if method == "session.execution.started" && provider == Provider::OpenCode {
                 session.usage.execution_enabled = crate::telemetry::execution_enabled(
@@ -525,7 +560,7 @@ impl Workspace {
             }
             if let Some(row) = session.usage.event(
                 &session.scope,
-                id.unwrap(),
+                id,
                 model.as_deref(),
                 method,
                 data,
@@ -533,12 +568,10 @@ impl Workspace {
             ) {
                 records.push((index, row));
             }
-            if was_working != session.working() {
-                session.record_activity(
-                    data["_created"]
-                        .as_u64()
-                        .unwrap_or_else(crate::application::presentation::now),
-                );
+            let working = session.working();
+            if was_working != working {
+                session
+                    .record_activity(created.unwrap_or_else(crate::application::presentation::now));
             }
             let awaiting_question = provider == Provider::Antigravity
                 && method == "antigravity/turnCompleted"
@@ -600,57 +633,11 @@ impl Workspace {
                 focus_updates.push((index, false));
             }
             session.unread |= activity != session.conversation.activity;
-            if was_working
-                && !session.working()
-                && session.loaded()
-                && !awaiting_question
-                && !replacing_turn
+            if was_working && !working && session.loaded() && !awaiting_question && !replacing_turn
             {
                 completed.push(index);
             }
-            // Codex may send the same error just before the terminal turn notice.
-            if codex_failure
-                && session.error.as_deref() == data["turn"]["error"]["message"].as_str()
-            {
-                session.error = None;
-            }
-            if method == "permission.reply.failed"
-                || (method == "error"
-                    && !(provider == Provider::Codex && data["willRetry"] == true))
-            {
-                session.error = Some(
-                    data["error"]["message"]
-                        .as_str()
-                        .or(data["message"].as_str())
-                        .unwrap_or("Provider request failed")
-                        .into(),
-                );
-            }
-            let title = data["thread"]["name"]
-                .as_str()
-                .or(data["session"]["title"].as_str())
-                .or_else(|| {
-                    if method == "thread/name/updated" {
-                        data["threadName"].as_str()
-                    } else if matches!(
-                        method,
-                        "session.title.updated"
-                            | "session.updated"
-                            | "session.renamed"
-                            | "session_info_update"
-                    ) {
-                        data["title"].as_str()
-                    } else {
-                        None
-                    }
-                });
-            if let Some(title) = title
-                .and_then(|title| title.lines().map(str::trim).find(|line| !line.is_empty()))
-                .filter(|_| !session.title_state.manual())
-            {
-                session.title = title.into();
-                session.title_state.note_live_rename(self.next_request);
-            }
+            session.update_provider_status(method, data, codex_failure, self.next_request);
         }
         if let Some(parent) = codex_parent {
             self.reconcile_codex_children(parent);
@@ -660,41 +647,34 @@ impl Workspace {
             self.advance_queue(index);
         }
         // A parent can be open even if the child has never been selected.
-        if let (Some(child), Some(outcome), Some(at)) = (id, outcome, data["_created"].as_u64()) {
-            self.subagent_finished(path, child, End::OpenCode(outcome), at);
+        if let (Some(outcome), Some(at)) = (outcome, created) {
+            self.subagent_finished(path, id, End::OpenCode(outcome), at);
         }
         if provider == Provider::Codex && method == "turn/completed" {
-            if let Some(child) = id {
-                let at = data["_created"]
-                    .as_u64()
-                    .unwrap_or_else(crate::application::presentation::now);
-                self.subagent_finished(path, child, End::Codex(&data["turn"]), at);
-            }
+            let at = created.unwrap_or_else(crate::application::presentation::now);
+            self.subagent_finished(path, id, End::Codex(&data["turn"]), at);
         }
         for (index, mut row) in records {
             (row.pr, row.pr_branch) = self.turn_pull_request(&self.sessions[index]);
             self.record_usage(row);
         }
         for index in completed {
-            let is_subagent = self.sessions[index].is_subagent();
-            let waiting_on_subagents =
-                crate::application::subagents::running(&self.sessions[index].conversation.entries)
-                    > 0;
-            if !is_subagent
-                && !waiting_on_subagents
+            let session = &self.sessions[index];
+            if !session.is_subagent()
+                && !session.disconnected
                 && self.preferences.should_notify(
                     self.selected == Some(index)
                         && !self.window_background
                         && !self.conversation_hidden
-                        && self.sessions[index].reading < 0.0,
+                        && session.reading < 0.0,
                 )
-                && !self.sessions[index].disconnected
+                && crate::application::subagents::running(&session.conversation.entries) == 0
             {
                 self.request(
                     Command::Notify(Notification {
                         title: "Caelum · Session finished".into(),
-                        body: self.sessions[index].title.clone(),
-                        target: self.sessions[index].key(),
+                        body: session.title.clone(),
+                        target: session.key(),
                     }),
                     Pending::Notify,
                 );
@@ -730,21 +710,52 @@ impl Workspace {
                 );
             }
         }
-        if matches!(
-            method,
-            "item/completed"
-                | "turn/completed"
-                | "antigravity/turnCompleted"
-                | "tool_call_update"
-                | "session.shell.ended"
-                | "session.execution.succeeded"
-                | "session.tool.success"
-                | "session.tool.failed"
-                | "session.execution.failed"
-                | "session.execution.interrupted"
-                | "filesystem.changed"
-        ) {
-            self.checkout_changed(path);
+    }
+}
+
+impl Session {
+    fn update_provider_status(
+        &mut self,
+        method: &str,
+        data: &Value,
+        codex_failure: bool,
+        request: u64,
+    ) {
+        // Codex may send the same error just before the terminal turn notice.
+        if codex_failure && self.error.as_deref() == data["turn"]["error"]["message"].as_str() {
+            self.error = None;
+        }
+        if method == "permission.reply.failed"
+            || (method == "error"
+                && !(self.scope.provider == Provider::Codex && data["willRetry"] == true))
+        {
+            self.error = Some(
+                data["error"]["message"]
+                    .as_str()
+                    .or_else(|| data["message"].as_str())
+                    .unwrap_or("Provider request failed")
+                    .into(),
+            );
+        }
+        if self.title_state.manual() {
+            return;
+        }
+        let title = data["thread"]["name"]
+            .as_str()
+            .or_else(|| data["session"]["title"].as_str())
+            .or_else(|| match method {
+                "thread/name/updated" => data["threadName"].as_str(),
+                "session.title.updated"
+                | "session.updated"
+                | "session.renamed"
+                | "session_info_update" => data["title"].as_str(),
+                _ => None,
+            });
+        if let Some(title) =
+            title.and_then(|t| t.lines().map(str::trim).find(|line| !line.is_empty()))
+        {
+            title.clone_into(&mut self.title);
+            self.title_state.note_live_rename(request);
         }
     }
 }

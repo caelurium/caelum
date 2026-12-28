@@ -3,7 +3,7 @@ use crate::application::{ArchiveFixture, Attachment, Command, Event, Provider, R
 use serde_json::{json, Value};
 
 #[test]
-#[ignore = "opt-in costs of persistence and completion checks with outstanding reads"]
+#[ignore = "opt-in costs of workspace projection, discovery and conversation updates"]
 fn projection_cost_profile() {
     let mut app = Workspace::default();
     for i in 0..48 {
@@ -34,6 +34,10 @@ fn projection_cost_profile() {
     measure("preferences", || {
         assert!(app.matches_preferences(&snapshot.preferences))
     });
+    measure("unchanged", || assert!(app.matches_snapshot(&snapshot)));
+    measure("snapshot", || {
+        std::hint::black_box(app.snapshot());
+    });
     for (label, count) in [("empty", 0), ("populated", 220)] {
         for i in 0..count {
             for provider in Provider::ALL {
@@ -53,6 +57,59 @@ fn projection_cost_profile() {
         });
         measure(&format!("details-{label}"), || app.schedule_details());
     }
+    let session = app.sessions.last_mut().unwrap();
+    session.remote_id = Some("thread".into());
+    let scope = session.scope.clone();
+    let delta = json!({"threadId":"thread","itemId":"answer","delta":"next token "});
+    measure("delta", || {
+        app.provider_event(
+            &scope.project,
+            scope.provider,
+            "item/agentMessage/delta",
+            &delta,
+        )
+    });
+    let messages: Vec<_> = (0..512)
+        .map(|n| {
+            json!({"id":format!("msg_{n}"),"type":"assistant",
+            "time":{"created":n,"completed":n+1},
+            "content":[{"type":"text","text":"Some typical conversation text."}]})
+        })
+        .collect();
+    let mut chat = crate::application::Conversation::default();
+    measure("initial-history", || {
+        chat = Default::default();
+        chat.history(Provider::OpenCode, &messages, false);
+    });
+    measure("refresh-history", || {
+        chat.history(Provider::OpenCode, &messages, false);
+    });
+    chat.history(
+        Provider::OpenCode,
+        &[json!({"id":"live","type":"assistant",
+        "content":[{"type":"text","text":"A short prefix with next token "}]})],
+        false,
+    );
+    let chunk = json!({"assistantMessageID":"live","delta":"next token ".repeat(8)});
+    measure("overlapping-delta", || {
+        chat.apply(Provider::OpenCode, "session.text.delta", &chunk);
+    });
+    let summaries: Vec<_> = (0..128)
+        .map(|i| crate::application::Summary {
+            key: crate::application::SessionKey {
+                scope: scope.clone(),
+                id: format!("thread-{i}"),
+            },
+            title: format!("Session {i}"),
+            updated_at: None,
+            parent_id: None,
+            working: false,
+            options: Default::default(),
+        })
+        .collect();
+    measure("summaries", || {
+        app.apply_summaries(1, &scope, summaries.clone(), false);
+    });
 }
 
 fn workspace() -> Workspace {
@@ -176,11 +233,15 @@ fn every_persisted_field_participates_in_change_detection() {
 
 #[test]
 fn projection_handles_forgotten_indices_and_live_file_overrides() {
-    use crate::application::FeedSession::Local;
+    use crate::application::FeedSession::{Local, Vm};
     let mut app = workspace();
     app.sessions[1].archive_fixture(ArchiveFixture::Forgotten);
-    app.open_tabs = vec![Local(2), Local(1), Local(0)];
-    assert_eq!(app.snapshot().open_tabs, [Local(1), Local(0)]);
+    let remote = Vm(crate::remote::VmLink {
+        checkout: "vm".into(),
+        thread: "chat".into(),
+    });
+    app.open_tabs = vec![Local(2), Local(1), remote.clone(), Local(0)];
+    assert_eq!(app.snapshot().open_tabs, [Local(1), remote, Local(0)]);
     app.remembered.insert("/forgotten".into(), 1);
     app.remembered.insert("/invalid".into(), usize::MAX);
     app.remembered_checkouts.insert("/forgotten".into(), 1);
@@ -275,6 +336,30 @@ fn file_projection_detects_extra_keys_even_when_the_other_map_covers_every_saved
         app.preferences.files.remove(path);
         assert!(app.matches_snapshot(&saved));
     }
+}
+
+#[test]
+fn released_submissions_keep_their_order_ahead_of_new_commands() {
+    let mut app = workspace();
+    app.enable_store("/unused-in-reducer-test".into());
+    let (load, Command::Load(_)) = app.commands().pop().unwrap() else {
+        panic!("expected store load");
+    };
+    app.apply(Event::Completed(load, Ok(Reply::Snapshot(None))));
+    assert!(app.send(1, "first".into()));
+    app.test_sound();
+    assert!(app.send(2, "second".into()));
+    let commands = app.commands();
+    let [(_, Command::Sound(_)), (save, Command::Save(..))] = commands.as_slice() else {
+        panic!("only the sound can bypass the save");
+    };
+    app.apply(Event::Completed(*save, Ok(Reply::Done)));
+    app.test_sound();
+    assert!(matches!(
+        app.commands().as_slice(),
+        [(_, Command::Start(first, _)), (_, Command::Start(second, _)), (_, Command::Sound(_))]
+            if first.project == "/b" && second.project == "/c"
+    ));
 }
 
 #[test]

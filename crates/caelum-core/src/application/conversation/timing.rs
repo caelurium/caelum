@@ -1,7 +1,7 @@
 //! OpenCode assistant messages are individual steps, not complete prompt turns.
 //! Keep the timing boundaries across pages so loading an earlier prompt can fill
 //! in the full duration without inventing a shorter, output-only fallback.
-use std::collections::{BTreeMap, HashSet};
+use std::collections::HashMap;
 
 use serde_json::Value;
 
@@ -53,33 +53,37 @@ pub(super) struct History {
 #[derive(Default)]
 struct TurnTiming<'a> {
     started_at: Option<u64>,
-    last_output: Option<&'a String>,
+    last_output: Option<&'a str>,
 }
 
 impl History {
-    pub fn update(&mut self, data: &[Value], older: bool) -> BTreeMap<String, (u64, u64)> {
-        let incoming: Vec<_> = data.iter().filter_map(Message::read).collect();
-        let ids: HashSet<_> = incoming.iter().map(|message| message.id.as_str()).collect();
-
-        let insertion = self
-            .messages
+    fn merge(&mut self, mut incoming: Vec<Message>, older: bool) {
+        if self.messages.is_empty() {
+            self.messages = incoming;
+            return;
+        }
+        if incoming.is_empty() {
+            return;
+        }
+        let ids: HashMap<_, _> = incoming
             .iter()
-            .position(|message| ids.contains(message.id.as_str()))
-            .unwrap_or(if older { 0 } else { self.messages.len() });
-        let mut before = Vec::new();
-        let mut after = Vec::new();
-        let mut existing = BTreeMap::new();
-        for (index, message) in std::mem::take(&mut self.messages).into_iter().enumerate() {
-            if ids.contains(message.id.as_str()) {
-                existing.insert(message.id.clone(), message);
-            } else if index < insertion {
-                before.push(message);
+            .enumerate()
+            .rev()
+            .map(|(index, message)| (message.id.as_str(), index))
+            .collect();
+        let mut insertion = None;
+        let mut existing = Vec::with_capacity(incoming.len());
+        existing.resize_with(incoming.len(), || None);
+        for message in std::mem::take(&mut self.messages) {
+            if let Some(&index) = ids.get(message.id.as_str()) {
+                insertion.get_or_insert(self.messages.len());
+                existing[index] = Some(message);
             } else {
-                after.push(message);
+                self.messages.push(message);
             }
         }
-        for mut message in incoming {
-            if let Some(previous) = existing.remove(&message.id) {
+        for (message, previous) in incoming.iter_mut().zip(existing) {
+            if let Some(previous) = previous {
                 message.created = message.created.or(previous.created);
                 message.completed = message.completed.max(previous.completed);
                 if let (Kind::Assistant(outputs), Kind::Assistant(previous)) =
@@ -90,12 +94,18 @@ impl History {
                     }
                 }
             }
-            before.push(message);
         }
-        before.extend(after);
-        self.messages = before;
+        if self.messages.is_empty() {
+            self.messages = incoming;
+        } else {
+            let insertion = insertion.unwrap_or(if older { 0 } else { self.messages.len() });
+            self.messages.splice(insertion..insertion, incoming);
+        }
+    }
 
-        let mut timings = BTreeMap::new();
+    pub fn update(&mut self, data: &[Value], older: bool) -> HashMap<&str, (u64, u64)> {
+        self.merge(data.iter().filter_map(Message::read).collect(), older);
+        let mut timings = HashMap::new();
         let mut turn = None;
         for message in &self.messages {
             match &message.kind {
@@ -110,7 +120,7 @@ impl History {
                     for id in outputs {
                         turn.last_output = Some(id);
                         if let (Some(start), Some(end)) = (turn.started_at, message.completed) {
-                            timings.insert(id.clone(), (start, end));
+                            timings.insert(id.as_str(), (start, end));
                         }
                     }
                 }
@@ -119,7 +129,7 @@ impl History {
                         if let (Some(start), Some(end), Some(id)) =
                             (turn.started_at, message.created, turn.last_output)
                         {
-                            timings.insert(id.clone(), (start, end));
+                            timings.insert(id, (start, end));
                         }
                     }
                 }

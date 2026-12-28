@@ -120,89 +120,120 @@ impl Session {
 
 impl Workspace {
     pub fn send(&mut self, index: usize, prompt: String) -> bool {
-        self.send_with_priority(index, prompt, false)
+        self.send_draft(index, prompt, None, false)
     }
 
-    pub(super) fn send_draft(&mut self, index: usize, prompt: String, skills: Vec<String>) -> bool {
-        self.send_draft_inner(index, prompt, Some(skills), false)
-    }
-
-    pub(super) fn send_draft_inner(
+    pub(super) fn send_draft(
         &mut self,
         index: usize,
         prompt: String,
         skills: Option<Vec<String>>,
         prioritize: bool,
     ) -> bool {
+        match self.try_send_draft(index, prompt, skills, prioritize) {
+            Ok(true) => {
+                let session = &mut self.sessions[index];
+                session.attachments.clear();
+                session.draft.clear();
+                session.paste = Default::default();
+                true
+            }
+            Ok(false) => false,
+            Err(error) => {
+                self.sessions[index].error = Some(error);
+                false
+            }
+        }
+    }
+
+    fn try_send_draft(
+        &mut self,
+        index: usize,
+        prompt: String,
+        skills: Option<Vec<String>>,
+        prioritize: bool,
+    ) -> Result<bool, String> {
         if let Some(blocker) = self.worktree_prune_blocker(&self.sessions[index].scope.project) {
-            self.sessions[index].error = Some(blocker.into());
-            return false;
+            return Err(blocker.into());
         }
         let scope = self.sessions[index].scope.clone();
         let target = crate::templates::Target::Checkout(scope.project.clone());
-        let (prompt, origin) = match self.templates.expand(&target, &prompt) {
-            Ok(Some(text)) => (text, Origin::Template(prompt)),
-            Ok(None) => (prompt, Origin::Direct),
-            Err(error) => {
-                self.sessions[index].error = Some(error);
-                return false;
-            }
+        let (prompt, origin) = match self.templates.expand(&target, &prompt)? {
+            Some(text) => (text, Origin::Template(prompt)),
+            None => (prompt, Origin::Direct),
         };
         // Resolve mentions in the rendered prompt, before adding attachment contents.
         // Home may already have resolved them against its original checkout.
         let skills = match skills {
             Some(ids) if matches!(origin, Origin::Direct) => ids,
-            _ => match self.resolve_skills(&scope, &prompt) {
-                Ok(ids) => ids,
-                Err(error) => {
-                    self.sessions[index].error = Some(error);
-                    return false;
-                }
-            },
+            _ => self.resolve_skills(&scope, &prompt)?,
         };
-        if prompt.trim().is_empty() && self.sessions[index].attachments.is_empty() {
-            return false;
+        let session = &self.sessions[index];
+        let trimmed = prompt.trim();
+        if (trimmed.is_empty() && session.attachments.is_empty()) || !session.can_submit() {
+            return Ok(false);
         }
-        let queued = self.will_queue(index);
-        if !self.sessions[index].can_submit() {
-            return false;
-        }
-        let native_command = prompt
-            .trim()
+        let native_command = trimmed
             .strip_prefix('/')
-            .filter(|_| matches!(origin, Origin::Direct) && !prompt.trim().starts_with("//"));
+            .filter(|command| matches!(origin, Origin::Direct) && !command.starts_with('/'));
         if let Some(command) = native_command {
             if scope.provider == Provider::Codex {
-                return match crate::application::commands::CodexCommand::parse(command) {
-                    Ok(command) => self.run_codex_command(index, command, Some(prompt)),
-                    Err(error) => {
-                        self.sessions[index].error = Some(error);
-                        false
-                    }
-                };
+                let command = crate::application::commands::CodexCommand::parse(command)?;
+                return Ok(self.run_codex_command(index, command, Some(prompt)));
             }
             let name = command.split_whitespace().next().unwrap_or_default();
-            if let Err(error) = self.require_command(index, name) {
-                self.sessions[index].error = Some(error);
-                return false;
-            }
+            self.require_command(index, name)?;
         }
         let provider_command = native_command.is_some() && scope.provider == Provider::OpenCode;
-        let prompt = if native_command.is_some() && scope.provider == Provider::Antigravity {
-            prompt.trim().to_owned()
-        } else if scope.provider == Provider::Antigravity {
-            super::skills::acp_prompt(prompt, &skills)
-        } else {
-            prompt
+        // ACP slash commands follow ordinary turn admission and queuing.
+        let mut text = match scope.provider {
+            Provider::Antigravity if native_command.is_some() => trimmed.to_owned(),
+            Provider::Antigravity => super::skills::acp_prompt(prompt, &skills),
+            _ => prompt,
         };
-        let session = &mut self.sessions[index];
-        let prompt = crate::application::composer::with_context(&prompt, &session.attachments);
-        // ACP slash commands are ordinary session/prompt turns, including their
-        // admission, checkpoints, queuing and completion (Reply::Sent).
-        if let Some(key) = session.key().filter(|_| provider_command) {
+        if !session.attachments.is_empty() {
+            text = crate::application::composer::with_context(&text, &session.attachments);
+        }
+        let use_inbox = !prioritize
+            && scope.provider == Provider::OpenCode
+            && session.working()
+            && session.projects.is_none()
+            && !session.options_dirty
+            && session.queue.is_empty()
+            && !session.queue_paused();
+        if provider_command || use_inbox {
+            if let Some(key) = session.key() {
+                self.dispatch_opencode(index, key, text, skills, provider_command);
+                return Ok(true);
+            }
+        }
+        let prompt = QueuedPrompt {
+            skills,
+            text,
+            options: session.options.clone(),
+            provider_command,
+        };
+        Ok(if prioritize {
+            self.submit_now(index, prompt, origin)
+        } else if self.will_queue(index) {
+            self.sessions[index].queue.push(prompt);
+            true
+        } else {
+            self.submit_prompt(index, prompt, origin)
+        })
+    }
+
+    fn dispatch_opencode(
+        &mut self,
+        index: usize,
+        key: SessionKey,
+        prompt: String,
+        skills: Vec<String>,
+        provider_command: bool,
+    ) {
+        if provider_command {
+            let session = &mut self.sessions[index];
             session.error = None;
-            session.attachments.clear();
-            session.draft.clear();
             session.options_dirty = false;
             let command = Command::RunOpenCodeCommand(
                 key,
@@ -215,49 +246,16 @@ impl Workspace {
                 request,
                 prompt: Some(prompt),
             });
-            return true;
-        }
-        if !prioritize
-            && session.working()
-            && session.scope.provider == Provider::OpenCode
-            && session.projects.is_none()
-            && !session.options_dirty
-            && session.queue.is_empty()
-            && !session.queue_paused()
-        {
-            if let Some(key) = session.key() {
-                let id = opencode_message_id();
-                session.attachments.clear();
-                session.draft.clear();
-                let request = self.request(
-                    Command::Enqueue(key, id.clone(), prompt.clone(), skills.clone()),
-                    Pending::Enqueue(index, id.clone()),
-                );
-                self.sessions[index]
-                    .inbox
-                    .enqueue(id, prompt, skills, request);
-                return true;
-            }
-        }
-        let prompt = QueuedPrompt {
-            skills,
-            text: prompt,
-            options: session.options.clone(),
-            provider_command,
-        };
-        let accepted = if prioritize {
-            self.submit_now(index, prompt, origin)
-        } else if queued {
-            session.queue.push(prompt);
-            true
         } else {
-            self.submit_prompt(index, prompt, origin)
-        };
-        if accepted {
-            self.sessions[index].attachments.clear();
-            self.sessions[index].draft.clear();
+            let id = opencode_message_id();
+            let request = self.request(
+                Command::Enqueue(key, id.clone(), prompt.clone(), skills.clone()),
+                Pending::Enqueue(index, id.clone()),
+            );
+            self.sessions[index]
+                .inbox
+                .enqueue(id, prompt, skills, request);
         }
-        accepted
     }
 
     pub fn needs_input(&self, session: &Session) -> bool {
@@ -275,9 +273,11 @@ impl Workspace {
         session: &Session,
         project_approvals: bool,
     ) -> Option<&ApprovalPrompt> {
+        if !session.interactive() {
+            return None;
+        }
         self.approvals.iter().find(|p| {
-            session.interactive()
-                && p.project_path == session.scope.project
+            p.project_path == session.scope.project
                 && p.provider == session.scope.provider.as_str()
                 && match &p.session_id {
                     Some(id) => Some(id) == session.remote_id.as_ref(),
@@ -451,7 +451,7 @@ impl Workspace {
             .conversation
             .optimistic(attempt.entry_id.clone(), attempt.prompt.text.clone());
         if let Some(key) = session.key() {
-            self.admit_prompt(index, key, attempt);
+            self.admit_prompt(index, key, attempt, false);
         } else {
             let text = &attempt.prompt.text;
             if session.provider_switch.threads.is_empty() && !session.title_state.manual() {
@@ -473,32 +473,20 @@ impl Workspace {
         }
     }
 
-    fn admit_prompt(&mut self, index: usize, key: SessionKey, attempt: Attempt) {
-        let s = &self.sessions[index];
-        let text = if let Some(thread) = s
+    fn admit_prompt(&mut self, index: usize, key: SessionKey, attempt: Attempt, first: bool) {
+        let session = &self.sessions[index];
+        let revision = session.revision;
+        let handoff = session.native_handoff.as_ref().filter(|_| first);
+        let previous = session
             .provider_switch
             .threads
             .last()
-            .filter(|_| s.provider_switch.needs_context)
-        {
-            thread.context.prompt(&attempt.prompt.text)
-        } else {
-            attempt.prompt.text.clone()
+            .filter(|_| session.provider_switch.needs_context);
+        let text = match (handoff, previous) {
+            (Some(handoff), _) => handoff.chat.prompt(&attempt.prompt.text),
+            (_, Some(thread)) => thread.context.prompt(&attempt.prompt.text),
+            _ => attempt.prompt.text.clone(),
         };
-        self.admit_prompt_text(index, key, text, attempt);
-    }
-
-    fn admit_first_prompt(&mut self, index: usize, key: SessionKey, attempt: Attempt) {
-        if let Some(handoff) = &self.sessions[index].native_handoff {
-            let text = handoff.chat.prompt(&attempt.prompt.text);
-            self.admit_prompt_text(index, key, text, attempt);
-        } else {
-            self.admit_prompt(index, key, attempt);
-        }
-    }
-
-    fn admit_prompt_text(&mut self, index: usize, key: SessionKey, text: String, attempt: Attempt) {
-        let revision = self.sessions[index].revision;
         let command = if attempt.prompt.provider_command
             && key.scope.provider == Provider::OpenCode
             && text == attempt.prompt.text
@@ -507,7 +495,7 @@ impl Workspace {
                 key.clone(),
                 text,
                 attempt.prompt.options.clone(),
-                self.sessions[index].projects.clone(),
+                session.projects.clone(),
             )
         } else {
             Command::Send(
@@ -516,7 +504,7 @@ impl Workspace {
                 attempt.prompt.options.clone(),
                 attempt.prompt.skills.clone(),
                 attempt.message_id.clone(),
-                self.sessions[index].projects.clone(),
+                session.projects.clone(),
             )
         };
         let request = self.request(command, Pending::Send(index));
@@ -631,7 +619,7 @@ impl Workspace {
                 }
                 session.remote_id = Some(key.id.clone());
                 match attempt.intent {
-                    Intent::Continue => self.admit_first_prompt(index, key, attempt),
+                    Intent::Continue => self.admit_prompt(index, key, attempt, true),
                     Intent::Stop => {
                         session.conversation.settle();
                         session.conversation.remove_pending_user(&attempt.entry_id);
@@ -643,17 +631,7 @@ impl Workspace {
             Err(error) => {
                 session.conversation.settle();
                 session.conversation.remove_pending_user(&attempt.entry_id);
-                let now = crate::application::presentation::now();
-                if matches!(attempt.intent, Intent::Continue)
-                    && super::auto_resume::classify_retryable_error(&error, now).is_some()
-                {
-                    session.queue.insert(0, attempt.prompt);
-                    self.schedule_auto_resume(index, &error, now);
-                } else {
-                    session.pause_queue();
-                    session.recover_prompt(attempt);
-                    session.error = Some(error);
-                }
+                self.submission_error(index, Some(attempt), error);
             }
         }
     }
@@ -692,23 +670,28 @@ impl Workspace {
                 if session.revision == revision {
                     session.conversation.set_working(false);
                 }
-                let had_optimistic = session.conversation.remove_pending_user(&attempt.entry_id);
-                let now = crate::application::presentation::now();
-                if had_optimistic
-                    && matches!(attempt.intent, Intent::Continue)
-                    && super::auto_resume::classify_retryable_error(&error, now).is_some()
-                {
-                    session.queue.insert(0, attempt.prompt);
-                    self.schedule_auto_resume(index, &error, now);
-                } else {
-                    if had_optimistic {
-                        session.recover_prompt(attempt);
-                    }
-                    session.pause_queue();
-                    session.error = Some(error);
-                }
+                // A provider echo can confirm delivery before the RPC fails.
+                let pending = session.conversation.remove_pending_user(&attempt.entry_id);
+                self.submission_error(index, pending.then_some(attempt), error);
             }
         }
+    }
+
+    fn submission_error(&mut self, index: usize, pending: Option<Attempt>, error: String) {
+        let session = &mut self.sessions[index];
+        if let Some(attempt) = pending {
+            let now = crate::application::presentation::now();
+            if matches!(attempt.intent, Intent::Continue)
+                && super::auto_resume::classify_retryable_error(&error, now).is_some()
+            {
+                session.queue.insert(0, attempt.prompt);
+                self.schedule_auto_resume(index, &error, now);
+                return;
+            }
+            session.recover_prompt(attempt);
+        }
+        session.pause_queue();
+        session.error = Some(error);
     }
 
     pub(super) fn complete_stop(&mut self, index: usize, id: u64, result: Result<(), String>) {

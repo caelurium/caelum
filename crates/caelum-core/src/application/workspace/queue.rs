@@ -86,20 +86,7 @@ impl Workspace {
         if !self.sessions.get(index).is_some_and(Session::can_send_now) {
             return false;
         }
-        self.send_with_priority(index, prompt, true)
-    }
-
-    pub(super) fn send_with_priority(
-        &mut self,
-        index: usize,
-        prompt: String,
-        prioritize: bool,
-    ) -> bool {
-        let accepted = self.send_draft_inner(index, prompt, None, prioritize);
-        if accepted {
-            self.sessions[index].paste = Default::default();
-        }
-        accepted
+        self.send_draft(index, prompt, None, true)
     }
 
     /// Send the captured prompt without touching the independent editor draft.

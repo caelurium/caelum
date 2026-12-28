@@ -386,7 +386,7 @@ impl Workspace {
         session.attachments = self.home.draft.attachments.clone().into();
         let index = self.sessions.len();
         self.sessions.push(session);
-        if !self.send_draft(index, prompt, skills) {
+        if !self.send_draft(index, prompt, Some(skills), false) {
             self.home.error = self.sessions.pop().and_then(|s| s.error);
             return None;
         }
