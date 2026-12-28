@@ -1,11 +1,14 @@
+mod find;
 mod preview;
 mod search;
 mod tree;
+pub(super) use find::find_next;
 pub(crate) use search::file_search_scene;
 
 use caelum_core::application::{Checkout, Task, Workspace as Application};
 use rune::{Cursor, Drag, El, Phase, Tx, col, icon, row, text};
-use rune_kit::{Kit, diff, glyphs};
+use rune_kit::{Kit, glyphs};
+use std::rc::Rc;
 
 use crate::live::{Live, live, live_mut};
 use crate::{Workspace, quiet_button, ui};
@@ -24,7 +27,14 @@ fn file_icon(path: &str) -> &'static rune::Icon {
     };
     let name = path.rsplit('/').next().unwrap_or(path);
     let ext = name.rsplit_once('.').map_or("", |(_, ext)| ext);
-    match ext.to_ascii_lowercase().as_str() {
+    let lowercase;
+    let ext = if ext.bytes().any(|b| b.is_ascii_uppercase()) {
+        lowercase = ext.to_ascii_lowercase();
+        lowercase.as_str()
+    } else {
+        ext
+    };
+    match ext {
         "lock" => &glyphs::LOCK,
         "md" | "mdx" | "markdown" | "rst" => &BOOK,
         "sh" | "bash" | "zsh" | "fish" => &ui::TERMINAL,
@@ -45,6 +55,7 @@ pub(super) struct Browser {
     project: Option<String>,
     tree: tree::Tree,
     search: search::Search,
+    matches: std::cell::RefCell<find::Matches>,
     height: f32,
     pub(super) viewport: crate::media::Viewport,
 }
@@ -409,15 +420,16 @@ fn tabs(s: &Workspace, k: &Kit, project: &str, checkout: &Checkout) -> El {
     let mut tabs = tabs.grow(1.).scroll_x().gap(2.);
     let available = rune::memo::window_layout("file-search-bar").map_or(372., |r| r[2]);
     let count = checkout.tabs.len() as f32;
+    let max_width = (available / count - 2.).min(240.);
     let mut names = std::collections::HashSet::new();
-    let mut crowded = false;
+    let mut crowded = max_width < 86.;
     let widths = checkout
         .tabs
         .iter()
         .map(|path| {
             let name = path.rsplit('/').next().unwrap_or(path);
             let width = (rune::text::measure(name, &[], k.ty.ui_medium, None).0 + 33.).max(86.);
-            crowded |= !names.insert(name) || width > (available / count - 2.).min(240.);
+            crowded = crowded || width > max_width || !names.insert(name);
             width
         })
         .collect::<Vec<_>>();
@@ -449,7 +461,8 @@ fn tab(
     selected: bool,
     width: Option<f32>,
 ) -> El {
-    let close_path = path.to_owned();
+    let open = Rc::<str>::from(path);
+    let close_path = open.clone();
     let close_project = project.to_owned();
     let key = format!("file-tab-{}", crate::code_view::source_key(project, path));
     let close_key = format!("close-{key}");
@@ -487,7 +500,6 @@ fn tab(
                 .a11y_hidden(),
         )
     };
-    let open = path.to_owned();
     crate::context::path(
         k.interactive(tab.child(tab_name(name, selected, k)).child(close))
             .role("tab")
@@ -509,52 +521,6 @@ fn tab(
         key,
         move |s, tx| select_tab(s, &open, tx),
     )
-}
-
-pub(super) fn find_next(s: &mut Workspace, backwards: bool, tx: &mut Tx) {
-    let l = live_mut(s);
-    let Some(project) = context_project(l) else {
-        return;
-    };
-    let Some(checkout) = l.app.services.checkouts.get(&project) else {
-        return;
-    };
-    let Some(path) = checkout.selected_file.clone() else {
-        return;
-    };
-    let Some(file) = checkout.files.get(&path) else {
-        return;
-    };
-    let query = l.panels.find.text.to_lowercase();
-    if query.is_empty() {
-        return;
-    }
-    let lines: Vec<_> = file
-        .content
-        .lines()
-        .enumerate()
-        .filter(|(_, line)| line.to_lowercase().contains(&query))
-        .map(|(i, _)| i + 1)
-        .collect();
-    if lines.is_empty() {
-        return;
-    }
-    let super::Find::Open { cursor } = &mut l.panels.finding else {
-        return;
-    };
-    let next = match *cursor {
-        None => 0,
-        Some(previous) if backwards => (previous + lines.len() - 1) % lines.len(),
-        Some(previous) => (previous + 1) % lines.len(),
-    };
-    *cursor = Some(next);
-    if let Some(document) = l.panels.documents.get_mut(&(project, path)) {
-        let line = diff::LineRef::new(diff::Side::New, lines[next] as u32);
-        document
-            .diff
-            .set_selection(Some(diff::LineRange::line(0, line)));
-        document.diff.scroll_to_line(0, line, tx);
-    }
 }
 
 fn resize(saved: f32, natural: f32, row_height: f32, height: f32, k: &Kit) -> (f32, El) {

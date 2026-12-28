@@ -1,9 +1,11 @@
 use caelum_core::application::Task;
+use caelum_protocol::GitFileStatus;
 use rune::{El, col, row, text};
 use rune_kit::{
     Kit,
     diff::{self, DiffMode, DiffState},
 };
+use std::hash::{DefaultHasher, Hash, Hasher};
 
 use crate::live::{live, live_mut};
 use crate::{Workspace, code_view, quiet_button, ui};
@@ -24,9 +26,7 @@ pub(crate) fn status_badge(index: &str, worktree: &str, k: &Kit) -> (String, run
     } else {
         format!("{index}{worktree}")
     };
-    let ink = if code == "??" {
-        k.c.text_muted
-    } else if code.contains('D') || code.contains('U') {
+    let ink = if code.contains('D') || code.contains('U') {
         k.c.danger.fg
     } else if code.contains('A') {
         k.c.success.fg
@@ -73,20 +73,68 @@ pub(crate) fn layout(
 }
 
 pub(super) fn diff_view(s: &Workspace, k: &Kit, review: bool) -> El {
-    if !review
-        && let Some(position) = live(s)
+    let l = live(s);
+    let view = if review {
+        l.panels.review_view.position.capture("diff");
+        let kit = k.clone();
+        let view = code_view::patch(
+            k,
+            |s: &Workspace| &live(s).panels.review_view.diff,
+            |s| &mut live_mut(s).panels.review_view.diff,
+        )
+        .key("diff")
+        .labels(|label| {
+            matches!(label, diff::DiffLabel::BinaryFile).then(|| "Patch unavailable".into())
+        })
+        .annotation(move |s, annotation| {
+            if let Some(editor) = super::review::inline_editor(s, &kit, annotation) {
+                return editor;
+            }
+            let l = live(s);
+            let Some(key) = &l.panels.review else {
+                return col();
+            };
+            let Some(thread) = l
+                .app
+                .services
+                .reviews
+                .get(key)
+                .and_then(|r| r.threads.iter().find(|t| t.id == annotation.id))
+            else {
+                return col();
+            };
+            thread_view(s, &kit, &key.0, &key.1, thread)
+        })
+        .on_visible_file(visible_review_file);
+        if let Some(owner) = Owner::current(l).filter(|o| !o.busy(l)) {
+            // The gutter reports a file index; a refresh may replace that file list.
+            let patch = l.panels.review_view.diff_hash;
+            view.on_comment(move |s, lines, tx| {
+                let view = &live(s).panels.review_view;
+                if view.tab == 1 && view.diff_hash == patch {
+                    comment_on_line(s, &owner, lines, tx);
+                }
+            })
+        } else {
+            view
+        }
+    } else {
+        if let Some(position) = l
             .panels
             .change_file
             .as_ref()
-            .and_then(|key| live(s).panels.change_positions.get(key))
-    {
-        position.capture("changes-diff");
-    }
-    if review {
-        live(s).panels.review_view.position.capture("diff");
-    }
+            .and_then(|key| l.panels.change_positions.get(key))
+        {
+            position.capture("changes-diff");
+        }
+        code_view::patch(
+            k,
+            |s: &Workspace| &live(s).panels.change_diff,
+            |s| &mut live_mut(s).panels.change_diff,
+        )
+        .key("changes-diff")
+    };
     let kit = k.clone();
-    let action_kit = k.clone();
     col()
         .w_full()
         .grow(1.0)
@@ -100,193 +148,122 @@ pub(super) fn diff_view(s: &Workspace, k: &Kit, review: bool) -> El {
                 .child(mode_toggle(s, k, false))
         }))
         .child(
-            (if review {
-                let view = code_view::patch(
-                    k,
-                    |s: &Workspace| &live(s).panels.review_view.diff,
-                    |s| &mut live_mut(s).panels.review_view.diff,
-                )
-                .labels(|label| {
-                    matches!(label, diff::DiffLabel::BinaryFile).then(|| "Patch unavailable".into())
-                });
-                if let Some(owner) = Owner::current(live(s)).filter(|o| !o.busy(live(s))) {
-                    // The gutter reports a file index; a refresh may replace that file list.
-                    let patch = live(s).panels.review_view.diff_hash;
-                    view.on_comment(move |s, lines, tx| {
-                        let view = &live(s).panels.review_view;
-                        if view.tab == 1 && view.diff_hash == patch {
-                            comment_on_line(s, &owner, lines, tx);
-                        }
-                    })
-                } else {
-                    view
-                }
-            } else {
-                code_view::patch(
-                    k,
-                    |s: &Workspace| &live(s).panels.change_diff,
-                    |s| &mut live_mut(s).panels.change_diff,
-                )
-            })
-            .key(if review { "diff" } else { "changes-diff" })
-            .header_actions(move |s, i| {
-                let l = live(s);
-                let state = if review {
-                    &l.panels.review_view.diff
-                } else {
-                    &l.panels.change_diff
-                };
-                let file = &state.files()[i];
-                let path = file.path().to_owned();
-                let Some(project) = (if review {
-                    l.panels.review.as_ref().map(|v| v.0.clone())
-                } else {
-                    l.panels.change_file.as_ref().map(|v| v.0.clone())
-                }) else {
-                    return col();
-                };
-                if review
-                    && let Some((key, file)) = l.panels.review.as_ref().and_then(|key| {
-                        l.app
-                            .services
-                            .reviews
-                            .get(key)?
-                            .files()
-                            .iter()
-                            .find(|f| f.path == path)
-                            .map(|file| (key, file))
-                    })
-                    && file.patch.is_none()
-                {
-                    let url = format!("{}/files", key.1);
-                    return quiet_button(&ui::EXTERNAL, "Open on GitHub")
-                        .on_press(move |_: &mut Workspace, tx: &mut rune::Tx| {
-                            let _ = tx.open_url(&url);
-                        })
-                        .build(&action_kit)
-                        .self_center()
-                        .help("Binary or omitted by GitHub. Open GitHub for the full file.")
-                        .key(format!("unavailable-patch-{path}"));
-                }
-                let selected = state.selection().filter(|selection| selection.file == i);
-                let content = selected
-                    .and_then(|_| state.selected_text())
-                    .unwrap_or_else(|| {
-                        if review {
-                            l.panels
-                                .review
-                                .as_ref()
-                                .and_then(|key| l.app.services.reviews.get(key))
-                                .and_then(|r| r.files().iter().find(|f| f.path == path))
-                                .and_then(|f| f.patch.clone())
-                                .unwrap_or_default()
-                        } else {
-                            l.app
-                                .services
-                                .checkouts
-                                .get(&project)
-                                .and_then(|c| c.diffs.get(&path))
-                                .map(|d| format!("{}{}{}", d.staged, d.unstaged, d.untracked))
-                                .unwrap_or_default()
-                        }
-                    });
-                let copy = content.clone();
-                if content.is_empty() {
-                    return col();
-                }
-                let key = format!("patch-context-{path}");
-                let feedback = key.clone();
-                let label = if selected.is_some() {
-                    "Copy selection"
-                } else {
-                    "Copy patch"
-                };
-                crate::context::file(
-                    crate::copy_feedback::button(s, &key, label)
-                        .on_press(move |s: &mut Workspace, tx: &mut rune::Tx| {
-                            crate::copy_feedback::text(s, tx, feedback.clone(), copy.clone());
-                        })
-                        .build(&action_kit)
-                        .self_center()
-                        .key(key.clone()),
-                    project.clone(),
-                    path.clone(),
-                    content,
-                    selected.map(|s| {
-                        (
-                            s.start.line.min(s.end.line) as usize,
-                            s.start.line.max(s.end.line) as usize,
-                        )
-                    }),
-                    key,
-                )
-            })
-            .annotation(move |s, annotation| {
-                if let Some(editor) = super::review::inline_editor(s, &kit, annotation) {
-                    return editor;
-                }
-                let Some((project, url)) = &live(s).panels.review else {
-                    return col();
-                };
-                let Some(thread) = live(s)
-                    .app
-                    .services
-                    .reviews
-                    .get(&(project.clone(), url.clone()))
-                    .and_then(|r| r.threads.iter().find(|t| t.id == annotation.id))
-                else {
-                    return col();
-                };
-                thread_view(s, &kit, project, url, thread)
-            })
-            .on_visible_file(move |s, index| {
-                if review {
-                    let l = s.live.as_mut().unwrap();
-
-                    let view = &mut l.panels.review_view;
-                    if view.restore.is_none() {
-                        view.file = view.diff.files().get(index).map(|f| f.path().into());
-                    }
-                    if index + 3 >= view.diff.files().len()
-                        && let Some((project, url)) = l.panels.review.clone()
-                        && let Some(r) = l.app.services.reviews.get(&(project.clone(), url.clone()))
-                        && !r.cached()
-                        && let (Some(page), Some(head)) = (r.next_page(), r.head())
+            view.header_actions(move |s, i| patch_actions(s, &kit, review, i))
+                .build(s, k)
+                .focusable(true)
+                .on_key(move |s: &mut Workspace, ev, tx| {
+                    if review
+                        && (tx.focus_within("review-line-editor")
+                            || tx.focus_within("thread-reply-form"))
                     {
-                        l.app.task(Task::ReviewFiles {
-                            project,
-                            url,
-                            head: head.into(),
-                            base: r.expected_base().unwrap_or_default().into(),
-                            page,
-                        });
+                        return ev.key == rune::Key::Escape && crate::on_key(s, ev, tx);
                     }
-                }
-            })
-            .build(s, k)
-            .focusable(true)
-            .on_key(move |s: &mut Workspace, ev, tx| {
-                if review
-                    && (tx.focus_within("review-line-editor")
-                        || tx.focus_within("thread-reply-form"))
-                {
-                    return ev.key == rune::Key::Escape && crate::on_key(s, ev, tx);
-                }
-                if review && super::review::thread_key(s, ev, tx) {
-                    return true;
-                }
-                let p = &mut live_mut(s).panels;
-                crate::code_view::key(
-                    if review {
-                        &mut p.review_view.diff
-                    } else {
-                        &mut p.change_diff
-                    },
-                    ev,
-                    tx,
-                )
-            }),
+                    if review && super::review::thread_key(s, ev, tx) {
+                        return true;
+                    }
+                    let p = &mut live_mut(s).panels;
+                    crate::code_view::key(
+                        if review {
+                            &mut p.review_view.diff
+                        } else {
+                            &mut p.change_diff
+                        },
+                        ev,
+                        tx,
+                    )
+                }),
         )
+}
+
+fn visible_review_file(s: &mut Workspace, index: usize) {
+    let l = live_mut(s);
+    let view = &mut l.panels.review_view;
+    if view.restore.is_none() {
+        let path = view.diff.files().get(index).map(|f| f.path());
+        if view.file.as_deref() != path {
+            view.file = path.map(str::to_owned);
+        }
+    }
+    if index + 3 >= view.diff.files().len()
+        && let Some(key) = &l.panels.review
+        && let Some(r) = l.app.services.reviews.get(key)
+        && !r.cached()
+        && let (Some(page), Some(head)) = (r.next_page(), r.head())
+    {
+        l.app.task(Task::ReviewFiles {
+            project: key.0.clone(),
+            url: key.1.clone(),
+            head: head.into(),
+            base: r.expected_base().unwrap_or_default().into(),
+            page,
+        });
+    }
+}
+
+fn patch_actions(s: &Workspace, k: &Kit, review: bool, i: usize) -> El {
+    let l = live(s);
+    let (state, owner) = if review {
+        (&l.panels.review_view.diff, &l.panels.review)
+    } else {
+        (&l.panels.change_diff, &l.panels.change_file)
+    };
+    let Some(owner) = owner else { return col() };
+    let path = state.files()[i].path();
+    let remote = if review {
+        l.app.services.reviews.get(owner).and_then(|r| {
+            // A parsed patch usually has one file per GitHub entry.
+            let files = r.files();
+            files
+                .get(i)
+                .filter(|f| f.path == path)
+                .or_else(|| files.iter().find(|f| f.path == path))
+        })
+    } else {
+        None
+    };
+    if remote.is_some_and(|file| file.patch.is_none()) {
+        let url = format!("{}/files", owner.1);
+        return quiet_button(&ui::EXTERNAL, "Open on GitHub")
+            .on_press(move |_: &mut Workspace, tx: &mut rune::Tx| {
+                let _ = tx.open_url(&url);
+            })
+            .build(k)
+            .self_center()
+            .help("Binary or omitted by GitHub. Open GitHub for the full file.")
+            .key(format!("unavailable-patch-{path}"));
+    }
+    let selected = state.selection().filter(|selection| selection.file == i);
+    let content = selected.and_then(|_| state.selected_text()).or_else(|| {
+        if review {
+            remote?.patch.clone()
+        } else {
+            let diff = l.app.services.checkouts.get(&owner.0)?.diffs.get(path)?;
+            Some([diff.staged.as_str(), &diff.unstaged, &diff.untracked].concat())
+        }
+    });
+    let Some(content) = content.filter(|text| !text.is_empty()) else {
+        return col();
+    };
+    let key = format!("patch-context-{path}");
+    let feedback = key.clone();
+    let copy = content.clone();
+    let label = if selected.is_some() {
+        "Copy selection"
+    } else {
+        "Copy patch"
+    };
+    let button = crate::copy_feedback::button(s, &key, label)
+        .on_press(move |s: &mut Workspace, tx: &mut rune::Tx| {
+            crate::copy_feedback::text(s, tx, feedback.clone(), copy.clone());
+        })
+        .build(k)
+        .self_center()
+        .key(&key);
+    let lines = selected.map(|s| {
+        let (a, b) = (s.start.line as usize, s.end.line as usize);
+        (a.min(b), a.max(b))
+    });
+    crate::context::file(button, owner.0.clone(), path.into(), content, lines, key)
 }
 
 pub(super) fn changes(s: &Workspace, k: &Kit) -> El {
@@ -406,6 +383,50 @@ pub(crate) fn change_row(
     .focus_ring(1., 0., k.c.border_focus)
 }
 
+fn changed_files(
+    s: &Workspace,
+    k: &Kit,
+    project: &str,
+    prefix: &str,
+    changes: &[GitFileStatus],
+) -> El {
+    let selected = live(s)
+        .panels
+        .change_file
+        .as_ref()
+        .filter(|(owner, _)| owner == project)
+        .map(|(_, path)| path.as_str());
+    // Keep every row in the tab order, but don't rebuild them for unrelated
+    // workspace updates or a new patch with the same paths and badges.
+    let mut hash = DefaultHasher::new();
+    for change in changes {
+        (&change.path, &change.index_status, &change.worktree_status).hash(&mut hash);
+    }
+    let version = (project, selected, hash.finish(), &k.c, &k.ty, &k.motion);
+    rune::memo(format!("{prefix}changes-list"), version, || {
+        let project = std::rc::Rc::<str>::from(project);
+        col()
+            .w_full()
+            .px(8.0)
+            .gap(2.0)
+            .children(changes.iter().map(|change| {
+                let project = project.clone();
+                let path = change.path.clone();
+                change_row(
+                    k,
+                    prefix,
+                    &path,
+                    &change.index_status,
+                    &change.worktree_status,
+                    selected == Some(path.as_str()),
+                )
+                .on_press(move |s: &mut Workspace| {
+                    select_change(s, project.to_string(), path.clone())
+                })
+            }))
+    })
+}
+
 fn repository(s: &Workspace, k: &Kit, project: &str, multi: bool, writable: bool) -> El {
     let task = Task::Git {
         project: project.into(),
@@ -428,17 +449,6 @@ fn repository(s: &Workspace, k: &Kit, project: &str, multi: bool, writable: bool
         .filter(|_| multi)
         .and_then(|g| g.branch.as_deref())
         .and_then(|branch| live(s).app.services.branch_pull_request(project, branch));
-    let file_count = git.map(|g| {
-        format!(
-            "{} {}",
-            g.changes.len(),
-            if g.changes.len() == 1 {
-                "file"
-            } else {
-                "files"
-            }
-        )
-    });
     let prefix = if multi {
         format!("{project}:")
     } else {
@@ -453,7 +463,7 @@ fn repository(s: &Workspace, k: &Kit, project: &str, multi: bool, writable: bool
             .gap(6.0)
             .child(rune::icon(&ui::BRANCH, 14.0).color(k.c.icon_muted))
             .child(
-                text(name.to_owned())
+                text(name)
                     .help(directory.to_string())
                     .font(k.ty.ui_medium)
                     .color(k.c.text_base)
@@ -472,7 +482,10 @@ fn repository(s: &Workspace, k: &Kit, project: &str, multi: bool, writable: bool
                         .key(format!("{prefix}changes-refreshing")),
                 )
             } else {
-                file_count.map(|count| ui::caption(count, k))
+                git.map(|g| {
+                    let n = g.changes.len();
+                    ui::caption(format!("{n} {}", if n == 1 { "file" } else { "files" }), k)
+                })
             })
             .children(review.map(|pr| {
                 let path = project.to_owned();
@@ -507,27 +520,8 @@ fn repository(s: &Workspace, k: &Kit, project: &str, multi: bool, writable: bool
         return content.child(ui::caption(error, k).color(k.c.danger.fg).wrap().px(12.));
     }
     if let Some(git) = git {
-        let mut files = col().w_full().px(8.0).gap(2.0);
-        for change in &git.changes {
-            let project = project.to_owned();
-            let path = change.path.clone();
-            let selected =
-                live(s).panels.change_file.as_ref() == Some(&(project.clone(), path.clone()));
-            files = files.child(
-                change_row(
-                    k,
-                    &prefix,
-                    &path,
-                    &change.index_status,
-                    &change.worktree_status,
-                    selected,
-                )
-                .on_press(move |s: &mut Workspace| {
-                    select_change(s, project.clone(), path.clone());
-                }),
-            );
-        }
         if !git.changes.is_empty() {
+            let files = changed_files(s, k, project, &prefix, &git.changes);
             let height = (git.changes.len() as f32 * 30.0 - 2.0).clamp(28.0, 160.0);
             content = content.child(if multi {
                 files
@@ -549,20 +543,22 @@ fn repository(s: &Workspace, k: &Kit, project: &str, multi: bool, writable: bool
 
 pub fn select_change(s: &mut Workspace, project: String, path: String) {
     let live = live_mut(s);
-    if live.panels.change_file.as_ref() == Some(&(project.clone(), path.clone())) {
+    let target = (project, path);
+    if live.panels.change_file.as_ref() == Some(&target) {
         return;
     }
     let position = live
         .panels
         .change_positions
-        .entry((project.clone(), path.clone()))
+        .entry(target.clone())
         .or_default();
     live.panels.pending_scroll = Some(super::ScrollRestore {
-        target: super::ScrollTarget::Change((project.clone(), path.clone())),
+        target: super::ScrollTarget::Change(target.clone()),
         offset: position.get().unwrap_or([0.0, 0.0]),
     });
-    live.panels.change_file = Some((project.clone(), path.clone()));
+    live.panels.change_file = Some(target.clone());
     live.panels.change_diff = DiffState::new(diff::parse(""));
     live.panels.change_hash = 0;
+    let (project, path) = target;
     live.app.task(Task::Diff { project, path });
 }

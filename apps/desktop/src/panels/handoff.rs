@@ -1,3 +1,5 @@
+mod destination;
+
 use super::{Overlay, Screen, overlays};
 use crate::{
     Workspace,
@@ -7,19 +9,20 @@ use crate::{
 };
 use caelum_core::{
     application::{
-        Provider, Scope, Task,
+        Task,
         handoff::{Item, Snapshot},
     },
     git::GitClient,
 };
+use destination::Target;
 use rune::{El, ScrollSpec, TextEdit, Tx, col, row, text, text_input};
 use rune_kit::{ButtonVariant, Checkbox, Kit, ScrollBar};
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 
-#[derive(Clone, PartialEq, Eq)]
-enum Target {
-    Project(Scope),
-    General(Provider),
+enum Step {
+    // Back preserves the edited document until the selection changes.
+    Select(Option<TextEdit>),
+    Review(TextEdit),
 }
 
 pub(super) struct Form {
@@ -30,8 +33,7 @@ pub(super) struct Form {
     waiting_session: Option<usize>,
     waiting_git: bool,
     commits: Option<Receiver<Vec<String>>>,
-    review: Option<TextEdit>,
-    previous_review: Option<TextEdit>,
+    step: Step,
     error: Option<String>,
 }
 
@@ -42,17 +44,11 @@ fn form(s: &mut Workspace) -> Option<&mut Form> {
     }
 }
 
-fn default_project_scope(
-    app: &caelum_core::application::Workspace,
-    project: &str,
-    preferred: Provider,
-) -> Option<Scope> {
-    let scopes = app.composer_scopes(project);
-    scopes
-        .iter()
-        .find(|scope| scope.provider == preferred)
-        .or(scopes.first())
-        .cloned()
+fn review_editor(s: &mut Workspace) -> Option<&mut TextEdit> {
+    match &mut form(s)?.step {
+        Step::Review(editor) => Some(editor),
+        Step::Select(_) => None,
+    }
 }
 
 pub(crate) fn open(s: &mut Workspace, index: usize) {
@@ -68,52 +64,11 @@ pub(crate) fn open(s: &mut Workspace, index: usize) {
     if waiting_session.is_some() && !session.loading() {
         l.app.refresh_session(index);
     }
-    let (destination, waiting_git, commits) = if source.unbound {
-        let preferred = source.owner.scope.provider;
-        let project = l
-            .app
-            .active_project
-            .as_deref()
-            .filter(|p| l.app.checkout_available(p))
-            .map(str::to_owned)
-            .or_else(|| {
-                l.app
-                    .projects
-                    .iter()
-                    .find(|p| {
-                        l.app.group_path(&p.path) == p.path && l.app.checkout_available(&p.path)
-                    })
-                    .or_else(|| {
-                        l.app
-                            .projects
-                            .iter()
-                            .find(|p| l.app.checkout_available(&p.path))
-                    })
-                    .map(|p| p.path.clone())
-            });
-        let destination = project
-            .as_deref()
-            .and_then(|p| default_project_scope(&l.app, p, preferred))
-            .map(Target::Project)
-            .or_else(|| {
-                let providers = l.app.selectable_providers(None);
-                providers
-                    .iter()
-                    .copied()
-                    .find(|p| *p == preferred)
-                    .or_else(|| providers.first().copied())
-                    .map(Target::General)
-            });
-        (destination, false, None)
+    let destination = Target::initial(&l.app, &source);
+    let (waiting_git, commits) = if source.unbound {
+        (false, None)
     } else {
         let project = source.owner.scope.project.clone();
-        let scopes = l.app.composer_scopes(&project);
-        let destination = scopes
-            .iter()
-            .find(|scope| **scope == source.owner.scope)
-            .or(scopes.first())
-            .cloned()
-            .map(Target::Project);
         let waiting_git = !source.capture_changes(&l.app);
         if waiting_git {
             l.app.task(Task::Git {
@@ -135,7 +90,7 @@ pub(crate) fn open(s: &mut Workspace, index: usize) {
                 });
                 receive
             });
-        (destination, waiting_git, commits)
+        (waiting_git, commits)
     };
     l.panels.overlay = Some(Overlay::Handoff(Box::new(Form {
         source,
@@ -145,8 +100,7 @@ pub(crate) fn open(s: &mut Workspace, index: usize) {
         waiting_session,
         waiting_git,
         commits,
-        review: None,
-        previous_review: None,
+        step: Step::Select(None),
         error: None,
     })));
     l.schedule();
@@ -220,7 +174,7 @@ impl Group {
     fn toggle(self, s: &mut Workspace, index: usize) {
         let Some(f) = form(s) else { return };
         f.error = None;
-        f.previous_review = None;
+        f.step = Step::Select(None);
         let items = match self {
             Self::Messages => &mut f.source.messages,
             Self::Changes => &mut f.source.changes,
@@ -243,10 +197,9 @@ impl Group {
 
 impl Form {
     pub(super) fn title(&self) -> &'static str {
-        if self.review.is_some() {
-            "Review handoff"
-        } else {
-            "Create handoff"
+        match self.step {
+            Step::Select(_) => "Create handoff",
+            Step::Review(_) => "Review handoff",
         }
     }
 
@@ -269,14 +222,15 @@ impl Form {
             }
             let id = group as usize;
             let expanded = self.expanded[id];
-            let count = items.iter().filter(|i| i.selected).count();
-            let pending = (matches!(group, Group::Messages | Group::Tools)
-                && self.waiting_session.is_some())
-                || (group == Group::Changes && self.waiting_git)
-                || (group == Group::Commits && self.commits.is_some());
+            let pending = match group {
+                Group::Messages | Group::Tools => self.waiting_session.is_some(),
+                Group::Changes => self.waiting_git,
+                Group::Commits => self.commits.is_some(),
+            };
             let summary = if pending {
                 "Loading…".into()
             } else {
+                let count = items.iter().filter(|i| i.selected).count();
                 format!("{count} / {}", items.len())
             };
             list = list.child(
@@ -379,7 +333,7 @@ impl Form {
             )
             .child(ui::divider(k));
         let mut footer = row().w_full().center_y().flex_wrap().gap(8.);
-        if let Some(editor) = &self.review {
+        if let Step::Review(editor) = &self.step {
             body = body.child(
                 rune::auto_grow(
                     text_input(editor, k.ty.ui)
@@ -387,7 +341,7 @@ impl Form {
                         .color(k.c.text_base)
                         .selection_color(k.selection())
                         .w_full()
-                        .edit_menu("handoff-editor", |s| form(s)?.review.as_mut()),
+                        .edit_menu("handoff-editor", review_editor),
                     1,
                     32,
                 )
@@ -415,8 +369,10 @@ impl Form {
                     Button::new("Back")
                         .variant(ButtonVariant::GhostMuted)
                         .on_press(|s: &mut Workspace| {
-                            if let Some(f) = form(s) {
-                                f.previous_review = f.review.take();
+                            if let Some(f) = form(s)
+                                && let Step::Review(editor) = &mut f.step
+                            {
+                                f.step = Step::Select(Some(std::mem::take(editor)));
                                 f.error = None;
                             }
                         })
@@ -427,10 +383,7 @@ impl Form {
                     Button::new(if copied { "Copied" } else { "Copy Markdown" })
                         .variant(ButtonVariant::GhostMuted)
                         .on_press_tx(|s: &mut Workspace, tx: &mut Tx| {
-                            if let Some(text) = form(s)
-                                .and_then(|f| f.review.as_ref())
-                                .map(|e| e.text.clone())
-                            {
+                            if let Some(text) = review_editor(s).map(|e| e.text.clone()) {
                                 crate::copy_feedback::text(s, tx, "handoff-copy", text);
                             }
                         })
@@ -446,100 +399,7 @@ impl Form {
                     .build(k),
             );
         }
-        let destination_row = self.source.unbound.then(|| {
-            let preferred = match &self.destination {
-                Some(Target::Project(scope)) => scope.provider,
-                Some(Target::General(provider)) => *provider,
-                None => self.source.owner.scope.provider,
-            };
-            let current_project = match &self.destination {
-                Some(Target::Project(scope)) => Some(scope.project.as_str()),
-                _ => None,
-            };
-            let mut targets = ui::segmented_track()
-                .label("Destination project")
-                .flex_wrap();
-            for p in &app.projects {
-                if !app.checkout_available(&p.path) {
-                    continue;
-                }
-                let path = p.path.clone();
-                let label = crate::checkouts::checkout_label(app, &path);
-                let selected = current_project == Some(path.as_str());
-                targets = targets.child(
-                    ui::segment(&label, selected, k)
-                        .key(format!("handoff-project-{path}"))
-                        .on_press(move |s: &mut Workspace| {
-                            let scope = default_project_scope(&live(s).app, &path, preferred);
-                            if let Some(f) = form(s) {
-                                f.destination = scope.map(Target::Project);
-                                f.error = None;
-                            }
-                        }),
-                );
-            }
-            targets = targets.child(
-                ui::segment("Chats", current_project.is_none(), k)
-                    .key("handoff-project-general")
-                    .on_press(move |s: &mut Workspace| {
-                        let providers = live(s).app.selectable_providers(None);
-                        let provider = providers
-                            .iter()
-                            .copied()
-                            .find(|p| *p == preferred)
-                            .or_else(|| providers.first().copied());
-                        if let Some(f) = form(s) {
-                            f.destination = provider.map(Target::General);
-                            f.error = None;
-                        }
-                    }),
-            );
-            row()
-                .w_full()
-                .center_y()
-                .gap(12.)
-                .child(ui::caption("Destination", k))
-                .child(targets)
-        });
-        let mut providers = ui::segmented_track().label("Destination provider");
-        let target_project = if self.source.unbound {
-            match &self.destination {
-                Some(Target::Project(scope)) => Some(scope.project.as_str()),
-                _ => None,
-            }
-        } else {
-            Some(project.as_str())
-        };
-        if let Some(dest_project) = target_project {
-            for scope in app.composer_scopes(dest_project) {
-                let name = scope.provider.name();
-                let selected = matches!(&self.destination, Some(Target::Project(current)) if current == &scope);
-                providers = providers.child(
-                    ui::segment(name, selected, k)
-                        .key(format!("handoff-provider-{name}"))
-                        .on_press(move |s: &mut Workspace| {
-                            if let Some(f) = form(s) {
-                                f.destination = Some(Target::Project(scope.clone()));
-                            }
-                        }),
-                );
-            }
-        } else {
-            for provider in app.selectable_providers(None) {
-                let name = provider.name();
-                let selected = matches!(self.destination, Some(Target::General(current)) if current == provider);
-                providers = providers.child(
-                    ui::segment(name, selected, k)
-                        .key(format!("handoff-provider-{name}"))
-                        .on_press(move |s: &mut Workspace| {
-                            if let Some(f) = form(s) {
-                                f.destination = Some(Target::General(provider));
-                            }
-                        }),
-                );
-            }
-        }
-        let button = if let Some(editor) = &self.review {
+        let button = if let Step::Review(editor) = &self.step {
             Button::new("Start session")
                 .variant(ButtonVariant::Contrast)
                 .disabled(editor.text.trim().is_empty() || self.destination.is_none())
@@ -558,7 +418,7 @@ impl Form {
                 .groups()
                 .iter()
                 .all(|(_, items)| !items.iter().any(|i| i.selected));
-            Button::new(if self.previous_review.is_some() {
+            Button::new(if matches!(self.step, Step::Select(Some(_))) {
                 "Resume review"
             } else if loading {
                 "Loading changes…"
@@ -577,16 +437,8 @@ impl Form {
                 .map(|e| ui::caption(e, k).color(k.c.danger.fg).role("alert")),
         )
         .child(ui::divider(k))
-        .children(destination_row)
-        .child(
-            row()
-                .w_full()
-                .center_y()
-                .flex_wrap()
-                .gap(12.)
-                .child(ui::caption("New session", k))
-                .child(providers),
-        )
+        .children(self.source.unbound.then(|| self.destination_row(app, k)))
+        .child(self.provider_row(app, k))
         .child(footer.child(rune::el().grow(1.)).child(button))
     }
 }
@@ -596,21 +448,26 @@ fn generate(s: &mut Workspace, tx: &mut Tx) {
     let Some(Overlay::Handoff(f)) = &mut l.panels.overlay else {
         return;
     };
-    if let Some(editor) = f.previous_review.take() {
-        f.review = Some(editor);
-        tx.focus_when_shown("handoff-editor", true);
+    let Step::Select(previous) = &mut f.step else {
         return;
-    }
-    match f.source.markdown(&l.app) {
-        Ok(document) => {
-            let mut editor = TextEdit::new(document);
-            editor.set_caret(0);
-            f.review = Some(editor);
-            f.error = None;
-            tx.focus_when_shown("handoff-editor", true);
-        }
-        Err(error) => f.error = Some(error),
-    }
+    };
+    let editor = if let Some(editor) = previous.take() {
+        editor
+    } else {
+        let document = match f.source.markdown(&l.app) {
+            Ok(document) => document,
+            Err(error) => {
+                f.error = Some(error);
+                return;
+            }
+        };
+        let mut editor = TextEdit::new(document);
+        editor.set_caret(0);
+        f.error = None;
+        editor
+    };
+    f.step = Step::Review(editor);
+    tx.focus_when_shown("handoff-editor", true);
 }
 
 fn start(s: &mut Workspace) {
@@ -618,7 +475,7 @@ fn start(s: &mut Workspace) {
     let Some(Overlay::Handoff(f)) = &mut l.panels.overlay else {
         return;
     };
-    let (Some(editor), Some(destination)) = (&f.review, &f.destination) else {
+    let (Step::Review(editor), Some(destination)) = (&f.step, &f.destination) else {
         return;
     };
     let started = match destination {

@@ -3,10 +3,10 @@
 use super::{Application, Live, Workspace, context_project, live, live_mut, open};
 use crate::{panels::changes::status_badge, quiet_button, ui};
 use caelum_core::application::{Checkout, Task};
-use caelum_protocol::ProjectEntryKind;
+use caelum_protocol::{GitFileStatus, ProjectEntryKind};
 use rune::{El, Key, KeyEvent, ScrollSpec, Tx, col, el, icon, row, text};
 use rune_kit::{Kit, ScrollBar, TreeKey, TreeModel, TreeRow};
-use std::collections::BTreeSet;
+use std::{collections::BTreeSet, rc::Rc};
 
 pub(super) const ROW: f32 = 28.;
 pub(super) const LIST: &str = "file-list";
@@ -16,8 +16,66 @@ pub(super) struct Tree {
     model: TreeModel<Node>,
     revision: Option<u64>,
     expanded: BTreeSet<String>,
+    changes: ChangeIndex,
     selected: Option<String>,
     reveal: Option<String>,
+}
+
+/// Git reports tracked and untracked paths separately. Index the original
+/// positions so lookups don't reorder Changes or duplicate the paths.
+#[derive(Default)]
+struct ChangeIndex {
+    revision: Option<u64>,
+    by_path: Vec<usize>,
+}
+
+impl ChangeIndex {
+    fn sync(&mut self, revision: u64, changes: &[GitFileStatus]) {
+        if self.revision == Some(revision) {
+            return;
+        }
+        self.revision = Some(revision);
+        // Most service updates leave the paths in the same order. Re-sorting
+        // the existing permutation is linear in that common case.
+        if self.by_path.len() != changes.len() {
+            self.by_path.clear();
+            self.by_path.extend(0..changes.len());
+        }
+        self.by_path
+            .sort_unstable_by_key(|&i| (&changes[i].path, i));
+    }
+
+    fn lookup<'a>(
+        &self,
+        changes: &'a [GitFileStatus],
+        path: &str,
+        collapsed: bool,
+    ) -> Option<&'a GitFileStatus> {
+        // A retained virtual row may render before the next tree sync.
+        if self.by_path.len() != changes.len() {
+            return None;
+        }
+        let lower_bound = |key: &str| {
+            let start = self
+                .by_path
+                .partition_point(|&i| changes[i].path.as_str() < key);
+            self.by_path.get(start).map(|&i| &changes[i])
+        };
+        let first = lower_bound(path)?;
+        if first.path == path {
+            return Some(first);
+        }
+        if !collapsed {
+            return None;
+        }
+        let suffix = first.path.strip_prefix(path)?;
+        if suffix.starts_with('/') {
+            return Some(first);
+        }
+        // A sibling such as `src-old` can sort between `src` and `src/`.
+        let prefix = format!("{path}/");
+        lower_bound(&prefix).filter(|change| change.path.starts_with(&prefix))
+    }
 }
 
 enum Node {
@@ -47,9 +105,8 @@ fn directory(
     checkout: &Checkout,
     expanded: &BTreeSet<String>,
     path: &str,
+    parent: Option<&str>,
 ) {
-    let parent = (!path.is_empty()).then(|| id(path));
-    let parent = parent.as_deref();
     let Some(listing) = checkout.directories.get(path) else {
         model.insert(
             parent,
@@ -66,9 +123,11 @@ fn directory(
         let node = Node::Entry(entry.path.clone());
         if entry.kind != ProjectEntryKind::Directory {
             model.insert(parent, key, node);
-        } else if model.insert_branch(parent, &key, node) && expanded.contains(&entry.path) {
+        } else if !expanded.contains(&entry.path) {
+            model.insert_branch(parent, key, node);
+        } else if model.insert_branch(parent, &key, node) {
             model.set_expanded(&key, true);
-            directory(model, checkout, expanded, &entry.path);
+            directory(model, checkout, expanded, &entry.path, Some(&key));
         }
     }
     if let Some(offset) = listing.next_offset {
@@ -156,6 +215,10 @@ impl Tree {
         let Some(checkout) = app.services.checkouts.get(project) else {
             return false;
         };
+        self.changes.sync(
+            app.services.revision,
+            checkout.git.as_ref().map_or(&[], |git| &git.changes),
+        );
         let rebuild = self.revision != Some(checkout.directory_revision)
             || app
                 .preferences
@@ -168,8 +231,12 @@ impl Tree {
         if !rebuild && !switched {
             return false;
         }
-        let previous = self.model.cursor().map(str::to_owned);
         let revealing = self.reveal.is_some();
+        let previous = self
+            .model
+            .cursor()
+            .filter(|_| !switched && !revealing)
+            .map(str::to_owned);
         if let Some(path) = &self.reveal {
             if follow(app, project, path) {
                 tx.wake_after(std::time::Duration::ZERO);
@@ -180,20 +247,16 @@ impl Tree {
         let checkout = &app.services.checkouts[project];
         if rebuild {
             self.model = TreeModel::new().key(LIST);
-            self.expanded = app
-                .preferences
-                .files
-                .get(project)
-                .map(|saved| saved.expanded.clone())
-                .unwrap_or_default();
-            directory(&mut self.model, checkout, &self.expanded, "");
+            if let Some(saved) = app.preferences.files.get(project) {
+                self.expanded.clone_from(&saved.expanded);
+            } else {
+                self.expanded.clear();
+            }
+            directory(&mut self.model, checkout, &self.expanded, "", None);
             self.revision = Some(checkout.directory_revision);
         }
         self.selected.clone_from(&checkout.selected_file);
-        if !switched
-            && !revealing
-            && let Some(cursor) = previous
-        {
+        if let Some(cursor) = previous {
             self.model.select(&cursor);
         } else if let Some(path) = &self.selected {
             self.model.reveal(&id(path), tx);
@@ -220,20 +283,19 @@ impl Tree {
         if let Some(cursor) = self.model.cursor() {
             list = list.active_descendant(cursor);
         }
-        let root = Task::Directory {
-            project: project.into(),
-            path: String::new(),
-            offset: 0,
-        };
         if !l.app.services.checkouts[project]
             .directories
             .contains_key("")
-            && l.app.services.busy(&root)
+            && l.app.services.busy(&Task::Directory {
+                project: project.into(),
+                path: String::new(),
+                offset: 0,
+            })
         {
             return (list.child(ui::skeleton("Loading files", 4, k)), ROW * 4.);
         }
         let kit = k.clone();
-        let owner = project.to_owned();
+        let owner = Rc::<str>::from(project);
         let rows = col()
             .w_full()
             .instant_changes()
@@ -253,13 +315,13 @@ impl Tree {
                 },
                 move |s: &Workspace, i| {
                     let l = live(s);
-                    if l.panels.browser.project.as_ref() != Some(&owner) {
+                    if l.panels.browser.project.as_deref() != Some(&owner) {
                         return rune::el();
                     }
                     let Some((node, r)) = l.panels.browser.tree.model.row(i) else {
                         return rune::el();
                     };
-                    item(l, &owner, node, r, &kit)
+                    item(l, owner.clone(), node, r, &kit)
                 },
             )
             .virtual_rows_version((project, self.revision, &self.expanded));
@@ -332,7 +394,7 @@ fn contents<'a>(l: &Live, project: &str, node: &'a Node, r: TreeRow<'_>, k: &Kit
         return (node.name(), ui::disclosure(open, k).size(18., 18.).mx(-2.));
     }
     let (name, symbol) = match node {
-        Node::Entry(_) => (node.name(), Some(super::file_icon(node.name()))),
+        Node::Entry(path) => (node.name(), Some(super::file_icon(path))),
         Node::Unloaded(path) | Node::More { path, .. } => {
             let task = Task::Directory {
                 project: project.into(),
@@ -357,39 +419,41 @@ fn contents<'a>(l: &Live, project: &str, node: &'a Node, r: TreeRow<'_>, k: &Kit
     )
 }
 
-fn with_status(row: El, checkout: &Checkout, path: &str, collapsed: bool, k: &Kit) -> El {
+fn with_status(
+    row: El,
+    checkout: &Checkout,
+    index: &ChangeIndex,
+    path: &str,
+    collapsed: bool,
+    k: &Kit,
+) -> El {
     let Some(git) = &checkout.git else {
         return row;
     };
-    let (description, badge) = if let Some(change) = git.changes.iter().find(|c| c.path == path) {
+    let Some(change) = index.lookup(&git.changes, path, collapsed) else {
+        return row;
+    };
+    let (description, badge) = if change.path == path {
         let (status, ink) = status_badge(&change.index_status, &change.worktree_status, k);
         let badge = text(&status)
             .font(k.ty.small_medium)
             .color(ink)
             .single_line();
         (status, badge)
-    } else if collapsed
-        && git.changes.iter().any(|c| {
-            c.path
-                .strip_prefix(path)
-                .is_some_and(|rest| rest.starts_with('/'))
-        })
-    {
-        ("Contains changes".into(), ui::status_dot(k.c.icon_muted))
     } else {
-        return row;
+        ("Contains changes".into(), ui::status_dot(k.c.icon_muted))
     };
     row.description(description)
         .child(el().min_w(16.).center().a11y_hidden().child(badge))
 }
 
-fn item(l: &Live, project: &str, node: &Node, r: TreeRow<'_>, k: &Kit) -> El {
-    let Some(checkout) = l.app.services.checkouts.get(project) else {
+fn item(l: &Live, project: Rc<str>, node: &Node, r: TreeRow<'_>, k: &Kit) -> El {
+    let Some(checkout) = l.app.services.checkouts.get(project.as_ref()) else {
         return rune::el();
     };
     let selected =
         matches!(node, Node::Entry(path) if checkout.selected_file.as_ref() == Some(path));
-    let (name, leading) = contents(l, project, node, r, k);
+    let (name, leading) = contents(l, &project, node, r, k);
     let strong = selected || r.expanded.is_some();
     let row = outline(&l.panels.browser.tree.model, r, selected, k)
         .child(
@@ -421,11 +485,11 @@ fn item(l: &Live, project: &str, node: &Node, r: TreeRow<'_>, k: &Kit) -> El {
                 .truncate_middle()
                 .a11y_hidden(),
         );
-    let cursor = r.id.to_owned();
-    let owner = project.to_owned();
+    let cursor = Rc::<str>::from(r.id);
+    let owner = project.clone();
     let press = move |s: &mut Workspace, tx: &mut Tx| {
         let l = live_mut(s);
-        if context_project(l).as_ref() != Some(&owner) {
+        if context_project(l).as_deref() != Some(&owner) {
             return;
         }
         l.panels.browser.tree.reveal = None;
@@ -438,10 +502,17 @@ fn item(l: &Live, project: &str, node: &Node, r: TreeRow<'_>, k: &Kit) -> El {
         activate(l, &cursor);
     };
     if let Node::Entry(path) = node {
-        let row = with_status(row, checkout, path, r.expanded == Some(false), k);
+        let row = with_status(
+            row,
+            checkout,
+            &l.panels.browser.tree.changes,
+            path,
+            r.expanded == Some(false),
+            k,
+        );
         crate::context::path(
             row.label(path).help(path),
-            project.into(),
+            project.to_string(),
             path.clone(),
             r.expanded.is_some(),
             r.id.into(),
@@ -536,4 +607,31 @@ pub(super) fn collapse_button(k: &Kit) -> El {
         })
         .build(k)
         .key("file-tree-collapse")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn badges_distinguish_siblings_and_follow_git_only_refreshes() {
+        let mut changes = ["src/main.rs", "src-old/main.rs", "src"].map(|path| GitFileStatus {
+            path: path.into(),
+            index_status: String::new(),
+            worktree_status: "M".into(),
+            modified_at: None,
+            revision: String::new(),
+        });
+        let mut index = ChangeIndex::default();
+        index.sync(1, &changes);
+        assert_eq!(index.lookup(&changes, "src", true), Some(&changes[2]));
+
+        changes[2].path = "zzz".into();
+        index.sync(2, &changes);
+        assert_eq!(index.lookup(&changes, "src", true), Some(&changes[0]));
+        assert!(index.lookup(&changes, "src", false).is_none());
+        changes[0].path = "src.rs".into();
+        index.sync(3, &changes);
+        assert!(index.lookup(&changes, "src", true).is_none());
+    }
 }

@@ -6,7 +6,7 @@ use caelum_protocol::{ProjectSearchMatch as Hit, ProjectSearchMode as Mode, Proj
 use regex::{Regex, RegexBuilder};
 use rune::{El, Key, KeyEvent, ScrollSpec, Span, TextEdit, Tx, col, icon, row, text};
 use rune_kit::{Kit, ScrollBar};
-use std::time::Duration;
+use std::{rc::Rc, time::Duration};
 
 const FIELD: &str = "file-search";
 const LIST: &str = "file-results";
@@ -165,12 +165,12 @@ impl Search {
         );
         let modes = ui::segmented_track().label("Search mode").children(
             [
-                ("Paths", false, "Find a file · ⌘P"),
-                ("Text", true, "Find text · ⇧⌘F"),
+                ("Paths", "file-mode-paths", false, "Find a file · ⌘P"),
+                ("Text", "file-mode-text", true, "Find text · ⇧⌘F"),
             ]
-            .map(|(name, content, help)| {
+            .map(|(name, key, content, help)| {
                 ui::inline_choice(name, self.content == content, k.ty.small, k)
-                    .key(format!("file-mode-{}", name.to_lowercase()))
+                    .key(key)
                     .help(ui::shortcut(help))
                     .on_press(move |s: &mut Workspace, tx: &mut rune::Tx| {
                         super::focus_search(live_mut(s), content);
@@ -204,57 +204,62 @@ impl Search {
             };
             return list.child(ui::caption(status, k).padding(8.).role("status"));
         };
-        let len = results.matches.len();
-        let height = self.row_height();
-        if len == 0 {
+        if results.matches.is_empty() {
             list = list.child(ui::caption("No matches", k).padding(8.).role("status"));
         } else {
+            let height = self.row_height();
             let kit = k.clone();
-            let owner = project.to_owned();
-            let project = project.to_owned();
+            let owner = Rc::<str>::from(project);
+            let row_owner = owner.clone();
             list = list.child(
                 col()
                     .w_full()
                     .instant_changes()
                     .growth(rune::GrowthSpec::default())
                     .virtual_rows(
-                        len,
+                        results.matches.len(),
                         height,
                         move |s: &Workspace, i| {
                             hit(s, &owner, i).map(id).unwrap_or_default().into()
                         },
                         move |s: &Workspace, i| {
-                            let Some(result) = hit(s, &project, i) else {
+                            let Some(result) = hit(s, &row_owner, i) else {
                                 return rune::el();
                             };
-                            live(s)
-                                .panels
-                                .browser
-                                .search
-                                .row(&project, result, height, &kit)
+                            live(s).panels.browser.search.row(
+                                row_owner.clone(),
+                                result,
+                                height,
+                                &kit,
+                            )
                         },
-                    ),
+                    )
+                    .virtual_rows_version((
+                        project,
+                        self.content,
+                        &self.query.text,
+                        app.services.revision,
+                    )),
             );
         }
-        if results.truncated || results.skipped > 0 {
-            let mut detail = vec![];
-            if results.truncated {
-                detail.push("Partial results".to_string());
-            }
-            if results.skipped > 0 {
-                detail.push(format!("{} skipped", results.skipped));
-            }
-            list = list.child(ui::caption(detail.join(" · "), k).px(8.).h(tree::ROW));
+        let detail = match (results.truncated, results.skipped) {
+            (false, 0) => None,
+            (true, 0) => Some("Partial results".into()),
+            (false, n) => Some(format!("{n} skipped")),
+            (true, n) => Some(format!("Partial results · {n} skipped")),
+        };
+        if let Some(detail) = detail {
+            list = list.child(ui::caption(detail, k).px(8.).h(tree::ROW));
         }
         list.scroll_edge_fade(10.).scroll_bar(k)
     }
 
-    fn row(&self, project: &str, hit: &Hit, height: f32, k: &Kit) -> El {
+    fn row(&self, project: Rc<str>, hit: &Hit, height: f32, k: &Kit) -> El {
         let key = id(hit);
         let selected = self.selected(hit);
-        let path = hit.path.clone();
+        let path = Rc::<str>::from(hit.path.as_str());
         let line = hit.line;
-        let label = line.map_or_else(|| path.clone(), |n| format!("{path}:{n}"));
+        let label = line.map_or_else(|| hit.path.clone(), |n| format!("{path}:{n}"));
         let title = row()
             .w_full()
             .center_y()
@@ -275,34 +280,33 @@ impl Search {
         if let Some(preview) = &hit.preview {
             result = result.child(excerpt(preview, self.highlight.as_ref(), k).ml(20.));
         }
-        let owner = project.to_owned();
         crate::context::path(
             k.interactive(ui::selected_row(result, selected, k))
                 .role("button")
                 .label(label)
                 .focus_selected(selected),
-            project.into(),
+            project.to_string(),
             hit.path.clone(),
             false,
             key,
             move |s, tx| {
                 let l = live_mut(s);
-                if super::context_project(l).as_ref() != Some(&owner) {
+                if super::context_project(l).as_deref() != Some(&project) {
                     return;
                 }
                 let search = &mut l.panels.browser.search;
-                let Some(results) = search.matches(&l.app, &owner) else {
+                let Some(results) = search.matches(&l.app, &project) else {
                     return;
                 };
                 if !results
                     .matches
                     .iter()
-                    .any(|r| r.path == path && r.line == line)
+                    .any(|r| r.path == path.as_ref() && r.line == line)
                 {
                     return;
                 }
-                search.cursor = Some((path.clone(), line));
-                open(l, &owner, &path, line);
+                search.cursor = Some((path.to_string(), line));
+                open(l, &project, &path, line);
                 tx.focus(FIELD, false);
             },
         )
@@ -319,19 +323,21 @@ fn hit<'a>(s: &'a Workspace, owner: &str, i: usize) -> Option<&'a Hit> {
 }
 
 fn excerpt(preview: &str, pattern: Option<&Regex>, k: &Kit) -> El {
-    let mut value = preview.trim_start().to_owned();
+    let mut value = preview.trim_start();
+    let clipped;
     let mut spans = vec![];
     if let Some(pattern) = pattern
-        && let Some(hit) = pattern.find(&value)
+        && let Some(hit) = pattern.find(value)
     {
         // For long lines, keep the match inside even a narrow inspector.
         let before = &value[..hit.start()];
-        if before.chars().count() > 24
+        if before.chars().nth(24).is_some()
             && let Some((start, _)) = before.char_indices().rev().nth(12)
         {
-            value = format!("…{}", &value[start..]);
+            clipped = format!("…{}", &value[start..]);
+            value = &clipped;
         }
-        for hit in pattern.find_iter(&value) {
+        for hit in pattern.find_iter(value) {
             spans.push(
                 Span::new(hit.start(), hit.end())
                     .color(k.c.text_base)

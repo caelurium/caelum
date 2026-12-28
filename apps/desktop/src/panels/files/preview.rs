@@ -6,31 +6,32 @@ use rune_kit::{
     diff::{self, DiffView},
     glyphs,
 };
+use std::rc::Rc;
 
 use crate::code_view::{self, FileView};
 use crate::composer::chrome::Draft;
-use crate::context::EditMenu;
-use crate::live::{live, live_mut};
+use crate::live::{Live, live, live_mut};
+use crate::panels::{Panels, ScrollRestore, ScrollTarget, Selection, Target};
 use crate::ui::Button;
 use crate::{Workspace, media, quiet_button, ui};
 
 use super::super::links::open_file_link;
-use super::super::{Find, Selection};
 
 pub(super) fn selected(s: &Workspace, k: &Kit, project: &str, path: &str) -> El {
     let l = live(s);
     let services = &l.app.services;
-    let owner = (project.into(), path.into());
     let task = Task::file_preview(project, path);
     if let Some(error) = services.error(&task) {
-        return unavailable(s, k, project, path, error);
+        return unavailable(s, k, project, task, error);
     }
-    if let Some((size, bytes)) = services.checkouts[project].binaries.get(path) {
-        return binary(s, k, project, path, *size, bytes);
+    let checkout = &services.checkouts[project];
+    if let Some((size, bytes)) = checkout.binaries.get(path) {
+        return binary(s, k, project, path, task, *size, bytes);
     }
+    let owner = (project.into(), path.into());
     let body = if task.visual_preview() {
         if let Some(data) = services.images.get(&owner) {
-            return image(s, k, project, path, media::Source::Data(data));
+            return image(s, k, Rc::new(owner), task, media::Source::Data(data));
         }
         // A restored tab or an entry evicted by other previews may need a fresh read.
         loading_image(k)
@@ -45,9 +46,9 @@ pub(super) fn selected(s: &Workspace, k: &Kit, project: &str, path: &str) -> El 
                     tx.wake_after(std::time::Duration::ZERO);
                 }
             })
-    } else if let Some(file) = services.checkouts[project].files.get(path) {
+    } else if let Some(file) = checkout.files.get(path) {
         if let Some(doc) = l.panels.documents.get(&owner) {
-            return document(s, k, project, path, file, doc);
+            return document(s, k, Rc::new(owner), task, file, doc);
         }
         super::super::label("Preparing file…", k)
     } else {
@@ -56,9 +57,25 @@ pub(super) fn selected(s: &Workspace, k: &Kit, project: &str, path: &str) -> El 
     pending(s, k, project, body)
 }
 
-fn binary(s: &Workspace, k: &Kit, project: &str, path: &str, size: u64, bytes: &[u8]) -> El {
+fn refresh_button(l: &Live, k: &Kit, task: Task) -> El {
+    quiet_button(&ui::REFRESH, "Refresh preview")
+        .disabled(l.app.services.busy(&task))
+        .on_press(move |s: &mut Workspace| live_mut(s).app.task(task.clone()))
+        .build(k)
+        .key("refresh-file-preview")
+}
+
+fn binary(
+    s: &Workspace,
+    k: &Kit,
+    project: &str,
+    path: &str,
+    task: Task,
+    size: u64,
+    bytes: &[u8],
+) -> El {
     use std::fmt::Write;
-    let mut dump = String::new();
+    let mut dump = String::with_capacity(bytes.len() * 3 + bytes.len().div_ceil(8) * 7);
     for (i, chunk) in bytes.chunks(8).enumerate() {
         let _ = write!(dump, "{:04x}  ", i * 8);
         for byte in chunk {
@@ -71,7 +88,6 @@ fn binary(s: &Workspace, k: &Kit, project: &str, path: &str, size: u64, bytes: &
     } else {
         format!("Binary · {size} bytes")
     };
-    let task = Task::file_preview(project, path);
     let body = col()
         .w_full()
         .grow(1.)
@@ -82,13 +98,7 @@ fn binary(s: &Workspace, k: &Kit, project: &str, path: &str, size: u64, bytes: &
                 .center_y()
                 .px(8.)
                 .child(ui::caption(summary, k).grow(1.))
-                .child(
-                    quiet_button(&ui::REFRESH, "Refresh preview")
-                        .disabled(live(s).app.services.busy(&task))
-                        .on_press(move |s: &mut Workspace| live_mut(s).app.task(task.clone()))
-                        .build(k)
-                        .key("refresh-file-preview"),
-                ),
+                .child(refresh_button(live(s), k, task)),
         )
         .child(
             col()
@@ -132,8 +142,7 @@ fn loading_image(k: &Kit) -> El {
         .child(ui::caption("Loading image…", k).role("status"))
 }
 
-fn unavailable(s: &Workspace, k: &Kit, project: &str, path: &str, error: &str) -> El {
-    let task = Task::file_preview(project, path);
+fn unavailable(s: &Workspace, k: &Kit, project: &str, task: Task, error: &str) -> El {
     let body = col()
         .w_full()
         .grow(1.)
@@ -160,20 +169,21 @@ fn unavailable(s: &Workspace, k: &Kit, project: &str, path: &str, error: &str) -
     pending(s, k, project, body)
 }
 
-fn image(s: &Workspace, k: &Kit, project: &str, path: &str, source: media::Source<'_>) -> El {
+fn image(s: &Workspace, k: &Kit, owner: Rc<Target>, task: Task, source: media::Source<'_>) -> El {
+    let (project, path) = owner.as_ref();
     let name = path.rsplit('/').next().unwrap_or(path);
     let viewport = &live(s).panels.browser.viewport;
     let picture = match media::Picture::load(s, name, source, viewport) {
         Ok(Some(picture)) => picture,
         Ok(None) => return pending(s, k, project, loading_image(k)),
-        Err(error) => return unavailable(s, k, project, path, &error),
+        Err(error) => return unavailable(s, k, project, task, &error),
     };
     let content = picture.view(s, k, false);
     col()
         .w_full()
         .grow(1.)
         .min_h(0.)
-        .child(actions(s, k, project, path, content.media_actions))
+        .child(actions(s, k, owner, task, content.media_actions))
         .child(content.body.grow(1.).min_h(0.).focus_ring_for(
             "image-canvas",
             1.5,
@@ -185,169 +195,69 @@ fn image(s: &Workspace, k: &Kit, project: &str, path: &str, source: media::Sourc
 fn document(
     s: &Workspace,
     k: &Kit,
-    project: &str,
-    path: &str,
+    owner: Rc<Target>,
+    task: Task,
     file: &ProjectFileContent,
     document: &code_view::Document,
 ) -> El {
+    let (project, path) = owner.as_ref();
     let view = document.view();
-    let mut mode = None;
     let svg = code_view::svg_path(path) && !file.truncated;
-    if svg || code_view::markdown_path(path) {
-        let kind = if svg { "SVG" } else { "Markdown" };
-        let rendered = view == FileView::Rendered;
-        let rendered_owner = (project.to_owned(), path.to_owned());
-        let source_owner = rendered_owner.clone();
-        mode = Some(
-            row().w_full().child(
-                ui::segmented_track()
-                    .label("File view")
-                    .child(
-                        ui::segment("Rendered", rendered, k)
-                            .key("file-view-rendered")
-                            .label(format!("Rendered {kind}"))
-                            .on_press(move |s: &mut Workspace| {
-                                live_mut(s)
-                                    .panels
-                                    .set_file_view(&rendered_owner, FileView::Rendered);
-                            }),
-                    )
-                    .child(
-                        ui::segment("Source", !rendered, k)
-                            .key("file-view-source")
-                            .label(format!("{kind} source"))
-                            .on_press(move |s: &mut Workspace| {
-                                live_mut(s)
-                                    .panels
-                                    .set_file_view(&source_owner, FileView::Source);
-                            }),
-                    ),
-            ),
-        );
-    }
-    let mut browser = col().w_full().gap(4.0);
+    let markdown = code_view::markdown_path(path);
+    let mut browser = col().w_full().gap(4.0).grow(1.).min_h(0.);
     if file.truncated {
         browser = browser.child(ui::caption("Partial file · preview size limit reached", k));
     }
-    if let Some(mode) = mode {
-        browser = browser.child(mode);
-    }
-    if view == FileView::Rendered {
-        if svg {
-            return browser
-                .child(image(
-                    s,
-                    k,
-                    project,
-                    path,
-                    media::Source::Svg(&file.content),
-                ))
-                .grow(1.)
-                .min_h(0.);
-        }
-        browser = browser.child(actions(s, k, project, path, None));
-    }
-    if let Find::Open { cursor } = live(s).panels.finding {
-        let query = live(s).panels.find.text.to_lowercase();
-        let match_status = (!query.is_empty()).then(|| {
-            let total = file
-                .content
-                .lines()
-                .filter(|line| line.to_lowercase().contains(&query))
-                .count();
-            if total == 0 {
-                "No matches".to_owned()
-            } else if let Some(at) = cursor.filter(|&i| i < total) {
-                format!("{}/{total}", at + 1)
-            } else {
-                format!("{total}")
-            }
-        });
+    if svg || markdown {
+        let kind = if svg { "SVG" } else { "Markdown" };
+        let segment = |name: &str, target, key: &str, label: String| {
+            let owner = owner.clone();
+            ui::segment(name, view == target, k)
+                .key(key)
+                .label(label)
+                .on_press(move |s: &mut Workspace| live_mut(s).panels.set_file_view(&owner, target))
+        };
         browser = browser.child(
-            row()
-                .w_full()
-                .center_y()
-                .gap(4.0)
-                .child(
-                    ui::field(&live(s).panels.find, "Find in file", "Find in file…", k)
-                        .label("Find in file")
-                        .placeholder("Find in file…", k.c.text_muted)
-                        .color(k.c.text_base)
-                        .single_line()
-                        .grow(1.0)
-                        .min_w(0.0)
-                        .edit_menu_changed(
-                            "local-file-search",
-                            |s| Some(&mut live_mut(s).panels.find),
-                            |s, tx| {
-                                if let super::super::Find::Open { cursor } =
-                                    &mut live_mut(s).panels.finding
-                                {
-                                    *cursor = None;
-                                }
-                                super::find_next(s, false, tx);
-                            },
-                        )
-                        .on_submit(|s: &mut Workspace, tx| super::find_next(s, false, tx)),
-                )
-                .children(match_status.map(|status| ui::caption(status, k).px(4.0)))
-                .child(
-                    quiet_button(&glyphs::CHEVRON_UP, "Previous match")
-                        .on_press(|s: &mut Workspace, tx: &mut rune::Tx| {
-                            super::find_next(s, true, tx)
-                        })
-                        .build(k),
-                )
-                .child(
-                    quiet_button(&glyphs::CHEVRON_DOWN, "Next match")
-                        .on_press(|s: &mut Workspace, tx: &mut rune::Tx| {
-                            super::find_next(s, false, tx)
-                        })
-                        .build(k),
-                )
-                .child(
-                    quiet_button(&glyphs::CLOSE, "Close find")
-                        .on_press(|s: &mut Workspace| {
-                            let l = live_mut(s);
-                            l.panels.close_find();
-                            l.focus();
-                        })
-                        .build(k)
-                        .key("close-local-file-search"),
-                ),
+            row().w_full().child(
+                ui::segmented_track()
+                    .label("File view")
+                    .child(segment(
+                        "Rendered",
+                        FileView::Rendered,
+                        "file-view-rendered",
+                        format!("Rendered {kind}"),
+                    ))
+                    .child(segment(
+                        "Source",
+                        FileView::Source,
+                        "file-view-source",
+                        format!("{kind} source"),
+                    )),
+            ),
         );
     }
-    let key = code_view::source_key(project, path);
-    let viewer = match view {
-        FileView::Rendered if code_view::markdown_path(path) => {
-            rendered(s, k, project, path, file, &key)
-        }
-        _ => source(s, k, project, path, file, &key),
-    };
-    if view == FileView::Source {
-        document.position.capture(&key);
-    } else {
-        document
-            .rendered_position
-            .capture(&format!("{key}/rendered"));
+    if view == FileView::Rendered && svg {
+        return browser.child(image(s, k, owner, task, media::Source::Svg(&file.content)));
     }
-    browser.child(viewer).grow(1.0).min_h(0.0)
+    let find = super::find::bar(live(s), &owner, &file.content, k);
+    let key = code_view::source_key(project, path);
+    if view == FileView::Rendered && markdown {
+        let key = format!("{key}/rendered");
+        document.rendered_position.capture(&key);
+        return browser
+            .child(actions(s, k, owner.clone(), task, None))
+            .children(find)
+            .child(rendered(s, k, owner, file, &key));
+    }
+    document.position.capture(&key);
+    browser
+        .children(find)
+        .child(source(s, k, owner, task, file, &key))
 }
 
-fn actions(s: &Workspace, k: &Kit, project: &str, path: &str, media_actions: Option<El>) -> El {
-    let draft = Draft::for_file(live(s), project);
-    let has_selection = live(s)
-        .panels
-        .selection
-        .as_ref()
-        .is_some_and(|selection| selection.project == project && selection.path == path);
-    let owner = (project.to_owned(), path.to_owned());
-    let refresh = Task::file_preview(project, path);
-    let pdf = refresh.pdf_preview();
-    let raster = refresh.visual_preview();
-    let checkout = &live(s).app.services.checkouts[project];
-    let single = checkout.tabs.len() == 1;
-    let label = if has_selection {
+fn attach_button(l: &Live, k: &Kit, owner: Rc<Target>, raster: bool, compact: bool) -> El {
+    let draft = Draft::for_file(l, &owner.0);
+    let label = if l.panels.file_selection(&owner).is_some() {
         "Add selection"
     } else {
         "Add to prompt"
@@ -359,7 +269,7 @@ fn actions(s: &Workspace, k: &Kit, project: &str, path: &str, media_actions: Opt
             return;
         };
         if raster {
-            if let Some(data) = live.app.services.images.get(&owner) {
+            if let Some(data) = live.app.services.images.get(owner.as_ref()) {
                 let attachment = Attachment::image_data(owner.1.clone(), data.clone());
                 draft.attach_snapshot(live, &owner.0, attachment);
             }
@@ -374,11 +284,7 @@ fn actions(s: &Workspace, k: &Kit, project: &str, path: &str, media_actions: Opt
         else {
             return;
         };
-        let selected = live
-            .panels
-            .selection
-            .as_ref()
-            .filter(|selection| selection.project == owner.0 && selection.path == owner.1);
+        let selected = live.panels.file_selection(&owner);
         let range = selected.and_then(|selection| selection.lines);
         let attachment = Attachment::new(
             file.path.clone(),
@@ -390,10 +296,7 @@ fn actions(s: &Workspace, k: &Kit, project: &str, path: &str, media_actions: Opt
         );
         draft.attach_snapshot(live, &owner.0, attachment);
     };
-    let compact = single
-        && rune::memo::window_layout("file-search-bar")
-            .is_some_and(|r| r[2] < if media_actions.is_some() { 350. } else { 310. });
-    let add = if compact {
+    if compact {
         quiet_button(&crate::PLUS, label)
             .disabled(disabled)
             .on_press(attach)
@@ -408,25 +311,35 @@ fn actions(s: &Workspace, k: &Kit, project: &str, path: &str, media_actions: Opt
             .self_center()
             .h(28.)
             .px(6.)
-    };
+    }
+}
+
+fn actions(
+    s: &Workspace,
+    k: &Kit,
+    owner: Rc<Target>,
+    refresh: Task,
+    media_actions: Option<El>,
+) -> El {
+    let l = live(s);
+    let checkout = &l.app.services.checkouts[&owner.0];
+    let single = checkout.tabs.len() == 1;
+    let tab = single.then(|| super::tabs(s, k, &owner.0, checkout).grow(1.));
     row()
         .w_full()
         .gap(4.0)
         .center_y()
-        .children(single.then(|| super::tabs(s, k, project, checkout).grow(1.)))
-        .child(if pdf {
+        .children(tab)
+        .child(if refresh.pdf_preview() {
             ui::caption("Page 1", k)
         } else {
-            add.key("attach-preview")
+            let compact = single
+                && rune::memo::window_layout("file-search-bar")
+                    .is_some_and(|r| r[2] < if media_actions.is_some() { 350. } else { 310. });
+            attach_button(l, k, owner, refresh.visual_preview(), compact).key("attach-preview")
         })
         .children((!single).then(|| rune::el().grow(1.0)))
-        .child(
-            quiet_button(&ui::REFRESH, "Refresh preview")
-                .disabled(live(s).app.services.busy(&refresh))
-                .on_press(move |s: &mut Workspace| live_mut(s).app.task(refresh.clone()))
-                .build(k)
-                .key("refresh-file-preview"),
-        )
+        .child(refresh_button(l, k, refresh))
         .child(media_actions.unwrap_or_else(|| {
             quiet_button(&glyphs::SEARCH, "Find in file · ⌘F")
                 .on_press(|s: &mut Workspace| live_mut(s).panels.open_find())
@@ -435,22 +348,39 @@ fn actions(s: &Workspace, k: &Kit, project: &str, path: &str, media_actions: Opt
         }))
 }
 
+fn track_selection(viewer: El, owner: Rc<Target>) -> El {
+    viewer.on_selection_change(move |s: &mut Workspace, change, _| {
+        live_mut(s).panels.selection = change.selection().map(|selection| Selection {
+            project: owner.0.clone(),
+            path: owner.1.clone(),
+            text: selection.text().into(),
+            lines: None,
+        });
+    })
+}
+
 fn source(
     s: &Workspace,
     k: &Kit,
-    project: &str,
-    path: &str,
+    owner: Rc<Target>,
+    task: Task,
     file: &ProjectFileContent,
     key: &str,
 ) -> El {
-    let get = (project.to_owned(), path.to_owned());
-    let edit = get.clone();
-    let keyboard = get.clone();
-    let selected = get.clone();
-    let owner = get.clone();
+    let get = owner.clone();
+    let edit = owner.clone();
+    let keyboard = owner.clone();
+    let selected = owner.clone();
     let viewer = DiffView::new(
-        move |s: &Workspace| &live(s).panels.documents[&get].diff,
-        move |s: &mut Workspace| &mut live_mut(s).panels.documents.get_mut(&edit).unwrap().diff,
+        move |s: &Workspace| &live(s).panels.documents[get.as_ref()].diff,
+        move |s: &mut Workspace| {
+            &mut live_mut(s)
+                .panels
+                .documents
+                .get_mut(edit.as_ref())
+                .unwrap()
+                .diff
+        },
     )
     .key(key)
     .syntax_theme(crate::theme::syntax(k))
@@ -477,7 +407,7 @@ fn source(
     // DiffView reserves 44pt for a virtual header and mounts a sticky copy
     // once it leaves the viewport. Keep one toolbar in that space throughout.
     .child(
-        actions(s, k, project, path, None)
+        actions(s, k, owner.clone(), task, None)
             .absolute(0., 0.)
             .h(44.)
             .fill(k.c.layer_01)
@@ -486,33 +416,21 @@ fn source(
     .focusable(true)
     .on_key(move |s: &mut Workspace, ev, tx| {
         let p = &mut live_mut(s).panels;
-        let handled = code_view::key(&mut p.documents.get_mut(&keyboard).unwrap().diff, ev, tx);
+        let handled = code_view::key(
+            &mut p.documents.get_mut(keyboard.as_ref()).unwrap().diff,
+            ev,
+            tx,
+        );
         if handled && ev.key == Key::Escape {
             p.selection = None;
         }
         handled
-    })
-    .on_selection_change(move |s: &mut Workspace, change, _| {
-        if let Some(selection) = change.selection() {
-            live_mut(s).panels.selection = Some(Selection {
-                project: owner.0.clone(),
-                path: owner.1.clone(),
-                text: selection.text().into(),
-                lines: None,
-            });
-        } else {
-            live_mut(s).panels.selection = None;
-        }
     });
-    let selection = live(s)
-        .panels
-        .selection
-        .as_ref()
-        .filter(|s| s.project == project && s.path == path);
+    let selection = live(s).panels.file_selection(&owner);
     crate::context::file(
-        viewer,
-        project.to_owned(),
-        path.to_owned(),
+        track_selection(viewer, owner.clone()),
+        owner.0.clone(),
+        owner.1.clone(),
         selection
             .map(|s| s.text.clone())
             .unwrap_or_else(|| file.content.clone()),
@@ -521,63 +439,47 @@ fn source(
     )
 }
 
-fn rendered(
-    s: &Workspace,
-    k: &Kit,
-    project: &str,
-    path: &str,
-    file: &ProjectFileContent,
-    key: &str,
-) -> El {
-    let link_project = project.to_owned();
-    let link_path = path.to_owned();
-    let selection_project = project.to_owned();
-    let selection_path = path.to_owned();
-    let escape_project = project.to_owned();
-    let escape_path = path.to_owned();
-    let rendered = crate::diagrams::markdown(
-        s,
-        k,
-        (project.to_owned(), path.to_owned()),
-        file.content.clone(),
-    )
-    .selectable(true)
-    .on_link_tx(move |s: &mut Workspace, url, tx| {
-        open_file_link(s, &link_project, &link_path, url, tx)
-    })
-    .render(&crate::theme::markdown(k))
-    .key(format!("{key}/rendered/markdown"))
-    .role("document")
-    .label(format!("Rendered {path}"))
-    .focusable(true)
-    .on_key(move |s: &mut Workspace, ev, _| {
-        if ev.key == Key::Escape {
-            let panels = &mut live_mut(s).panels;
-            let selected = panels.selection.as_ref().is_some_and(|selection| {
-                selection.project == escape_project && selection.path == escape_path
+fn rendered(s: &Workspace, k: &Kit, owner: Rc<Target>, file: &ProjectFileContent, key: &str) -> El {
+    let style = crate::theme::markdown(k);
+    let render = || {
+        let link = owner.clone();
+        let escape = owner.clone();
+        let viewer = crate::diagrams::markdown(s, k, owner.as_ref(), &file.content)
+            .selectable(true)
+            .on_link_tx(move |s: &mut Workspace, url, tx| {
+                open_file_link(s, &link.0, &link.1, url, tx)
+            })
+            .render(&style)
+            .role("document")
+            .label(format!("Rendered {}", owner.1))
+            .focusable(true)
+            .on_key(move |s: &mut Workspace, ev, _| {
+                let panels = &mut live_mut(s).panels;
+                ev.key == Key::Escape
+                    && panels
+                        .selection
+                        .take_if(|selection| {
+                            selection.project == escape.0 && selection.path == escape.1
+                        })
+                        .is_some()
             });
-            if selected {
-                panels.selection = None;
-                return true;
-            }
-        }
-        false
-    })
-    .on_selection_change(move |s: &mut Workspace, change, _| {
-        let live = live_mut(s);
-        if let Some(selection) = change.selection() {
-            live.panels.selection = Some(Selection {
-                project: selection_project.clone(),
-                path: selection_path.clone(),
-                text: selection.text().into(),
-                lines: None,
-            });
-        } else {
-            live.panels.selection = None;
-        }
-    });
+        track_selection(viewer, owner.clone())
+    };
+    // Diagram workers can replace a code block without changing the Markdown.
+    let id = format!("{key}/markdown");
+    let rendered = if crate::diagrams::may_contain(&file.content) {
+        render().key(id)
+    } else {
+        let version = (
+            &owner,
+            &file.content,
+            &style,
+            s.copy_feedback.code_status(s.clock),
+        );
+        rune::memo(id, version, render)
+    };
     col()
-        .key(format!("{key}/rendered"))
+        .key(key)
         .dir(rune::Direction::Ltr)
         .w_full()
         .grow(1.0)
@@ -595,50 +497,52 @@ fn rendered(
         )
 }
 
-impl super::super::Panels {
-    pub(in crate::panels) fn set_file_view(&mut self, owner: &(String, String), view: FileView) {
+impl Panels {
+    fn file_selection(&self, owner: &Target) -> Option<&Selection> {
+        self.selection
+            .as_ref()
+            .filter(|s| s.project == owner.0 && s.path == owner.1)
+    }
+
+    pub(in crate::panels) fn set_file_view(&mut self, owner: &Target, view: FileView) {
         let Some(document) = self.documents.get_mut(owner) else {
             return;
         };
         if document.view() == view {
             return;
         }
-        let close_find = view == FileView::Rendered;
+        document.set_view(view);
         match view {
             FileView::Source => {
-                document.set_view(FileView::Source);
                 self.selection = self.source_selections.remove(owner);
                 if let Some(offset) = document.position.get() {
-                    self.pending_scroll = Some(super::super::ScrollRestore {
-                        target: super::super::ScrollTarget::Document(owner.clone()),
+                    self.pending_scroll = Some(ScrollRestore {
+                        target: ScrollTarget::Document(owner.clone()),
                         offset,
                     });
                 }
             }
             FileView::Rendered => {
-                document.set_view(FileView::Rendered);
                 if let Some(offset) = document.rendered_position.get() {
-                    self.pending_scroll = Some(super::super::ScrollRestore {
-                        target: super::super::ScrollTarget::Rendered(owner.clone()),
+                    self.pending_scroll = Some(ScrollRestore {
+                        target: ScrollTarget::Rendered(owner.clone()),
                         offset,
                     });
                 }
-                let selected_here = self.selection.as_ref().is_some_and(|selection| {
-                    selection.project == owner.0 && selection.path == owner.1
-                });
-                if selected_here && let Some(selection) = self.selection.take() {
+                if let Some(selection) = self
+                    .selection
+                    .take_if(|selection| selection.project == owner.0 && selection.path == owner.1)
+                {
                     self.source_selections.insert(owner.clone(), selection);
                 }
+                self.close_find();
             }
-        }
-        if close_find {
-            self.close_find();
         }
     }
 
     pub(in crate::panels) fn reveal_source_line(
         &mut self,
-        owner: &(String, String),
+        owner: &Target,
         line: usize,
         tx: &mut Tx,
     ) -> bool {
