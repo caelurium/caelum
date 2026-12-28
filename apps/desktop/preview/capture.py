@@ -17,6 +17,8 @@ interactions = {
     "workspace-recovery": ("workspace-recovery", []),
     "window-chrome": ("inspector", []),
     "window-chrome-collapsed": ("inspector", [{"t": 0.25, "key": "sidebar-toggle"}]),
+    "thread-chats": ("thread-tabs", [{"t": 0.35, "key": "nav-chats"}]),
+    "thread-chats-home": ("thread-tabs", [{"t": 0.25, "key": "nav-chats"}, {"t": 0.5, "key": "nav-home"}]),
     "thread-switcher": ("thread-tabs", [{"t": 0.35, "key": "thread-switcher-trigger"}]),
     "recent-threads": ("thread-tabs", [
         {"t": 0.20, "hold": "ctrl"},
@@ -616,6 +618,7 @@ class Expect(NamedTuple):
 
 
 MERMAID = (("figure", "Mermaid"), ("img", "Mermaid diagram"))
+CHAT_TABS = (("tab", "Workshop notes for the next release"), ("tab", "Weekly release notes"))
 FALLBACK_SOURCE = "flowchart LR\n  A -->"
 FILE_IMAGE = "black-hole-ascii-dark-background.png"
 EXPECTATIONS = {
@@ -690,6 +693,8 @@ EXPECTATIONS = {
         texts=("1 waiting · 6 running", "Waiting"),
     ),
     "thread-catchup": Expect(texts=("New since 19:42", "Review", "2m ago", "Build · 14.0s")),
+    "thread-chats": Expect((("button", "New chat"), *CHAT_TABS)),
+    "thread-chats-home": Expect((("form", "Start a new session"), *CHAT_TABS)),
     "thread-switcher": Expect((("menu", "Open threads"), ("menuitemcheckbox", "Keep keyboard focus in the editor"))),
     "recent-threads": Expect((("listbox", "Recent sessions"),), texts=("Checking chart contrast in dark mode",)),
     "session-focus-model": Expect((("dialog", "Choose model"),), texts=("Provider titles", "Local machine")),
@@ -958,6 +963,7 @@ def capture_plan(binary, output, only=()):
                     *(["--chrome"] if label in ("window-chrome", "window-chrome-collapsed") else []),
                     "--scale", "1", "--at", "1.8" if label in ("patch-expanded", "thread-pins") else "1", "--size",
                     "800x620" if compact or scene in ("compact", "crowded") else
+                    "1000x800" if label == "thread-switcher" else
                     "1120x800" if label.removeprefix("vercel-") == "overview-pr-worktree" else
                     "1600x950" if label in ("conversation-overview-idle", "overview-sidebar") else
                     "1512x982" if scene == "thread-subagents" else

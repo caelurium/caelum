@@ -27,6 +27,25 @@ impl State {
     }
 }
 
+impl super::State {
+    // The active tab is most recent. Restored tabs we haven't visited yet
+    // follow in reverse strip order, for both a tap and a held Ctrl+Tab.
+    pub(super) fn recent_order(&self) -> impl Iterator<Item = usize> {
+        let visited = self
+            .recent
+            .iter()
+            .rev()
+            .filter_map(|id| self.visible_index(id));
+        let rest = self
+            .visible
+            .iter()
+            .rev()
+            .copied()
+            .filter(|&i| !self.recent.iter().any(|id| self.open[i].matches(id)));
+        visited.chain(rest)
+    }
+}
+
 pub(crate) fn modifiers(s: &mut Workspace, mods: Mods, tx: &mut Tx) {
     let Some(l) = s.live.as_mut() else { return };
     l.tabs.cycling.ctrl = mods.ctrl;
@@ -41,7 +60,7 @@ fn commit(s: &mut Workspace, tx: &mut Tx) {
         && !l.base_obscured()
         && !l.app.window_background
         && let Some(target) = cycle.items[cycle.cursor].target(&l.app)
-        && let Some(index) = l.tabs.position(&target)
+        && let Some(index) = l.tabs.visible_index(&target)
     {
         let id = l.tabs.open[index].id();
         switching::choose(s, &id, tx);
@@ -69,24 +88,8 @@ pub(super) fn key(s: &mut Workspace, ev: &KeyEvent, tx: &mut Tx) -> bool {
         cycle.reveal_at = None;
         return true;
     }
-    let current = l.app.selected_tab();
-    let mut items = Vec::new();
-    for id in current
-        .iter()
-        .chain(tabs.recent.iter().rev())
-        .chain(l.app.open_tabs.iter().rev())
-    {
-        if let Some(i) = tabs.position(id)
-            && !items.iter().any(|tab: &Open| tab.matches(id))
-        {
-            items.push(tabs.open[i].clone());
-        }
-    }
-    let first = usize::from(
-        current
-            .as_ref()
-            .is_some_and(|id| tabs.position(id).is_some()),
-    );
+    let items: Vec<_> = tabs.recent_order().map(|i| tabs.open[i].clone()).collect();
+    let first = usize::from(tabs.selected.is_some());
     if items.len() <= first {
         return false;
     }
@@ -100,24 +103,24 @@ pub(super) fn key(s: &mut Workspace, ev: &KeyEvent, tx: &mut Tx) -> bool {
 }
 
 pub(crate) fn poll(l: &mut Live, tx: &mut Tx) -> bool {
-    if !l.tabs.cycling.active() {
-        return false;
-    }
-    if l.base_obscured() || l.app.window_background || l.commands.sessions.is_some() {
-        l.tabs.cycling.cycle = None;
-        return true;
-    }
-    let Some(cycle) = &mut l.tabs.cycling.cycle else {
+    let Some(cycle) = &l.tabs.cycling.cycle else {
         return false;
     };
-    if cycle.items.iter().any(|item| {
-        item.target(&l.app)
-            .is_none_or(|id| !l.app.open_tabs.contains(&id))
-    }) {
+    if l.base_obscured()
+        || l.app.window_background
+        || l.commands.sessions.is_some()
+        || l.shows_split(l.window_width.get())
+        || cycle.items.iter().any(|item| {
+            item.target(&l.app)
+                .is_none_or(|id| l.tabs.visible_index(&id).is_none())
+        })
+    {
         l.tabs.cycling.cycle = None;
         return true;
     }
-    if let Some(at) = cycle.reveal_at {
+    if let Some(cycle) = &mut l.tabs.cycling.cycle
+        && let Some(at) = cycle.reveal_at
+    {
         if l.clock >= at {
             cycle.reveal_at = None;
             return true;

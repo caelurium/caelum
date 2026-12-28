@@ -26,7 +26,7 @@ fn open(s: &mut Workspace, path: &str) {
 
 pub(super) fn rail(s: &Workspace, k: &Kit, viewport: Option<f32>) -> Option<(El, f32)> {
     let l = live(s);
-    if !l.tabs.groups.rail_active(&l.app) {
+    if l.tabs.chats || !l.tabs.groups.rail_active(&l.app) {
         return None;
     }
     let projects = l.tabs.groups.rail_projects(&l.app);

@@ -151,7 +151,7 @@ pub(super) fn measure(
     let mut widths = fit(NEW_TAB);
     // Check fit before adding the switcher. Count the close/status slot even
     // on idle tabs so a background update cannot move the strip.
-    let crowded = tabs.open.len() > count
+    let crowded = tabs.visible.len() > count
         || (count > 1
             && (widths.iter().sum::<f32>() + NEW_TAB > room + 0.5
                 || labels.iter().enumerate().any(|(i, label)| {

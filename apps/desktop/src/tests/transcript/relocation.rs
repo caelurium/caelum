@@ -25,6 +25,7 @@ fn relocated_chat_switches_sidebar_sections_without_replacing_its_tab() {
     fill(&mut rt, &format!("live-draft-{index}"), "Keep this draft");
     assert!(element(&rt, "nav-chats").item_selected);
     assert!(rt.find(&tab).is_some());
+    assert!(rt.find("t-local-0").is_none());
     assert!(rt.find(&item).is_some());
     let tabs = live(&rt.state).app.open_tabs.clone();
     let local_id = live(&rt.state).app.sessions[index].local_id;
@@ -56,6 +57,7 @@ fn relocated_chat_switches_sidebar_sections_without_replacing_its_tab() {
     assert!(!element(&rt, "nav-chats").item_selected);
     assert!(rt.find(&item).is_some());
     assert!(rt.find(&tab).is_some());
+    assert!(rt.find("t-local-0").is_some());
     assert_eq!(l.app.open_tabs, tabs);
     assert_eq!(l.app.selected, Some(index));
     assert_eq!(l.app.sessions[index].local_id, local_id);

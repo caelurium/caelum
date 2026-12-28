@@ -173,7 +173,8 @@ fn destinations_resume_drafts_and_scope_search_and_archives() {
     click(&mut rt, "nav-home");
     advance(&mut rt, 0.3);
     assert!(rt.find("live-session-8").is_some());
-    assert!(rt.find("t-local-8").is_none());
+    assert!(rt.find("t-local-8").is_some());
+    assert!(rt.find("t-local-0").is_none());
     click(&mut rt, "toggle-archived");
     assert!(element(&rt, "nav-chats").item_selected);
     click(&mut rt, "nav-chats");

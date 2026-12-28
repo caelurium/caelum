@@ -11,12 +11,6 @@ impl Live {
         }
         self.sync_appearance(tx);
         let stream = self.stream_snapshot();
-        self.sync_tabs();
-        self.tabs.reveal(
-            self.app.selected_tab().as_ref(),
-            self.window_width.get(),
-            tx,
-        );
         let routes_changed = crate::panels::sync_routes(self, tx);
         self.app.conversation_hidden =
             self.panels.screen != crate::panels::Screen::Conversation || self.base_obscured();
@@ -30,7 +24,6 @@ impl Live {
         }
         changed |= self.tabs.poll_preview();
         changed |= crate::settings::diagnostics::poll(self);
-        changed |= crate::ui::tabs::recent::poll(self, tx);
         changed |= crate::panels::handoff::poll(self);
         changed |= crate::home::sync(self, tx);
         changed |= crate::palette::clone::poll(self, tx);
@@ -126,6 +119,11 @@ impl Live {
         changed |= crate::remote::login::poll(self, tx);
         changed |= self.app.acknowledge();
         changed |= self.sync_patches_for_poll(tx);
+        // Include provider relocations and restored selections in this frame
+        // and in the snapshot taken by app.commands() below.
+        self.sync_tabs();
+        self.tabs.reveal(self.window_width.get(), tx);
+        changed |= crate::ui::tabs::recent::poll(self, tx);
         if self.last_selected != self.app.selected
             && let Some(index) = self.app.selected
         {
