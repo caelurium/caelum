@@ -1,6 +1,9 @@
 use super::{Options, ProviderRuntime, Reply, SessionKey, Summary};
 use crate::application::Scope;
 
+#[cfg(all(test, unix))]
+mod tests;
+
 impl ProviderRuntime {
     pub(super) fn list_antigravity(&self, scope: &Scope) -> Result<Vec<Summary>, String> {
         self.antigravity

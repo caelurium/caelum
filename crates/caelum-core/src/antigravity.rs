@@ -4,19 +4,22 @@ use std::{
     sync::{
         atomic::{AtomicBool, AtomicU64, Ordering},
         mpsc::{self, Receiver, Sender},
-        Arc, Mutex, MutexGuard,
+        Arc, Mutex, MutexGuard, Weak,
     },
     time::Duration,
 };
 
 use caelum_protocol::{
     AntigravityEvent, AntigravitySession, AntigravitySessionInfo, AntigravitySessionList,
-    LineChanges, OpenCodeCommandInfo, ProviderChoices, SessionDetails, SessionHistoryPage,
+    LineChanges, ProviderChoices, SessionDetails, SessionHistoryPage,
 };
 use serde_json::{json, Value};
 use thiserror::Error;
 
+mod catalogue;
 mod metadata;
+mod options;
+mod process;
 mod progress;
 pub(crate) mod protocol;
 mod questions;
@@ -28,6 +31,7 @@ mod transport;
 mod turn;
 
 use crate::{
+    application::Options as SessionOptionState,
     approvals::ApprovalBroker,
     json_lines::JsonLines,
     processes::{ProcessId, ProcessRegistry},
@@ -41,11 +45,17 @@ const APPROVAL_TIMEOUT: Duration = Duration::from_secs(5 * 60);
 
 type PendingRequests = Arc<Mutex<HashMap<String, PendingCall>>>;
 type EventSubscribers = Arc<Mutex<Vec<Sender<AntigravityEvent>>>>;
-type ReplayBuffers = Arc<Mutex<HashMap<String, Vec<Value>>>>;
+type ReplayBuffers = Arc<Mutex<HashMap<String, Sender<Value>>>>;
 
 enum PendingCall {
-    Reply(Sender<Result<Value, String>>),
-    Prompt { session_id: String, request: u64 },
+    Reply {
+        sender: Sender<Result<Value, String>>,
+        route: transport::ReplyRoute,
+    },
+    Prompt {
+        session_id: String,
+        request: u64,
+    },
 }
 
 /// Manages a single shared Antigravity ACP (`agy acp --stdio`) connection multiplexed across projects.
@@ -62,11 +72,12 @@ struct ProviderInner {
     connect_lock: Mutex<()>,
     connection: Mutex<Connection>,
     subscribers: EventSubscribers,
-    metadata: Mutex<metadata::SessionMetadataStore>,
+    metadata: Arc<Mutex<metadata::SessionMetadataStore>>,
 }
 
 enum Connection {
     Vacant,
+    Starting(Arc<AcpConnection>),
     Connected(Arc<AcpConnection>),
     Closed,
 }
@@ -75,62 +86,55 @@ impl Connection {
     fn connected(&self) -> Option<&AcpConnection> {
         match self {
             Self::Connected(connection) => Some(connection),
-            Self::Vacant | Self::Closed => None,
+            Self::Vacant | Self::Starting(_) | Self::Closed => None,
         }
     }
 }
 
-struct NeutralDir(PathBuf);
-
-impl NeutralDir {
-    fn create() -> Result<Self, AntigravityError> {
-        static NEXT: AtomicU64 = AtomicU64::new(0);
-        let dir = std::env::temp_dir().join(format!(
-            "caelum-antigravity-acp-{}-{}",
-            std::process::id(),
-            NEXT.fetch_add(1, Ordering::Relaxed)
-        ));
-        std::fs::create_dir_all(&dir).map_err(|error| {
-            AntigravityError::Launch(format!("Could not prepare `{}`: {error}", dir.display()))
-        })?;
-        Ok(Self(dir))
+impl Drop for ProviderInner {
+    fn drop(&mut self) {
+        if let Connection::Connected(connection) = &*lock(&self.connection) {
+            connection.close(&self.processes);
+        }
     }
 }
 
-impl Drop for NeutralDir {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir(&self.0);
-    }
+#[derive(Default)]
+struct Worker {
+    loaded: bool,
+    mode_config: Option<String>,
 }
 
 struct AcpConnection {
-    process_id: ProcessId,
-    _launch_dir: NeutralDir,
+    process: process::Process,
+    _launch_dir: tempfile::TempDir,
     writer: JsonLines,
     pending: PendingRequests,
     next_id: Arc<AtomicU64>,
     alive: Arc<AtomicBool>,
-    loaded_sessions: Mutex<HashSet<String>>,
+    workers: Mutex<HashMap<String, Arc<Mutex<Worker>>>>,
     progress: Arc<Mutex<progress::SessionProgressTracker>>,
     replays: ReplayBuffers,
-    choices: Arc<Mutex<Option<ProviderChoices>>>,
+    choices: Mutex<HashMap<PathBuf, ProviderChoices>>,
     tier: Arc<Mutex<Option<Value>>>,
-    commands: Arc<Mutex<Vec<OpenCodeCommandInfo>>>,
-    session_options: Arc<Mutex<HashMap<String, SessionOptionState>>>,
+    commands: Arc<catalogue::Commands>,
     session_titles: Arc<Mutex<HashMap<String, String>>>,
     session_projects: Arc<Mutex<HashMap<String, String>>>,
     session_changes: Mutex<HashMap<String, LineChanges>>,
     transcripts: Arc<Mutex<titles::TranscriptStore>>,
 }
 
-#[derive(Clone, Default)]
-struct SessionOptionState {
-    model: Option<String>,
-    effort: Option<String>,
-    agent: Option<String>,
+impl AcpConnection {
+    // History and prompt admission run on different queues. Serialize each
+    // session's load/configure/send sequence, not the lifetime of its turn.
+    fn worker(&self, id: &str) -> Arc<Mutex<Worker>> {
+        lock(&self.workers).entry(id.into()).or_default().clone()
+    }
 }
 
 struct ReaderContext {
+    processes: Weak<ProcessRegistry>,
+    process: process::Process,
     pending: PendingRequests,
     writer: JsonLines,
     next_id: Arc<AtomicU64>,
@@ -141,8 +145,8 @@ struct ReaderContext {
     default_project: PathBuf,
     progress: Arc<Mutex<progress::SessionProgressTracker>>,
     replays: ReplayBuffers,
-    commands: Arc<Mutex<Vec<OpenCodeCommandInfo>>>,
-    session_options: Arc<Mutex<HashMap<String, SessionOptionState>>>,
+    commands: Arc<catalogue::Commands>,
+    metadata: Arc<Mutex<metadata::SessionMetadataStore>>,
     session_titles: Arc<Mutex<HashMap<String, String>>>,
     session_projects: Arc<Mutex<HashMap<String, String>>>,
     transcripts: Arc<Mutex<titles::TranscriptStore>>,
@@ -172,7 +176,7 @@ impl AntigravityProvider {
                 connect_lock: Mutex::new(()),
                 connection: Mutex::new(Connection::Vacant),
                 subscribers: Arc::new(Mutex::new(Vec::new())),
-                metadata: Mutex::new(metadata::SessionMetadataStore::default()),
+                metadata: Arc::default(),
             }),
         }
     }
@@ -189,16 +193,15 @@ impl AntigravityProvider {
 
     pub fn shutdown(&self) {
         let previous = std::mem::replace(&mut *lock(&self.inner.connection), Connection::Closed);
-        if let Connection::Connected(connection) = previous {
-            connection.alive.store(false, Ordering::Release);
-            let projects: HashSet<String> = lock(&connection.session_projects)
+        if let Connection::Connected(connection) | Connection::Starting(connection) = previous {
+            connection.close(&self.inner.processes);
+            for project in lock(&connection.session_projects)
                 .values()
-                .cloned()
-                .collect();
-            for path in projects {
-                self.inner.questions.clear(PROVIDER_NAME, &path, None);
+                .collect::<HashSet<_>>()
+            {
+                self.inner.questions.clear(PROVIDER_NAME, project, None);
+                self.inner.approvals.dismiss_project(PROVIDER_NAME, project);
             }
-            let _ = self.inner.processes.terminate(connection.process_id);
         }
     }
 
@@ -226,11 +229,10 @@ impl AntigravityProvider {
         let cwd = project.path().to_string_lossy().into_owned();
         let result = connection.request("session/list", json!({ "cwd": cwd }))?;
         let working = lock(&connection.progress).working_sessions();
-        let options = lock(&connection.session_options).clone();
         let metadata = lock(&self.inner.metadata);
         let mut titles_cache = lock(&connection.session_titles);
         let mut projects_cache = lock(&connection.session_projects);
-        let sessions = protocol::parse_session_list(&result, project.path(), &working, &options)
+        let sessions = protocol::parse_session_list(&result, project.path(), &working, &metadata)
             .into_iter()
             .filter(|s| {
                 !metadata.is_deleted(project.path(), &s.id)
@@ -253,63 +255,11 @@ impl AntigravityProvider {
         })
     }
 
-    pub fn choices(
-        &self,
-        project_path: impl AsRef<Path>,
-    ) -> Result<ProviderChoices, AntigravityError> {
-        let project = Project::open(project_path)?;
-        let connection = self.connection(&project)?;
-        if let Some(cached) = lock(&connection.choices).clone() {
-            return Ok(cached);
-        }
-        let cwd = project.path().to_string_lossy().into_owned();
-        let result = connection.request("session/new", json!({ "cwd": cwd, "mcpServers": [] }))?;
-        if let Some(session_id) = result["sessionId"].as_str() {
-            let _ = connection.request("session/close", json!({ "sessionId": session_id }));
-        }
-        let choices = protocol::parse_choices(&result);
-        *lock(&connection.choices) = Some(choices.clone());
-        cache_tier(&connection, &result);
-        Ok(choices)
-    }
-
     pub fn usage_limits(&self, project_path: impl AsRef<Path>) -> Result<Value, AntigravityError> {
-        let project = Project::open(project_path)?;
-        let executable = self.executable()?;
-        let output = std::process::Command::new(&executable)
-            .args(["--print", "/usage", "--output-format", "json"])
-            .current_dir(project.path())
-            .env("PATH", crate::executable::path(&executable))
-            .stdin(std::process::Stdio::null())
-            .output()
-            .map_err(|error| {
-                AntigravityError::Launch(format!(
-                    "Could not run `{}` --print /usage: {error}",
-                    executable.display()
-                ))
-            })?;
-        if !output.status.success() {
-            let stderr = String::from_utf8_lossy(&output.stderr).trim().to_owned();
-            return Err(AntigravityError::Protocol(if stderr.is_empty() {
-                format!("Antigravity /usage exited with status {}", output.status)
-            } else {
-                stderr
-            }));
-        }
-        let stdout = String::from_utf8_lossy(&output.stdout);
-        let parsed: Value = serde_json::from_str(stdout.trim()).map_err(|error| {
-            AntigravityError::Protocol(format!("Invalid Antigravity /usage JSON: {error}"))
-        })?;
-        let data = parsed
-            .pointer("/command/data")
-            .filter(|value| value.is_object())
-            .ok_or_else(|| {
-                AntigravityError::Protocol("Antigravity /usage response has no usage data".into())
-            })?;
+        let mut usage = self.print_data(&Project::open(project_path)?, "/usage")?;
         let tier = lock(&self.inner.connection)
             .connected()
             .and_then(|conn| lock(&conn.tier).clone());
-        let mut usage = data.clone();
         if let Some(obj) = usage.as_object_mut() {
             obj.insert("provider".into(), Value::String(PROVIDER_NAME.into()));
             if let Some(tier) = tier {
@@ -317,21 +267,6 @@ impl AntigravityProvider {
             }
         }
         Ok(usage)
-    }
-
-    pub fn commands(
-        &self,
-        project_path: impl AsRef<Path>,
-    ) -> Result<Vec<OpenCodeCommandInfo>, AntigravityError> {
-        let project = Project::open(project_path)?;
-        let connection = self.connection(&project)?;
-        let commands = lock(&connection.commands).clone();
-        if !commands.is_empty() {
-            return Ok(commands);
-        }
-        let _ = self.choices(project.path());
-        let commands = lock(&connection.commands).clone();
-        Ok(commands)
     }
 
     pub fn start_session_with_options(
@@ -352,16 +287,21 @@ impl AntigravityProvider {
                 AntigravityError::Protocol("Antigravity did not return a session ID".into())
             })?
             .to_owned();
-        let choices = protocol::parse_choices(&result);
-        if !choices.models.is_empty() || !choices.agents.is_empty() {
-            *lock(&connection.choices) = Some(choices);
-        }
-        cache_tier(&connection, &result);
+        connection.cache_choices(project.path(), &result);
         let mut opts = protocol::parse_current_options(&result);
-        self.apply_options(&connection, &session_id, &mut opts, model, effort, agent)?;
-        lock(&connection.loaded_sessions).insert(session_id.clone());
-        lock(&connection.session_projects).insert(session_id.clone(), cwd);
-        lock(&connection.session_options).insert(session_id.clone(), opts.clone());
+        let worker = connection.worker(&session_id);
+        let mut worker = lock(&worker);
+        worker.configure(&result);
+        if let Err(error) = worker
+            .apply_options(&connection, &session_id, &mut opts, (model, effort, agent))
+            .and_then(|()| {
+                lock(&self.inner.metadata).set_options(project.path(), &session_id, &opts)
+            })
+        {
+            connection.close_session(&session_id);
+            return Err(error);
+        }
+        worker.loaded = true;
         Ok(AntigravitySessionInfo {
             project: project.info(),
             session: AntigravitySession {
@@ -388,35 +328,23 @@ impl AntigravityProvider {
             ));
         }
         let connection = self.connection(&project)?;
-        let (result, replayed) = self.load_session(&connection, project.path(), session_id)?;
-        let choices = protocol::parse_choices(&result);
-        if !choices.models.is_empty() || !choices.agents.is_empty() {
-            *lock(&connection.choices) = Some(choices);
-        }
-        cache_tier(&connection, &result);
-        let opts = protocol::parse_current_options(&result);
-        lock(&connection.loaded_sessions).insert(session_id.to_owned());
-        lock(&connection.session_options).insert(session_id.to_owned(), opts.clone());
+        let worker = connection.worker(session_id);
+        let mut worker = lock(&worker);
+        let (opts, replayed) = self.load_session(&connection, &mut worker, &project, session_id)?;
         let mut page =
-            protocol::history_from_updates(&replayed, false, &opts, Some(project.path()));
-        let active_tools: Vec<String> = page
-            .data
-            .iter()
-            .filter(|item| {
-                item["type"] == "tool"
-                    && item["name"] != "ask_question"
-                    && progress::is_active_tool_status(item["status"].as_str())
-            })
-            .filter_map(|item| item["toolCallId"].as_str().map(str::to_owned))
-            .collect();
-        let is_working = {
-            let mut tracker = lock(&connection.progress);
-            tracker.on_replayed_history(session_id, active_tools);
-            tracker.is_working(session_id)
-        };
+            protocol::history_from_updates(&replayed, session_id, &opts, Some(project.path()));
+        // A replay is history, not evidence that a worker survived EOF.
+        let is_working = lock(&connection.progress).is_working(session_id);
         page.is_working = Some(is_working);
         let project_str = project.path().to_string_lossy().into_owned();
-        for item in &page.data {
+        for item in &mut page.data {
+            if !is_working
+                && item["type"] == "tool"
+                && item["name"] != "ask_question"
+                && progress::is_active_tool_status(item["status"].as_str())
+            {
+                item["status"] = json!("interrupted");
+            }
             if item["type"] == "tool"
                 && item["name"] == "ask_question"
                 && item["status"] == "pending"
@@ -463,15 +391,6 @@ impl AntigravityProvider {
                     })
             })
             .unwrap_or_default();
-        if page.model.is_none() {
-            page.model = opts.model.clone();
-        }
-        if page.effort.is_none() {
-            page.effort = opts.effort.clone();
-        }
-        if page.agent.is_none() {
-            page.agent = opts.agent.clone();
-        }
         Ok((
             AntigravitySessionInfo {
                 project: project.info(),
@@ -560,9 +479,7 @@ impl AntigravityProvider {
                 "only archived Antigravity sessions can be deleted".into(),
             ));
         }
-        let _ = connection.request("session/close", json!({ "sessionId": session_id }));
-        lock(&connection.loaded_sessions).remove(session_id);
-        lock(&connection.session_options).remove(session_id);
+        connection.close_session(session_id);
         lock(&connection.session_titles).remove(session_id);
         lock(&connection.session_changes).remove(session_id);
         lock(&connection.transcripts).remove(session_id);
@@ -585,10 +502,13 @@ impl AntigravityProvider {
                 "Antigravity session does not exist in this project".into(),
             ));
         }
-        if lock(&connection.loaded_sessions).contains(session_id)
-            || lock(&connection.session_options).contains_key(session_id)
-        {
-            return Ok(());
+        if let Some(cwd) = lock(&connection.session_projects).get(session_id) {
+            if Path::new(cwd) == project.path() {
+                return Ok(());
+            }
+            return Err(AntigravityError::Protocol(
+                "Antigravity session does not belong to this project".into(),
+            ));
         }
         let cwd = project.path().to_string_lossy().into_owned();
         let result = connection.request("session/list", json!({ "cwd": cwd }))?;
@@ -620,22 +540,22 @@ impl AntigravityProvider {
     ) -> Result<(), AntigravityError> {
         let project = Project::open(project_path)?;
         let connection = self.connection(&project)?;
-        lock(&connection.session_projects).insert(
-            session_id.to_owned(),
-            project.path().to_string_lossy().into_owned(),
-        );
-        if !lock(&connection.loaded_sessions).contains(session_id) {
-            let (result, _) = self.load_session(&connection, project.path(), session_id)?;
-            let opts = protocol::parse_current_options(&result);
-            lock(&connection.loaded_sessions).insert(session_id.to_owned());
-            lock(&connection.session_options).insert(session_id.to_owned(), opts);
-        }
-        let mut opts = lock(&connection.session_options)
-            .get(session_id)
-            .cloned()
-            .unwrap_or_default();
-        self.apply_options(&connection, session_id, &mut opts, model, effort, agent)?;
-        lock(&connection.session_options).insert(session_id.to_owned(), opts);
+        let worker = connection.worker(session_id);
+        let mut worker = lock(&worker);
+        let mut opts = if worker.loaded {
+            self.verify_session_owned(&connection, &project, session_id)?;
+            if lock(&connection.progress).is_working(session_id) {
+                return Err(AntigravityError::Protocol(
+                    "An Antigravity turn is already running".into(),
+                ));
+            }
+            lock(&self.inner.metadata).options(project.path(), session_id)
+        } else {
+            self.load_session(&connection, &mut worker, &project, session_id)?
+                .0
+        };
+        worker.apply_options(&connection, session_id, &mut opts, (model, effort, agent))?;
+        lock(&self.inner.metadata).set_options(project.path(), session_id, &opts)?;
 
         let mut blocks = protocol::prompt_blocks(prompt);
         if let Some(context) = context {
@@ -677,12 +597,27 @@ impl AntigravityProvider {
     fn load_session(
         &self,
         connection: &AcpConnection,
-        project_path: &Path,
+        worker: &mut Worker,
+        project: &Project,
         session_id: &str,
-    ) -> Result<(Value, Vec<Value>), AntigravityError> {
+    ) -> Result<(SessionOptionState, Vec<Value>), AntigravityError> {
+        let project_path = project.path();
         let cwd = project_path.to_string_lossy().into_owned();
+        if lock(&connection.progress).is_working(session_id)
+            || self
+                .inner
+                .questions
+                .has_pending(PROVIDER_NAME, &cwd, session_id)
+        {
+            return Err(AntigravityError::Protocol(
+                "Cannot reload a running Antigravity turn".into(),
+            ));
+        }
+        self.verify_session_owned(connection, project, session_id)?;
+        let saved = lock(&self.inner.metadata).options(project_path, session_id);
         lock(&connection.session_projects).insert(session_id.to_owned(), cwd.clone());
-        lock(&connection.replays).insert(session_id.to_owned(), Vec::new());
+        let (tx, replay) = mpsc::channel();
+        lock(&connection.replays).insert(session_id.to_owned(), tx);
         let result = connection.request(
             "session/load",
             json!({
@@ -691,60 +626,20 @@ impl AntigravityProvider {
                 "mcpServers": [],
             }),
         );
-        let replayed = lock(&connection.replays)
-            .remove(session_id)
-            .unwrap_or_default();
-        Ok((result?, replayed))
-    }
-
-    fn apply_options(
-        &self,
-        connection: &AcpConnection,
-        session_id: &str,
-        current: &mut SessionOptionState,
-        model: Option<&str>,
-        effort: Option<&str>,
-        agent: Option<&str>,
-    ) -> Result<(), AntigravityError> {
-        if let Some(model) = model.filter(|m| !m.is_empty()) {
-            if current.model.as_deref() != Some(model) {
-                let _ = connection.request(
-                    "session/set_config_option",
-                    json!({
-                        "sessionId": session_id,
-                        "configId": "model",
-                        "value": model,
-                    }),
-                )?;
-                current.model = Some(model.to_owned());
-            }
+        // The reader closes the replay on the response line. Also clean up
+        // here for transport errors and timeouts that never get a response.
+        lock(&connection.replays).remove(session_id);
+        let result = result?;
+        let replayed: Vec<_> = replay.into_iter().collect();
+        let choices = connection.cache_choices(project_path, &result);
+        let mut opts = protocol::parse_current_options(&result);
+        worker.configure(&result);
+        if !worker.loaded {
+            worker.restore_options(connection, session_id, &mut opts, &saved, &choices)?;
         }
-        if let Some(effort) = effort.filter(|e| !e.is_empty()) {
-            if current.effort.as_deref() != Some(effort) {
-                let _ = connection.request(
-                    "session/set_config_option",
-                    json!({
-                        "sessionId": session_id,
-                        "configId": "thought_level",
-                        "value": effort,
-                    }),
-                )?;
-                current.effort = Some(effort.to_owned());
-            }
-        }
-        if let Some(agent) = agent.filter(|a| !a.is_empty()) {
-            if current.agent.as_deref() != Some(agent) {
-                let _ = connection.request(
-                    "session/set_mode",
-                    json!({
-                        "sessionId": session_id,
-                        "modeId": agent,
-                    }),
-                )?;
-                current.agent = Some(agent.to_owned());
-            }
-        }
-        Ok(())
+        lock(&self.inner.metadata).set_options(project_path, session_id, &opts)?;
+        worker.loaded = true;
+        Ok((opts, replayed))
     }
 }
 

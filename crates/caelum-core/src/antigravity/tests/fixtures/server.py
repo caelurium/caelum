@@ -5,6 +5,21 @@ import sys
 import threading
 import time
 
+ROOT = os.path.dirname(os.path.abspath(__file__))
+
+if "--print" in sys.argv and "/skills" in sys.argv:
+    assert sys.argv[1:] == ["--print", "/skills", "--output-format", "json", "--no-server", "--print-timeout", "30s"]
+    if os.path.exists(os.path.join(ROOT, "stall-report")):
+        open(os.path.join(ROOT, "printing"), "w").close()
+        time.sleep(30)
+    name = "review-" + os.path.basename(os.getcwd())
+    print(json.dumps({"command": {"name": "skills", "data": {"skills": [
+        {"name": name, "description": "Review the checkout", "builtin": False},
+        {"name": name, "description": "Duplicate"},
+        {"name": "model-only", "description": "Not offered via ACP"},
+    ]}}}))
+    sys.exit(0)
+
 if "--print" in sys.argv and "/usage" in sys.argv:
     print(json.dumps({
         "conversation_id": "",
@@ -61,6 +76,10 @@ def load_state():
     if os.path.exists(STATE_FILE):
         with open(STATE_FILE, "r", encoding="utf-8") as f:
             data = json.load(f)
+            # A new ACP process can reset the configuration on load. List
+            # rows have no mode, effort or model fields to recover it from.
+            for session in data["sessions"].values():
+                session.update(model="gemini-4-neon", effort="high", mode="default")
             return {
                 "sessions": data.get("sessions", {}),
                 "counter": data.get("counter", 0),
@@ -78,6 +97,7 @@ def save_state():
 
 
 state = load_state()
+held = {}
 write_lock = threading.Lock()
 
 
@@ -96,7 +116,7 @@ def notify(session_id, update):
 
 
 def session_payload(session_id, model="gemini-4-neon", effort="high", mode="default"):
-    return {
+    result = {
         "sessionId": session_id,
         "models": {
             "currentModelId": f"{model}-{effort}",
@@ -161,12 +181,80 @@ def session_payload(session_id, model="gemini-4-neon", effort="high", mode="defa
             }
         },
     }
+    if os.path.basename(state["sessions"][session_id]["cwd"]) == "config-only":
+        del result["modes"]
+        result["configOptions"][2]["id"] = "permission_mode"
+    return result
+
+
+def commands(sid):
+    project = os.path.basename(state["sessions"][sid]["cwd"])
+    if project == "delayed":
+        time.sleep(0.05)
+    notify(sid, {
+        "sessionUpdate": "available_commands_update",
+        "availableCommands": [
+            {"name": "plan", "description": "Plan before executing"},
+            {"name": "compact", "description": "Compact conversation"},
+            {"name": "review-" + project, "description": "Review the checkout"},
+        ],
+    })
 
 
 def run_prompt(req_id, session_id, blocks):
     text = " ".join(b.get("text", "") for b in blocks if b.get("type") == "text").strip()
     sess = state["sessions"][session_id]
     sess["history"].append({"sessionUpdate": "user_message_chunk", "content": {"type": "text", "text": text}})
+
+    if text in ("disconnect", "hold-open"):
+        held[session_id] = req_id
+        update = {"sessionUpdate": "tool_call", "toolCallId": "launch", "status": "in_progress",
+                  "name": "invoke_subagent", "args": {"TypeName": "self", "Role": "Check retries",
+                                                       "Prompt": "Find the retry limit"}}
+        sess["history"].append(update)
+        save_state()
+        notify(session_id, update)
+        if text == "disconnect":
+            os._exit(1)
+        return
+
+    if text == "/compact":
+        save_state()
+        send({"jsonrpc": "2.0", "id": req_id, "result": {"stopReason": "end_turn", "usage": {"inputTokens": 123}}})
+        return
+
+    if text == "linked-launch":
+        # Exercise the optional structured-link path. Real 1.6.4 launches
+        # normally finish without any child ID or separate tool output.
+        child = "child-" + session_id
+        state["sessions"][child] = dict(sess, title="Check retries", history=[
+            {"sessionUpdate": "user_message_chunk", "content": {"type": "text", "text": "Trace retries"}},
+            {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "Three attempts."}},
+        ])
+        updates = [
+            {"sessionUpdate": "tool_call", "toolCallId": "launch", "name": "invoke_subagent",
+             "status": "in_progress", "args": {"Role": "Check retries", "TypeName": "research"},
+             "rawInput": {"Prompt": "Trace retries"}},
+            {"sessionUpdate": "tool_call_update", "toolCallId": "launch",
+             "content": [{"type": "content", "content": {"type": "text", "text": "Investigating"}}]},
+            {"sessionUpdate": "tool_call_update", "toolCallId": "launch",
+             "rawOutput": {"childSessionId": child}},
+            {"sessionUpdate": "tool_call_update", "toolCallId": "launch", "status": "completed",
+             "rawOutput": {"output": "Three attempts."}},
+        ]
+        sess["history"].extend(updates)
+        save_state()
+        for update in updates:
+            notify(session_id, update)
+        send({"jsonrpc": "2.0", "id": req_id, "result": {"stopReason": "end_turn"}})
+        return
+
+    if text == "/plan":
+        sess["mode"] = "plan"
+        notify(session_id, {"sessionUpdate": "current_mode_update", "currentModeId": "plan"})
+        notify(session_id, {"sessionUpdate": "config_option_update",
+                            "configOptions": [{"id": "thought_level", "currentValue": "medium"}]})
+        sess["effort"] = "medium"
 
     if "ask-me" in text:
         q_input = {
@@ -304,6 +392,9 @@ def run_prompt(req_id, session_id, blocks):
         })
         ev.wait(timeout=10)
         outcome = box.get("result", {}).get("outcome", {})
+        if outcome.get("outcome") == "cancelled":
+            send({"jsonrpc": "2.0", "id": req_id, "result": {"stopReason": "cancelled"}})
+            return
         reply = f"permission:{outcome.get('optionId', outcome.get('outcome', 'unknown'))}"
     else:
         thought = {"sessionUpdate": "agent_thought_chunk", "content": {"type": "text", "text": "Checking files."}}
@@ -370,21 +461,29 @@ def run_prompt(req_id, session_id, blocks):
                 "output": "Created At: 2026-11-22T01:00:00Z\nCompleted At: 2026-11-22T01:00:01Z\nCommand exited with code 0.\n\nCommand output:\ntest result: ok."
             },
         }
-        subagent_done = {
+        subagent_start = {
             "sessionUpdate": "tool_call",
             "toolCallId": "call-subagent",
             "name": "invoke_subagent",
             "kind": "other",
             "title": "Run invoke_subagent",
-            "status": "completed",
-            "rawInput": {
+            "status": "in_progress",
+            "args": {
                 "TypeName": "research",
                 "Role": "Codebase Researcher",
-                "Prompt": "Inspect lib.rs",
             },
+            "rawInput": {
+                "Prompt": "Inspect lib.rs",
+                "Model": "inherit",
+            },
+        }
+        subagent_done = {
+            "sessionUpdate": "tool_call_update",
+            "toolCallId": "call-subagent",
+            "status": "completed",
             "rawOutput": {"output": "Found 1 symbol"},
         }
-        updates = [thought, read_start, read_done, edit_start, edit_done, write_done, run_done, subagent_done]
+        updates = [thought, read_start, read_done, edit_start, edit_done, write_done, run_done, subagent_start, subagent_done]
         for u in updates:
             notify(session_id, u)
         sess["history"].extend(updates)
@@ -417,6 +516,12 @@ for raw in sys.stdin:
     params = msg.get("params") or {}
 
     if method == "initialize":
+        if os.path.exists(os.path.join(ROOT, "stall-init")):
+            open(os.path.join(ROOT, "initializing"), "w").close()
+            continue
+        if os.path.exists(os.path.join(ROOT, "fail-init")):
+            send({"jsonrpc": "2.0", "id": req_id, "error": {"code": -32001, "message": "Initialization failed"}})
+            continue
         send({
             "jsonrpc": "2.0",
             "id": req_id,
@@ -440,13 +545,7 @@ for raw in sys.stdin:
         }
         save_state()
         send({"jsonrpc": "2.0", "id": req_id, "result": session_payload(sid)})
-        notify(sid, {
-            "sessionUpdate": "available_commands_update",
-            "availableCommands": [
-                {"name": "plan", "description": "Plan before executing"},
-                {"name": "compact", "description": "Compact conversation"},
-            ],
-        })
+        commands(sid)
     elif method == "session/list":
         cwd = params.get("cwd", "")
         sessions = [
@@ -477,25 +576,41 @@ for raw in sys.stdin:
             save_state()
         for update in info["history"]:
             notify(sid, update)
+        if sid.startswith("child-"):
+            commands(sid)
         send({
             "jsonrpc": "2.0",
             "id": req_id,
             "result": session_payload(sid, info["model"], info["effort"], info["mode"]),
         })
+        if sid.startswith("child-"):
+            notify(sid, {"sessionUpdate": "usage_update", "used": 42, "size": 1048576})
+        else:
+            commands(sid)
     elif method == "session/close":
         state["sessions"].pop(params.get("sessionId"), None)
         save_state()
         send({"jsonrpc": "2.0", "id": req_id, "result": {}})
     elif method == "session/set_config_option":
         sid = params["sessionId"]
+        info = state["sessions"][sid]
         if params.get("configId") == "model":
-            state["sessions"][sid]["model"] = params["value"]
+            info["model"] = params["value"]
+            info["effort"] = "medium"
         elif params.get("configId") == "thought_level":
-            state["sessions"][sid]["effort"] = params["value"]
+            info["effort"] = params["value"]
+        elif params.get("configId") == "permission_mode":
+            info["mode"] = params["value"]
+        else:
+            raise AssertionError(params)
         save_state()
-        send({"jsonrpc": "2.0", "id": req_id, "result": {}})
+        config = session_payload(sid, info["model"], info["effort"], info["mode"])["configOptions"]
+        send({"jsonrpc": "2.0", "id": req_id, "result": {"configOptions": config}})
     elif method == "session/set_mode":
         sid = params["sessionId"]
+        if params["modeId"] not in ("default", "plan") or state["sessions"][sid]["cwd"].endswith("config-only"):
+            send({"jsonrpc": "2.0", "id": req_id, "error": {"code": -32602, "message": "Invalid mode"}})
+            continue
         state["sessions"][sid]["mode"] = params["modeId"]
         save_state()
         send({"jsonrpc": "2.0", "id": req_id, "result": {}})
@@ -504,6 +619,13 @@ for raw in sys.stdin:
         blocks = params.get("prompt", [])
         threading.Thread(target=run_prompt, args=(req_id, sid, blocks), daemon=True).start()
     elif method == "session/cancel":
-        pass
+        pending = held.pop(params["sessionId"], None)
+        if pending is not None:
+            send({"jsonrpc": "2.0", "id": pending, "result": {"stopReason": "cancelled"}})
     elif req_id is not None:
         send({"jsonrpc": "2.0", "id": req_id, "error": {"code": -32601, "message": f"Unknown method {method}"}})
+
+with open(os.path.join(ROOT, "eof"), "a", encoding="utf-8") as f:
+    f.write("closed\n")
+if os.path.exists(os.path.join(ROOT, "stall-exit")):
+    time.sleep(30)

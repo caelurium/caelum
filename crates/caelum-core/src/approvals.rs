@@ -114,11 +114,18 @@ impl ApprovalBroker {
 
     /// A disconnected client cannot answer requests replayed to its successor.
     pub(crate) fn dismiss_project(&self, provider: &str, project: &str) {
+        self.clear(provider, project, None);
+    }
+
+    pub(crate) fn clear(&self, provider: &str, project: &str, session: Option<&str>) {
         let mut state = self.lock();
         if let BrokerState::Open(open) = &mut *state {
             let before = open.pending.len();
-            open.pending
-                .retain(|(p, path, _), _| p != provider || path != project);
+            open.pending.retain(|(p, path, _), pending| {
+                p != provider
+                    || path != project
+                    || session.is_some_and(|id| pending.request.session_id.as_deref() != Some(id))
+            });
             if open.pending.len() != before {
                 Self::publish(open);
             }

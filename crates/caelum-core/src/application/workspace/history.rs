@@ -113,9 +113,14 @@ impl Session {
 
 impl Workspace {
     pub fn refresh(&mut self, index: usize) {
-        let awaiting_antigravity_question = self.sessions[index].scope.provider
-            == Provider::Antigravity
-            && self.has_question(&self.sessions[index]);
+        // agy session/load replaces the live prompt and dismisses its questions.
+        let session = &self.sessions[index];
+        if session.scope.provider == Provider::Antigravity
+            && (self.has_question(session)
+                || (session.working() && session.loaded() && !session.disconnected))
+        {
+            return;
+        }
         let session = &mut self.sessions[index];
         if !session.scope.provider_available()
             || session.detached()
@@ -125,7 +130,6 @@ impl Workspace {
             || session.relocation.pending()
             || session.rewinding()
             || session.forgotten()
-            || awaiting_antigravity_question
         {
             return;
         }

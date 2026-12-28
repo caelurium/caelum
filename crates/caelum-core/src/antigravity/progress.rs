@@ -163,6 +163,10 @@ impl SessionProgressTracker {
                 if super::questions::is_ask_question(update) {
                     return None;
                 }
+                // An output-only delta carries no status transition.
+                if kind == "tool_call_update" && !update["status"].is_string() {
+                    return None;
+                }
                 let tool = update["toolCallId"].as_str().filter(|s| !s.is_empty())?;
                 let active = is_tool_update_active(kind, update["status"].as_str());
                 let phase = self.sessions.entry(session_id.to_owned()).or_default();
@@ -248,16 +252,6 @@ impl SessionProgressTracker {
             stop_reason: "cancelled".into(),
             error: None,
         })
-    }
-
-    pub(super) fn on_replayed_history(&mut self, session_id: &str, active_tools: Vec<String>) {
-        let Some(tools) = ActiveTools::from_set(active_tools.into_iter().collect()) else {
-            return;
-        };
-        let phase = self.sessions.entry(session_id.to_owned()).or_default();
-        if matches!(phase, Phase::Idle) {
-            *phase = Phase::Background(tools);
-        }
     }
 
     pub(super) fn on_disconnected(&mut self) -> Vec<ProgressEffect> {

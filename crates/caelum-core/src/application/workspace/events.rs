@@ -1,4 +1,8 @@
-use super::{subagents::End, submission::QuestionWait, Pending, Workspace};
+use super::{
+    subagents::End,
+    submission::{QuestionWait, Submission},
+    Pending, Workspace,
+};
 use crate::application::{Command, Event, Notification, Provider, Scope, SessionKey, Task};
 use serde_json::Value;
 
@@ -301,7 +305,7 @@ impl Workspace {
                 && matches!(*state, "succeeded" | "failed" | "interrupted")
         });
         let mut completed = Vec::new();
-        let mut cleared_inboxes = Vec::new();
+        let mut advance = Vec::new();
         let mut shells_completed = Vec::new();
         let mut focus_updates = Vec::new();
         let mut records = Vec::new();
@@ -322,6 +326,11 @@ impl Workspace {
                 }
                 session.focus.cancel_live();
                 session.usage = Default::default();
+                session.acp_commands = None;
+                if matches!(session.submission, Submission::AwaitingAcpStop) {
+                    session.submission = Submission::Idle;
+                    session.cancel_priority();
+                }
                 session.question_wait = None;
                 session.interrupt_side_question("Provider disconnected.");
                 let first_disconnect = !session.disconnected;
@@ -354,6 +363,25 @@ impl Workspace {
             }
             if id.is_none() || session.remote_id.as_deref() != id {
                 continue;
+            }
+            if provider == Provider::Antigravity {
+                match method {
+                    "available_commands_update" => {
+                        session.acp_commands =
+                            Some(crate::antigravity::protocol::parse_available_commands(data));
+                        continue;
+                    }
+                    "config_option_update" | "current_mode_update" => {
+                        if !session.options_dirty {
+                            crate::antigravity::protocol::update_options(
+                                &mut session.options,
+                                data,
+                            );
+                        }
+                        continue;
+                    }
+                    _ => {}
+                }
             }
             if session.external == Some(super::ExternalSession::Connecting) {
                 if session.loading() {
@@ -390,6 +418,17 @@ impl Workspace {
             }
             let was_working = session.working();
             let replacing_turn = session.stopping() && session.priority.is_some();
+            if method == "antigravity/turnCompleted" {
+                if data["stopReason"] == "disconnected" {
+                    session.cancel_priority();
+                }
+                if matches!(session.submission, Submission::AwaitingAcpStop) {
+                    session.submission = Submission::Idle;
+                    if session.priority.is_some() {
+                        advance.push(index);
+                    }
+                }
+            }
             let activity = session.conversation.activity;
             if method.starts_with("session.inbox.") {
                 let had_items = !session.inbox.items.is_empty();
@@ -405,7 +444,7 @@ impl Workspace {
                     && session.inbox.items.is_empty()
                     && !session.queue.is_empty()
                 {
-                    cleared_inboxes.push(index);
+                    advance.push(index);
                 }
             }
             if method == "session.shell.started" {
@@ -616,8 +655,8 @@ impl Workspace {
         if let Some(parent) = codex_parent {
             self.reconcile_codex_children(parent);
         }
-        // Remote cancellation has no local request completion to advance the queue.
-        for index in cleared_inboxes {
+        // Cancellation can finish after the local request has already completed.
+        for index in advance {
             self.advance_queue(index);
         }
         // A parent can be open even if the child has never been selected.

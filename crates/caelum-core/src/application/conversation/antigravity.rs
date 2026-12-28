@@ -27,6 +27,9 @@ pub(super) fn history_entries(data: &[Value]) -> Vec<Entry> {
                         !matches!(status.as_str(), "pending" | "in_progress" | "running");
                     let mut entry = Entry::new(id, EntryKind::Tool, String::new(), complete);
                     entry.name = item["name"].as_str().unwrap_or("tool").to_owned();
+                    if entry.name == "subagent" {
+                        entry.set_background();
+                    }
                     entry.input = item["input"].as_str().unwrap_or_default().to_owned();
                     entry.output = item["output"].as_str().unwrap_or_default().to_owned();
                     entry.error = item["error"].as_str().unwrap_or_default().to_owned();
@@ -90,6 +93,14 @@ pub(super) fn apply_event(conversation: &mut Conversation, method: &str, data: &
             conversation.set_working(true);
         }
         "antigravity/turnCompleted" => {
+            // A cancelled/disconnected launch can be missing its last tool
+            // update. Settling a pending entry alone would still look running.
+            for entry in &mut conversation.entries {
+                if entry.previous_thread.is_none() && entry.name == "subagent" && !entry.complete()
+                {
+                    entry.set_progress(true, "interrupted");
+                }
+            }
             if let Some(error) = data["error"].as_str().filter(|e| !e.is_empty()) {
                 let id = format!("acp-error-{}", conversation.entries.len() + 1);
                 let mut entry = Entry::new(id, EntryKind::Status, error.to_owned(), true);
@@ -132,28 +143,43 @@ pub(super) fn apply_event(conversation: &mut Conversation, method: &str, data: &
                 return;
             };
             let id = format!("acp-tool-{tool_id}");
-            let mut raw = conversation
+            let previous = conversation
                 .entries
                 .iter()
-                .find(|e| e.id == id)
+                .rfind(|e| e.previous_thread.is_none() && e.id == id);
+            let mut raw = previous
                 .and_then(|e| e.metadata.get("acp"))
                 .cloned()
                 .unwrap_or_else(|| json!({}));
+            // A late output-only update must not resurrect a launch interrupted
+            // by cancellation or by losing the previous ACP connection.
+            if let Some(entry) = previous.filter(|e| e.complete()) {
+                raw["status"] = json!(entry.status());
+            }
             crate::antigravity::tools::merge_raw_tool(&mut raw, data);
             let project_path = data["_projectPath"].as_str().map(Path::new);
-            let normalized = crate::antigravity::tools::normalize_tool(&raw, project_path);
+            let normalized = crate::antigravity::tools::normalize_tool(
+                &raw,
+                project_path,
+                data["sessionId"].as_str(),
+            );
             let complete = !matches!(
                 normalized.status.as_str(),
                 "pending" | "in_progress" | "running"
             );
             let mut entry = Entry::new(id, EntryKind::Tool, String::new(), complete);
             entry.name = normalized.name;
+            if entry.name == "subagent" {
+                entry.set_background();
+            }
             entry.input = normalized.input;
             entry.output = normalized.output;
             entry.error = normalized.error;
             entry.set_progress(complete, normalized.status);
             entry.metadata = normalized.metadata;
-            conversation.set_working(true);
+            if !complete {
+                conversation.set_working(true);
+            }
             conversation.put(entry);
         }
         "plan" => {

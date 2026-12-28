@@ -86,7 +86,7 @@ impl Provider {
     pub const ALL: [Self; 3] = [Self::Codex, Self::OpenCode, Self::Antigravity];
 
     pub fn supports_skills(self) -> bool {
-        matches!(self, Self::Codex | Self::OpenCode)
+        matches!(self, Self::Codex | Self::OpenCode | Self::Antigravity)
     }
 
     pub fn for_project(project: Option<&str>) -> &'static [Self] {

@@ -41,14 +41,49 @@ impl super::Session {
 }
 
 impl Workspace {
+    pub fn commands_for(
+        &self,
+        index: usize,
+    ) -> impl Iterator<Item = &caelum_protocol::OpenCodeCommandInfo> {
+        let session = &self.sessions[index];
+        session
+            .acp_commands
+            .as_ref()
+            .or_else(|| self.provider_commands.get(&session.scope))
+            .into_iter()
+            .flatten()
+            .filter(move |command| {
+                // On an empty conversation agy can treat /compact as a literal prompt.
+                command.name != "compact"
+                    || session.scope.provider != Provider::Antigravity
+                    || (session.remote_id.is_some()
+                        && session.conversation.entries.iter().any(|entry| {
+                            entry.previous_thread.is_none()
+                                && entry.kind() == crate::application::EntryKind::User
+                        }))
+            })
+    }
+
+    pub(super) fn require_command(&self, index: usize, name: &str) -> Result<(), String> {
+        let scope = &self.sessions[index].scope;
+        if self.commands_for(index).any(|c| c.name == name) {
+            Ok(())
+        } else if self
+            .pending
+            .values()
+            .any(|p| matches!(p, Pending::Commands(s) if s == scope))
+        {
+            Err("Commands are loading. Try again when discovery finishes.".into())
+        } else {
+            Err(format!("Unknown command /{name}"))
+        }
+    }
+
     pub fn supports_compaction(&self, index: usize) -> bool {
         self.sessions.get(index).is_some_and(|s| {
             s.remote_id.is_some()
                 && (s.scope.provider == Provider::Codex
-                    || self
-                        .provider_commands
-                        .get(&s.scope)
-                        .is_some_and(|commands| commands.iter().any(|c| c.name == "compact")))
+                    || self.commands_for(index).any(|c| c.name == "compact"))
         })
     }
 
@@ -56,10 +91,12 @@ impl Workspace {
         if !self.supports_compaction(index) {
             return false;
         }
-        if self.sessions[index].scope.provider == Provider::Codex {
-            return self.run_codex_command(index, CodexCommand::Compact, None);
+        match self.sessions[index].scope.provider {
+            Provider::Codex => self.run_codex_command(index, CodexCommand::Compact, None),
+            // The context menu action is independent of the draft and attachments.
+            Provider::Antigravity => self.send_raw(index, "/compact".into()),
+            Provider::OpenCode => self.send(index, "/compact".into()),
         }
-        self.send(index, "/compact".into())
     }
 
     pub(super) fn run_codex_command(
