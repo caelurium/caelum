@@ -167,16 +167,11 @@ pub(super) fn status_with(
                 .take_while(|l| l.speaker != Speaker::You)
             {
                 if l.speaker == Speaker::Tool(ToolState::Running) {
-                    if let Some(detail) = &l.tool_detail {
-                        let verb = match l.text.to_ascii_lowercase().as_str() {
-                            "read" => "Reading",
-                            "edit" => "Editing",
-                            "write" => "Writing",
-                            _ => "Running",
-                        };
-                        return Status::new(Busy, format!("{verb} {detail}…"));
-                    }
-                    return Status::new(Busy, format!("Using {}…", l.text));
+                    let action = caelum_core::application::presentation::tool_action(
+                        &l.text,
+                        l.tool_detail.as_deref(),
+                    );
+                    return Status::new(Busy, format!("{}…", action.trim_end_matches('…')));
                 }
                 if l.speaker.is_assistant() && l.partial {
                     return Status::new(Busy, "Responding…");

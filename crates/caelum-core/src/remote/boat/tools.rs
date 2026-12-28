@@ -4,6 +4,7 @@ use super::{
     harness::valid_id,
     Boat,
 };
+use crate::application::presentation::{fetch_url, is_web_fetch, Fetch};
 use crate::remote::{MachineId, ToolCall, ToolOutput, ToolSource, ToolState};
 use boat_sdk::agents::{EventOrder, EventQuery};
 use serde_json::Value;
@@ -98,6 +99,16 @@ impl<'a> Call<'a> {
                 clipped |= append(&mut command, s, MAX_COMMAND);
             }
         }
+        let fetch = self
+            .input
+            .filter(|_| is_web_fetch(self.name))
+            .filter(|input| {
+                // A partial URL must never become a copy target.
+                let oversized = fetch_url(input).is_some_and(|url| url.len() > MAX_OUTPUT);
+                clipped |= oversized;
+                !oversized
+            })
+            .and_then(Fetch::from_input);
         let mut output = String::new();
         let visible = |text: &str| {
             self.state != ToolState::Failed
@@ -139,6 +150,7 @@ impl<'a> Call<'a> {
         }
         ToolOutput {
             command,
+            fetch,
             output,
             clipped,
             state: self.state,

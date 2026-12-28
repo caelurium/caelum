@@ -608,7 +608,11 @@ fn opencode_message(message: &Value) -> Vec<Entry> {
                                 "completed" | "success" | "error" | "failed"
                             ),
                         );
-                        entry.name = display(&part["name"]);
+                        entry.name = part["name"]
+                            .as_str()
+                            .or(part["tool"].as_str())
+                            .unwrap_or_default()
+                            .into();
                         let status = if !state["error"].is_null() {
                             "failed"
                         } else {
@@ -635,7 +639,11 @@ fn opencode_message(message: &Value) -> Vec<Entry> {
                         }
                         entry.input = display(&state["input"]);
                         entry.media = super::presentation::media(&state["content"]);
-                        entry.output = text_content(&state["content"]);
+                        entry.output = text_content(if state["content"].is_null() {
+                            &state["output"]
+                        } else {
+                            &state["content"]
+                        });
                         subagents::tool(&mut entry);
                         Some(entry)
                     } else {

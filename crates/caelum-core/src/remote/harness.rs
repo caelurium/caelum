@@ -198,7 +198,7 @@ pub struct Line {
     pub attachments: Vec<crate::application::Attachment>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub key: Option<String>,
-    /// A checkout-relative file or executable name, never the command arguments or result body.
+    /// A compact tool target, never the full invocation or result body.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tool_detail: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

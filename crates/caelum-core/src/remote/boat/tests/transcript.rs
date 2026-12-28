@@ -143,6 +143,40 @@ async fn opening_a_saved_call_reads_only_its_event_and_bounds_text_without_persi
 }
 
 #[tokio::test]
+async fn a_fetch_saves_only_the_compact_target_and_loads_the_exact_url_on_demand() {
+    let (server, boat) = fixture().await;
+    let target = agent_target();
+    let url = "https://example.org/docs/?token=private#part";
+    let event = json!({"type":"response","id":"reply","taskId":"p","data":{"tools":[{
+        "use":{"name":"WebFetch","input":{"url":url,"format":"markdown"}},
+        "result":{"content":"# Private response"}
+    }]}});
+    let lines = events::lines(
+        serde_json::from_value(json!([event])).unwrap(),
+        &run(),
+        None,
+        None,
+    );
+    assert_eq!(lines[0].tool_detail.as_deref(), Some("example.org/docs"));
+    assert!(!serde_json::to_string(&lines).unwrap().contains("private"));
+    Mock::given(method("GET"))
+        .and(path("/sandboxes/vm-1/events"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_json(json!({"ok":true,"type":"events","id":"vm-1","events":[event]})),
+        )
+        .expect(1)
+        .mount(&server)
+        .await;
+    let source = lines[0].tool_source.as_ref().unwrap();
+    let result = boat.tool_output(&target.machine, source).await.unwrap();
+    let fetch = result.fetch.unwrap();
+    assert_eq!(fetch.url, url);
+    assert!(fetch.markdown);
+    assert_eq!(result.output, "# Private response");
+}
+
+#[tokio::test]
 async fn a_call_without_an_id_requires_its_named_slot_and_displays_command_streams() {
     let (server, boat) = fixture().await;
     let target = agent_target();

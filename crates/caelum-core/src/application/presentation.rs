@@ -8,6 +8,8 @@ mod activity;
 mod codex_tests;
 mod entry;
 mod excerpt;
+#[cfg(test)]
+mod fetch_tests;
 mod overlap;
 mod progress;
 #[cfg(test)]
@@ -22,8 +24,8 @@ pub(in crate::application) use excerpt::message_head;
 pub use excerpt::{excerpt, latest_assistant_message, latest_message};
 pub use overlap::{EditOverlap, EditOverlaps};
 pub use progress::TurnPreview;
-pub use tool_hint::{command_action, running_step, tool_action};
-pub(crate) use tool_hint::{tool_detail, tool_diagnostic};
+pub use tool_hint::{command_action, is_web_fetch, running_step, tool_action, Fetch};
+pub(crate) use tool_hint::{fetch_url, tool_detail, tool_diagnostic};
 pub use turn_context::{completed_at, relative, steering, turn_prompt, turn_start};
 pub use turn_summary::{
     managed_turn_files, turn_files, turn_summary, TurnCheck, TurnFile, TurnSummary,
@@ -295,6 +297,7 @@ pub struct Tool {
     pub summary: String,
     /// Full, sanitized command when the heading only shows a short invocation.
     pub command: Option<String>,
+    pub fetch: Option<Fetch>,
     pub failed_exit: Option<i64>,
     pub paths: Vec<String>,
     pub patch: String,
@@ -323,6 +326,7 @@ pub(super) fn tool_label(entry: &Entry) -> &str {
             "fileChange" | "apply_patch" | "edit" | "patch" | "write" => "Patch",
             "read" | "read_file" | "imageView" => "Read",
             "grep" | "glob" | "search" | "webSearch" | "websearch" => "Search",
+            name if is_web_fetch(name) => "Fetch",
             "mcpToolCall" => "MCP",
             "plan" => "Plan",
             "" => "Tool",
@@ -349,31 +353,17 @@ impl Tool {
                 _ => {}
             }
         }
+        let details = tool_hint::details(entry, &name, &input);
         let mut paths = Vec::new();
         if action && name == "Read" {
             collect_paths(&entry.metadata["commandActions"], &mut paths);
         } else if entry.name == "imageView" && !entry.input.is_empty() {
             paths.push(entry.input.clone());
-        } else {
+        } else if name != "Fetch" {
             collect_paths(&input, &mut paths);
         }
         paths.sort();
         paths.dedup();
-        let mut details = Vec::new();
-        if let Some(cwd) = input["cwd"]
-            .as_str()
-            .or(entry.metadata["cwd"].as_str())
-            .or(input["workdir"].as_str())
-        {
-            details.push(cwd.into());
-        }
-        if entry.background() || input["background"] == true || entry.metadata["background"] == true
-        {
-            details.push("Background".into());
-        }
-        if let Some(signal) = entry.metadata["signal"].as_str() {
-            details.push(signal.into());
-        }
         let elapsed = entry_duration(entry).or_else(|| {
             entry
                 .started_at
@@ -386,13 +376,6 @@ impl Tool {
         } else {
             String::new()
         };
-        if name == "Read" {
-            for (key, label) in [("offset", "From"), ("limit", "Limit")] {
-                if let Some(n) = input[key].as_u64() {
-                    details.push(format!("{label} {n}"));
-                }
-            }
-        }
         let (summary, command) = if action {
             tool_hint::action_heading(entry)
         } else {
@@ -401,6 +384,11 @@ impl Tool {
                 trim_tool_input(&mut input, &name, &patch, &summary);
             }
             tool_hint::heading(&name, summary)
+        };
+        let fetch = if name == "Fetch" {
+            Fetch::from_input(&input.take())
+        } else {
+            None
         };
         let input = match input {
             Value::Null => String::new(),
@@ -423,6 +411,7 @@ impl Tool {
             name,
             summary,
             command,
+            fetch,
             failed_exit: entry::failed_exit(entry),
             paths,
             patch,

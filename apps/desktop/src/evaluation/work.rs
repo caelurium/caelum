@@ -99,6 +99,19 @@ pub(super) fn fold(s: &mut Workspace, name: &str) {
     session.remote_id = Some("ses_work_fold".into());
     session.conversation = Default::default();
     let messages = match name {
+        "work-fold-fetch" => vec![
+            json!({"id":"prompt","type":"user","text":"Check Tokio’s timer docs against our retry loop.","time":{"created":start}}),
+            json!({"id":"work","type":"assistant","time":{"created":start+1000},"content":[
+                {"id":"read","type":"tool","name":"read","state":{"status":"completed","input":{"filePath":"src/retry.rs"},"time":{"start":start+1000,"end":start+1200}}},
+                {"id":"guide","type":"tool","name":"web_fetch","state":{"status":"error","input":{"url":"https://tokio.rs/tokio/tutorial/timers/"},"error":"Page not found","metadata":{"statusCode":404},"time":{"start":start+1200,"end":start+1500}}},
+                {"id":"docs","type":"tool","name":"webfetch","state":{
+                    "status":"completed","metadata":{"statusCode":200},"time":{"start":start+1500,"end":start+1900},
+                    "input":{"url":"https://docs.rs/tokio/latest/tokio/?search=tokio%3A%3Atime%3A%3Asleep&filter-crate=tokio#modules","format":"markdown"},
+                    "content":[{"type":"text","text":"## Timers\n\nUse `sleep` for a single delay. **Intervals** track a recurring schedule."}]
+                }},
+                {"id":"sleep","type":"tool","name":"webFetch","state":{"status":"running","input":{"url":"https://docs.rs/tokio/latest/tokio/time/fn.sleep.html"},"time":{"start":now.saturating_sub(2_000)}}}
+            ]}),
+        ],
         "work-fold-live" => vec![
             json!({"id":"prompt","type":"user","text":"Trace the retry timer and keep the fallback when a manual disconnect arrives.","time":{"created":0}}),
             json!({"id":"work","type":"assistant","time":{"created":1000},"content":[
@@ -149,7 +162,7 @@ pub(super) fn fold(s: &mut Workspace, name: &str) {
         run.metadata["exit"] = 1.into();
         run.output = "test result: FAILED. 17 passed; 1 failed".into();
     }
-    if name == "work-fold-live" {
+    if matches!(name, "work-fold-live" | "work-fold-fetch") {
         session.conversation.set_working(true);
     }
     if name == "work-fold-expanded" {

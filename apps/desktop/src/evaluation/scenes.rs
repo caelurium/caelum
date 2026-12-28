@@ -138,6 +138,9 @@ pub(crate) const SCENES: &[Scene] = &[
     ("steering", |s| turns::steering(s)),
     ("work-fold", |s| super::work::fold(s, "work-fold")),
     ("work-fold-codex", super::work::codex),
+    ("work-fold-fetch", |s| {
+        super::work::fold(s, "work-fold-fetch")
+    }),
     ("work-fold-expanded", |s| {
         super::work::fold(s, "work-fold-expanded")
     }),

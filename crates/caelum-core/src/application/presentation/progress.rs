@@ -18,6 +18,7 @@ fn live_tool(entry: &Entry, root: &str) -> Option<String> {
     let input = tool_hint::preview_input(entry);
     if let Some(description) = input
         .as_ref()
+        .filter(|_| !tool_hint::is_web_fetch(&entry.name))
         .and_then(|v| v["description"].as_str())
         .and_then(message_excerpt)
     {

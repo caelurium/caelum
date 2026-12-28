@@ -45,6 +45,7 @@ pub(super) fn open(l: &mut Live, id: &str) {
         req,
         Ok(Reply::Remote(Outcome::ToolOutput(ToolOutput {
             command: "cargo test health_check".into(),
+            fetch: None,
             output: "test routes::health_check ... ok\n\n1 passed; 0 failed".into(),
             state: ToolState::Complete,
             clipped: false,

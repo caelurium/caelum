@@ -84,6 +84,7 @@ fn tool_read(rt: &mut Runtime<Workspace>) -> u64 {
 fn result(text: &str) -> Outcome {
     Outcome::ToolOutput(ToolOutput {
         command: "cargo test".into(),
+        fetch: None,
         output: text.into(),
         state: ToolState::Complete,
         clipped: false,
@@ -94,6 +95,28 @@ fn has(rt: &Runtime<Workspace>, text: &str) -> bool {
     rt.elements()
         .iter()
         .any(|e| !e.exiting && e.text.as_deref().is_some_and(|s| s.contains(text)))
+}
+
+#[test]
+fn vm_fetch_uses_the_same_live_target_in_the_transcript_and_composer() {
+    let mut rt = design_runtime("", (800., 620.));
+    rt.update(|s, _| {
+        crate::remote::scene(s, "remote-working");
+        let line = thread(s).lines.last_mut().unwrap();
+        line.text = "fetch_url".into();
+        line.tool_detail = Some("docs.rs/tokio".into());
+    });
+    advance(&mut rt, 0.3);
+    assert_eq!(
+        element(&rt, "remote-turn-status").label.as_deref(),
+        Some("Fetching docs.rs/tokio…")
+    );
+    assert!(has(&rt, "docs.rs/tokio") && !has(&rt, "fetch_url"));
+    assert!(
+        rt.elements()
+            .iter()
+            .any(|e| e.text.as_deref() == Some("Fetching"))
+    );
 }
 
 #[test]
