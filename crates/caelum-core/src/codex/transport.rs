@@ -112,8 +112,7 @@ impl CodexConnection {
         }
 
         match receiver.recv_timeout(timeout) {
-            Ok(Ok(result)) => Ok(result),
-            Ok(Err(message)) => Err(CodexError::Rpc(message)),
+            Ok(result) => result,
             Err(mpsc::RecvTimeoutError::Timeout) => {
                 self.pending
                     .lock()
@@ -155,7 +154,7 @@ impl CodexConnection {
                 self.observe_thread(project, subscribers, &id, result);
             }
         }
-        let _ = request.reply.send(response);
+        let _ = request.reply.send(response.map_err(CodexError::Rpc));
     }
 
     // A resume has no turn/started. Apply metadata and the newest history page in
@@ -260,6 +259,7 @@ pub(super) fn spawn_reader(reader: Messages, context: ReaderContext) -> thread::
         let project_path = project.path().to_owned();
         let writer = &connection.writer;
         let alive = &connection.alive;
+        let mut transport_error = None;
         for message in reader {
             if !alive.load(Ordering::Acquire) {
                 break;
@@ -267,15 +267,17 @@ pub(super) fn spawn_reader(reader: Messages, context: ReaderContext) -> thread::
             let line = match message {
                 Ok(line) => line,
                 Err(error) => {
+                    let message = error.to_string();
                     publish_event(
                         &subscribers,
                         codex_event(
                             &project_path,
                             "codex/transportError",
-                            json!({ "message": error.to_string() }),
+                            json!({ "message": message }),
                             None,
                         ),
                     );
+                    transport_error = Some(message);
                     break;
                 }
             };
@@ -407,11 +409,15 @@ pub(super) fn spawn_reader(reader: Messages, context: ReaderContext) -> thread::
             approvals.dismiss_project(PROVIDER_NAME, &project_path.to_string_lossy());
         }
         let disconnected = alive.swap(false, Ordering::AcqRel);
-        connection
-            .pending
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
-            .clear();
+        let pending =
+            std::mem::take(&mut *connection.pending.lock().unwrap_or_else(|p| p.into_inner()));
+        for request in pending.into_values() {
+            let error = match &transport_error {
+                Some(message) => CodexError::Transport(message.clone()),
+                None => CodexError::ConnectionClosed,
+            };
+            let _ = request.reply.send(Err(error));
+        }
         if disconnected || project.is_remote() {
             publish_event(
                 &subscribers,

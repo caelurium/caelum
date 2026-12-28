@@ -15,7 +15,11 @@ use tokio::{
     sync::{mpsc, watch},
 };
 use tokio_tungstenite::{
-    tungstenite::{client::IntoClientRequest, Message},
+    tungstenite::{
+        client::IntoClientRequest,
+        protocol::{frame::coding::CloseCode, WebSocketConfig},
+        Message,
+    },
     MaybeTlsStream, WebSocketStream,
 };
 
@@ -62,19 +66,15 @@ fn connect(
     } else {
         "VM"
     };
+    // A full thread/turns/list page can contain the entire output of a long session.
+    let config = WebSocketConfig::default()
+        .max_message_size(None)
+        .max_frame_size(None);
     let (mut ws, _) = io
         .block_on(async {
             tokio::time::timeout(
                 std::time::Duration::from_secs(10),
-                tokio_tungstenite::connect_async_with_config(
-                    request,
-                    Some(
-                        tokio_tungstenite::tungstenite::protocol::WebSocketConfig::default()
-                            .max_message_size(Some(32 * 1024 * 1024))
-                            .max_frame_size(Some(32 * 1024 * 1024)),
-                    ),
-                    true,
-                ),
+                tokio_tungstenite::connect_async_with_config(request, Some(config), true),
             )
             .await
         })
@@ -138,10 +138,12 @@ async fn pump(
                     return Some("Codex WebSocket closed while replying to ping.".into());
                 },
                 Some(Ok(Message::Pong(_))) => {},
-                Some(Ok(Message::Close(frame))) => return Some(format!("Codex WebSocket closed: {frame:?}")),
+                Some(Ok(Message::Close(Some(frame)))) if frame.code != CloseCode::Normal => {
+                    return Some(format!("Codex WebSocket closed: {frame}"));
+                }
+                Some(Ok(Message::Close(_))) | None => return None,
                 Some(Ok(_)) => return Some("Codex WebSocket received an unsupported frame.".into()),
                 Some(Err(error)) => return Some(format!("Codex WebSocket read failed: {error}")),
-                None => return Some("Codex WebSocket closed.".into()),
             },
         }
     }
