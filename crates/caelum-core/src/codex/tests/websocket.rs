@@ -4,7 +4,13 @@ use futures_util::{SinkExt, StreamExt};
 use serde_json::json;
 use std::{net::SocketAddr, time::Duration};
 use tokio::{net::TcpListener, sync::oneshot};
-use tokio_tungstenite::{accept_async, tungstenite::Message};
+use tokio_tungstenite::{
+    accept_async,
+    tungstenite::{
+        protocol::{frame::coding::CloseCode, CloseFrame},
+        Message,
+    },
+};
 
 async fn listener() -> (TcpListener, String) {
     let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
@@ -41,7 +47,13 @@ async fn websocket_reader_backpressures_bursts_and_accepts_an_18_mib_frame() {
             .send(Message::Text("x".repeat(18 * 1024 * 1024).into()))
             .await
             .unwrap();
-        socket.send(Message::Close(None)).await.unwrap();
+        socket
+            .send(Message::Close(Some(CloseFrame {
+                code: CloseCode::Error,
+                reason: "server failure".into(),
+            })))
+            .await
+            .unwrap();
     });
     let (_writer, mut messages) = open(url).await;
     let result = tokio::task::spawn_blocking(move || {
@@ -57,7 +69,7 @@ async fn websocket_reader_backpressures_bursts_and_accepts_an_18_mib_frame() {
     .unwrap();
     server.await.unwrap();
     assert_eq!(result.0, 18 * 1024 * 1024);
-    assert!(result.1.contains("closed"));
+    assert!(result.1.contains("server failure"));
 }
 
 #[tokio::test]

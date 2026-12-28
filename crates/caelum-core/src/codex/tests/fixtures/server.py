@@ -93,8 +93,14 @@ class Client(BaseHTTPRequestHandler):
 
     def send(self, message):
         data = json.dumps(message).encode()
-        self.wfile.write(b'\x81' + (bytes([len(data)]) if len(data) < 126 else
-                         b'\x7e' + struct.pack('!H', len(data))) + data)
+        size = len(data)
+        if size < 126:
+            length = bytes([size])
+        elif size <= 0xffff:
+            length = b'\x7e' + struct.pack('!H', size)
+        else:
+            length = b'\x7f' + struct.pack('!Q', size)
+        self.wfile.write(b'\x81' + length + data)
 
     def event(self, method, **params):
         self.send({'method': method, 'params': params})
@@ -129,6 +135,12 @@ class Client(BaseHTTPRequestHandler):
                 (root / 'reject-next-initialize').unlink()
                 return error('temporary initialization failure')
             reply(userAgent='caelum/' + version + ' (test)')
+        elif method == 'test/wait':
+            self.event('test/waiting')
+        elif method == 'test/invalidFrame':
+            self.wfile.write(b'\x81\x01\xff')  # Invalid UTF-8 in a text frame.
+        elif method == 'test/close':
+            self.wfile.write(b'\x88\x02' + struct.pack('!H', 1000))
         elif method == 'account/rateLimits/read':
             reply(rateLimits={'primary': {'usedPercent': 35, 'windowDurationMins': 300, 'resetsAt': 1800000000}})
         elif method == 'thread/loaded/list':
@@ -264,6 +276,10 @@ class Client(BaseHTTPRequestHandler):
             elif params.get('cursor'):
                 assert params['cursor'] == 'older-cursor'
                 reply(data=[{'id': 'turn-old', 'items': [{'id': 'old-user', 'type': 'userMessage', 'content': [{'type': 'text', 'text': 'Oldest'}]}]}], nextCursor=None)
+            elif (cwd / 'large-history').exists():
+                assert params['itemsView'] == 'full'
+                item = {'id': 'answer', 'type': 'agentMessage', 'text': 'x' * (33 * 1024 * 1024)}
+                reply(data=[{'id': 'large', 'items': [item]}], nextCursor=None)
             elif tid in active_turns:
                 reply(data=[active_turns[tid]], nextCursor=None)
                 if tid in self.subscriptions and (cwd / 'finish-turn').exists():
