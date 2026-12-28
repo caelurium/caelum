@@ -123,13 +123,12 @@ pub(crate) fn markdown(
     let copy = crate::copy_feedback::CodeCopy::new(s, owner);
     let diff = copy.clone();
     let diff_kit = k.clone();
-    let doc = Markdown::new(source)
-        .scroll_wide(true)
-        .diff_frame(move |raw, frame| {
-            let action = diff.button(&diff_kit, "diff", frame.index, frame.source, "Copy code");
-            crate::ui::markdown::frame(&diff_kit, Some("diff"), action, raw)
-        });
+    let doc = crate::ui::markdown::document(source).diff_frame(move |raw, frame| {
+        let action = diff.button(&diff_kit, "diff", frame.index, frame.source, "Copy code");
+        crate::ui::markdown::frame(&diff_kit, Some("diff"), action, raw)
+    });
     let kit = k.clone();
+    // Rune returns ready equations before code_frame; only their source fallback needs a card.
     doc.code_frame(move |raw, frame| {
         if let Some((state, plan)) = &diagrams
             && !frame.open

@@ -317,6 +317,8 @@ pub(crate) const SCENES: &[Scene] = &[
     ("models-empty", |s| scene(s, "models-empty")),
     ("usage-loading", |s| scene(s, "usage-loading")),
     ("files", |s| scene(s, "files")),
+    ("math", |s| scene(s, "math")),
+    ("vercel-math", |s| scene(s, "vercel-math")),
     ("mermaid", |s| {
         super::mermaid::scene(s, "mermaid");
     }),

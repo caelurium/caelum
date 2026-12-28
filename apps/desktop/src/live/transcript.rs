@@ -6,7 +6,7 @@ use std::{
 
 use caelum_core::application::{EntryKind, FeedSession};
 use rune::{El, ScrollSpec, TextEdit, col, icon, row, text};
-use rune_kit::{ButtonVariant, Kit};
+use rune_kit::{ButtonVariant, Kit, math};
 
 use crate::ui::Button;
 use crate::{Workspace, theme, ui};
@@ -393,7 +393,15 @@ impl Response<'_> {
                 self.reduced,
                 s.copy_feedback.code_status(s.clock),
             );
-            rune::memo(self.key, version, render)
+            if math::may_have_math(self.message) {
+                // Only invalidate this reply when one of its pending equations finishes.
+                let key = &self.key;
+                rune::memo(key, (version, math::version(key)), || {
+                    math::collect(key, render)
+                })
+            } else {
+                rune::memo(self.key, version, render)
+            }
         } else {
             render().key(self.key)
         };

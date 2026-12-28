@@ -8,6 +8,87 @@ mod relocation;
 mod scroll;
 
 #[test]
+fn completed_reply_repaints_inline_and_display_math_on_worker_wake() {
+    use caelum_core::application::{Entry, EntryKind};
+    use std::{
+        sync::{Arc, mpsc},
+        time::{Duration, Instant},
+    };
+
+    let message = r"Euler: $e^{i\pi}+1=0$. Radius: \(\sqrt{a^2+b^2}\). Cost: $12.50 in $HOME.
+
+$$a^2+b^2=c^2$$
+
+\[x^2+y^2=1\]
+
+\[
+\int_0^1 x\,dx
+\]
+
+```math
+\frac{1}{2}
+```
+
+```latex
+\sum_{k=1}^n k
+```";
+    let mut rt = design_runtime("empty", (1280., 1000.));
+    let (send, done) = mpsc::channel();
+    let wake = Arc::new(move || {
+        let _ = send.send(());
+    });
+    rt.update(|s, _| {
+        spec().setup.unwrap()(s, wake);
+        let reply = Entry::new("reply".into(), EntryKind::Assistant, message.into(), true);
+        crate::live::live_mut(s).app.sessions[0]
+            .conversation
+            .entries
+            .push(reply);
+    });
+    rt.frame(1. / 60.);
+    let deadline = Instant::now() + Duration::from_secs(15);
+    let display = [
+        "a^2+b^2=c^2",
+        "x^2+y^2=1",
+        r"\int_0^1 x\,dx",
+        r"\frac{1}{2}",
+        r"\sum_{k=1}^n k",
+    ];
+    let elements = loop {
+        done.recv_timeout(deadline.saturating_duration_since(Instant::now()))
+            .expect("math worker should wake the workspace");
+        advance(&mut rt, 0.3);
+        let elements = rt.elements();
+        if display.iter().all(|tex| {
+            elements
+                .iter()
+                .any(|e| !e.exiting && e.role == "img" && e.label.as_deref() == Some(*tex))
+        }) {
+            break elements;
+        }
+    };
+    assert!(
+        !elements
+            .iter()
+            .any(|e| !e.exiting && e.label.as_deref() == Some("Copy code"))
+    );
+    // Inline images paint over the text; the accessible name still carries the source.
+    let inline_text = message.lines().next();
+    let [left, top, width, height] = elements
+        .iter()
+        .find(|e| !e.exiting && e.role == "text" && e.accessible_name.as_deref() == inline_text)
+        .expect("original equations, price and shell variable")
+        .rect;
+    let inline = rt.instances.iter().filter(|i| {
+        let [x, y, w, h] = i.rect;
+        i.kind() == Some(rune::render::Kind::Image)
+            && (left..left + width).contains(&(x + w / 2.))
+            && (top..top + height).contains(&(y + h / 2.))
+    });
+    assert_eq!(inline.count(), 2);
+}
+
+#[test]
 fn prompts_fit_their_content_align_with_the_composer_and_copy_original_markdown() {
     let mut rt = design_runtime("messages", (1280.0, 1000.0));
     let clipboard = rune::clipboard::memory();

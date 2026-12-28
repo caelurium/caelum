@@ -4,6 +4,7 @@ use caelum_core::application::{Runtime, Store};
 use rune::Waker;
 
 pub fn setup(s: &mut Workspace, wake: Waker) {
+    s.math.set_waker(wake.clone());
     if let Some(live) = &mut s.live {
         live.diagrams = crate::diagrams::State::new(wake.clone());
         if !live.evaluation && !live.fixture {
