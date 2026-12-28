@@ -37,6 +37,7 @@ impl SshLaunch {
         let mut options = app.project_options(&self.scope);
         if model.is_some() && options.model.as_deref() != model {
             options.effort = None;
+            options.service_tier = None;
         }
         let model = model
             .or(options.model.as_deref())
@@ -71,6 +72,7 @@ impl SshLaunch {
             }
         }
         options.model = Some(choice.id.clone());
+        options.apply_model_defaults(&self.choices);
         Ok(options)
     }
 

@@ -284,7 +284,7 @@ fn focus_survives_antigravity_replay_but_not_newer_history() {
         let Reply::History(page) = page(data, false) else {
             unreachable!()
         };
-        let reply = Reply::Resumed(summary(scope.clone(), "one"), page);
+        let reply = Reply::Resumed(summary(scope.clone(), "one"), Box::new(page));
         app.apply(Event::Completed(resume, Ok(reply)));
         if expected.is_some() {
             app.apply(generated(request, json!({"progress":"Release shipped"})));

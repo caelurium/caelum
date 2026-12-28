@@ -2,6 +2,97 @@ use crate::{Workspace, panels, settings};
 use caelum_core::application::Provider;
 use serde_json::json;
 
+fn antigravity(l: &mut crate::live::Live) {
+    let mut scope = l.app.sessions[0].scope.clone();
+    scope.provider = Provider::Antigravity;
+    l.app.choices.insert(
+        scope,
+        serde_json::from_value(json!({
+            "models": [{"id":"gemini-4-neon", "name":"Gemini 4 Neon", "efforts":[
+                {"id":"low", "name":"Low"}, {"id":"high", "name":"High"}
+            ]}],
+            "defaultModel": "gemini-4-neon",
+            "agents": [
+                {"id":"default", "name":"Default"}, {"id":"accept-edits", "name":"Accept edits"},
+                {"id":"auto", "name":"Auto"}, {"id":"plan", "name":"Plan"}
+            ]
+        }))
+        .unwrap(),
+    );
+}
+
+pub(super) fn modes(s: &mut Workspace) {
+    super::scene(s, "provider-agents");
+    let l = crate::live::live_mut(s);
+    antigravity(l);
+    l.panels.settings_provider = Provider::Antigravity;
+}
+
+pub(super) fn acp_composer(s: &mut Workspace) {
+    super::scene(s, "composer-empty");
+    let l = crate::live::live_mut(s);
+    antigravity(l);
+    let session = &mut l.app.sessions[0];
+    session.scope.provider = Provider::Antigravity;
+    session.options.agent = Some("accept-edits".into());
+    session.options.model = Some("gemini-4-neon".into());
+    session.options.effort = Some("high".into());
+    session.remote_id = Some("acp-parent".into());
+    let project_path = session.scope.project.clone();
+    l.app.apply(caelum_core::application::Event::Antigravity(caelum_protocol::AntigravityEvent {
+        project_path,
+        session_id: Some("acp-parent".into()),
+        method: "tool_call".into(),
+        params: json!({"sessionUpdate":"tool_call","toolCallId":"review","name":"invoke_subagent",
+            "status":"completed","rawInput":{"TypeName":"research","Role":"Review retry handling",
+            "Prompt":"Find the retry limit and check which errors are retried."},
+            "rawOutput":{"output":"The client retries transient failures up to three times."}}),
+    }));
+    review_skill(
+        l,
+        "review",
+        "Review a change for correctness and regressions",
+    );
+}
+
+pub(super) fn skills(state: &mut Workspace, scene: &str) {
+    super::scene(state, scene);
+    let l = crate::live::live_mut(state);
+    review_skill(l, "Code Review", "Check a change for regressions");
+}
+
+fn review_skill(l: &mut crate::live::Live, name: &str, description: &str) {
+    let scope = l.app.sessions[0].scope.clone();
+    l.app.skills.insert(
+        scope,
+        Ok(vec![caelum_core::opencode::Skill {
+            id: "review".into(),
+            name: name.into(),
+            description: description.into(),
+        }]),
+    );
+    l.sync_editors();
+    l.drafts[0].replace_text("Use $rev");
+    l.drafts[0].set_caret("Use $rev".len());
+    l.drafts[0].focused = true;
+}
+
+pub(super) fn codex(state: &mut Workspace) {
+    let l = crate::live::live_mut(state);
+    let session = &mut l.app.sessions[0];
+    session.options.model = Some("gpt-6.3-astra".into());
+    session.options.effort = Some("high".into());
+    let efforts = ["low", "medium", "high", "xhigh"].map(|id| json!({"id":id,"name":id}));
+    l.app.choices.insert(session.scope.clone(), serde_json::from_value(json!({
+        "models": [
+            {"id":"gpt-6.3-astra","name":"GPT-6.3 Astra","efforts":efforts,
+             "serviceTiers":[{"id":"priority","name":"Fast","description":"2x speed, increased usage"}]},
+            {"id":"gpt-5.4-mini","name":"GPT-5.4 Mini","efforts":[]}
+        ],
+        "agents":[], "defaultModel":"gpt-6.3-astra"
+    })).unwrap());
+}
+
 pub(super) fn agent_defaults(l: &mut crate::live::Live) {
     l.app
         .set_installed_providers(vec![Provider::OpenCode, Provider::Antigravity]);

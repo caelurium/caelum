@@ -114,10 +114,9 @@ impl ProviderRuntime {
         self.opencode.shutdown();
         // Disconnect before broker teardown can deny a detached turn's approvals.
         self.codex.shutdown();
-        self.approvals.shutdown();
-
-        self.processes.shutdown();
         self.antigravity.shutdown();
+        self.approvals.shutdown();
+        self.processes.shutdown();
     }
 
     fn execute(&self, command: &Command) -> Result<Reply, String> {
@@ -230,28 +229,8 @@ impl ProviderRuntime {
                 return Ok(Reply::Snapshot(snapshot.map(Box::new)));
             }
             Command::Save(store, state) => return store.save(state).map(|()| Reply::Done),
-            Command::Commands(scope) => {
-                return match scope.provider {
-                    Provider::OpenCode => self
-                        .opencode
-                        .commands(&scope.project)
-                        .map(Reply::Commands)
-                        .map_err(|e| e.to_string()),
-                    Provider::Antigravity => self
-                        .antigravity
-                        .commands(&scope.project)
-                        .map(Reply::Commands)
-                        .map_err(|e| e.to_string()),
-                    Provider::Codex => Ok(Reply::Commands(Vec::new())),
-                };
-            }
-            Command::Skills(scope) => {
-                return self
-                    .opencode
-                    .skills(&scope.project)
-                    .map(Reply::Skills)
-                    .map_err(|e| e.to_string());
-            }
+            Command::Commands(scope) => return self.commands(scope),
+            Command::Skills(scope) => return self.skills(scope),
             Command::BackgroundTasks(key) => {
                 return self
                     .opencode
@@ -360,7 +339,7 @@ impl ProviderRuntime {
                                 model: s.model,
                                 effort: s.effort,
                                 agent: s.agent,
-                                permissions: None,
+                                ..Default::default()
                             },
                         })
                         .collect(),
@@ -407,7 +386,7 @@ impl ProviderRuntime {
                                 model: s.model,
                                 effort: s.effort,
                                 agent: s.agent,
-                                permissions: None,
+                                ..Default::default()
                             },
                         })
                         .collect(),
@@ -465,26 +444,16 @@ impl ProviderRuntime {
                 return match scope.provider {
                     Provider::Codex => self
                         .codex
-                        .start_session_with_options(
-                            &scope.project,
-                            options.model.as_deref(),
-                            options.permissions,
-                        )
-                        .map(|s| Summary {
-                            key: SessionKey {
-                                scope: scope.clone(),
-                                id: s.thread.id,
-                            },
-                            parent_id: None,
-                            title: crate::codex::thread_title(s.thread.name, s.thread.preview),
-                            updated_at: s.thread.updated_at.map(|at| at.saturating_mul(1000)),
-                            working: s.thread.is_working,
-                            options: Options {
-                                model: s.model,
-                                effort: s.effort,
-                                agent: None,
-                                permissions: options.permissions,
-                            },
+                        .start_thread(&scope.project, options)
+                        .map(|s| {
+                            let mut summary = Summary::codex(scope, s);
+                            summary.options.permissions =
+                                summary.options.permissions.or(options.permissions);
+                            summary.options.service_tier = summary
+                                .options
+                                .service_tier
+                                .or_else(|| options.service_tier.clone());
+                            summary
                         })
                         .map_err(|e| e.to_string()),
                     Provider::OpenCode => self
@@ -508,7 +477,7 @@ impl ProviderRuntime {
                                 model: s.session.model,
                                 effort: s.session.effort,
                                 agent: s.session.agent,
-                                permissions: None,
+                                ..Default::default()
                             },
                         })
                         .map_err(|e| e.to_string()),
@@ -525,19 +494,7 @@ impl ProviderRuntime {
                     Provider::Codex => self
                         .codex
                         .resume_session(&key.scope.project, &key.id)
-                        .map(|s| Summary {
-                            key: key.clone(),
-                            parent_id: None,
-                            title: crate::codex::thread_title(s.thread.name, s.thread.preview),
-                            updated_at: s.thread.updated_at.map(|at| at.saturating_mul(1000)),
-                            working: s.thread.is_working,
-                            options: Options {
-                                model: s.model,
-                                effort: s.effort,
-                                agent: None,
-                                permissions: None,
-                            },
-                        })
+                        .map(|s| Summary::codex(&key.scope, s))
                         .map(Reply::Session)
                         .map_err(|e| e.to_string()),
                     Provider::OpenCode => self.resume_opencode(key),
@@ -560,6 +517,14 @@ impl ProviderRuntime {
                     .check_history_action(&key.scope.project, &key.id, *action)
                     .map_err(|e| e.to_string())?;
                 return self.history_page(key, None).map(Reply::History);
+            }
+            Command::RunCodexCommand(key, command) => {
+                if key.scope.provider != Provider::Codex {
+                    return Err("Expected a Codex session".into());
+                }
+                self.codex
+                    .run_command(&key.scope.project, &key.id, command)
+                    .map_err(|e| e.to_string())
             }
             Command::RunOpenCodeCommand(key, prompt, options, projects) => {
                 self.project_context(key, projects.as_deref())?;

@@ -9,7 +9,7 @@ members = [
 ]
 
 [workspace.package]
-version = "0.1.391"
+version = "0.1.392"
 edition = "2021"
 rust-version = "1.99.1"
 
@@ -37,3 +37,6 @@ parley_engine = { git = "https://github.com/anomalyco/rune", rev = "1544113addb0
 sctk-adwaita = { git = "https://github.com/anomalyco/rune", rev = "1544113addb086f0a1660591c9ee75b111fca348" }
 wgpu-hal = { git = "https://github.com/anomalyco/rune", rev = "1544113addb086f0a1660591c9ee75b111fca348" }
 winit = { git = "https://github.com/anomalyco/rune", rev = "1544113addb086f0a1660591c9ee75b111fca348" }
+
+# Rust 1.99: remove once GnomedDev/proc-macro-error-2#14 ships in a release.
+proc-macro-error2 = { git = "https://github.com/GnomedDev/proc-macro-error-2", rev = "53ff94b61c678593158db1a3d50269c6f0de0db7" }

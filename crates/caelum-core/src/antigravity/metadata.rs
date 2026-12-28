@@ -7,13 +7,14 @@ use std::{
 
 use serde::{Deserialize, Serialize};
 
-use super::AntigravityError;
+use super::{AntigravityError, SessionOptionState};
 
 #[derive(Debug, Default, Clone, Serialize, Deserialize)]
 #[serde(from = "SavedRecord", into = "SavedRecord")]
 struct SessionRecord {
     visibility: Visibility,
     title: Option<String>,
+    options: SessionOptionState,
 }
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
@@ -30,6 +31,7 @@ struct SavedRecord {
     archived: bool,
     deleted: bool,
     title: Option<String>,
+    options: SessionOptionState,
 }
 
 impl From<SavedRecord> for SessionRecord {
@@ -42,6 +44,7 @@ impl From<SavedRecord> for SessionRecord {
         Self {
             visibility,
             title: saved.title,
+            options: saved.options,
         }
     }
 }
@@ -52,12 +55,13 @@ impl From<SessionRecord> for SavedRecord {
             archived: record.visibility == Visibility::Archived,
             deleted: record.visibility == Visibility::Deleted,
             title: record.title,
+            options: record.options,
         }
     }
 }
 
-/// Persists archive, delete, and custom title metadata for Antigravity ACP sessions,
-/// since `agy acp` does not expose archive/delete/rename RPC methods.
+/// ACP list rows omit session options; a new worker can also reset them on load.
+/// Keep the last confirmed values alongside Caelum's visibility and title overrides.
 #[derive(Default)]
 pub(crate) struct SessionMetadataStore {
     path: Option<PathBuf>,
@@ -103,6 +107,26 @@ impl SessionMetadataStore {
         self.record(project, session_id)
             .and_then(|r| r.title.clone())
             .filter(|t| !t.trim().is_empty())
+    }
+
+    pub(super) fn options(&self, project: &Path, id: &str) -> SessionOptionState {
+        self.record(project, id)
+            .map(|r| r.options.clone())
+            .unwrap_or_default()
+    }
+
+    pub(super) fn set_options(
+        &mut self,
+        project: &Path,
+        id: &str,
+        options: &SessionOptionState,
+    ) -> Result<(), AntigravityError> {
+        let record = self.entry_mut(project, id);
+        if record.options == *options || record.visibility == Visibility::Deleted {
+            return Ok(());
+        }
+        record.options = options.clone();
+        self.save()
     }
 
     pub(crate) fn set_archived(

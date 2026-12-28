@@ -3,7 +3,8 @@ use crate::application::{Command, Provider, Scope};
 
 impl Workspace {
     pub fn load_skills(&mut self, scope: Scope) {
-        if scope.provider == Provider::OpenCode
+        if scope.provider.supports_skills()
+            && scope.provider_available()
             && !self
                 .pending
                 .values()
@@ -18,7 +19,7 @@ impl Workspace {
         scope: &Scope,
         draft: &str,
     ) -> Result<Vec<String>, String> {
-        if scope.provider != Provider::OpenCode {
+        if !scope.provider.supports_skills() {
             return Ok(Vec::new());
         }
         let mut mentions = crate::application::skill_mentions(draft)
@@ -52,16 +53,48 @@ impl Workspace {
                 }
                 Ok(ids)
             }
+            // Codex can also resolve plain $mentions. Don't block ordinary
+            // dollar-prefixed text on discovery when no picker was used.
+            _ if scope.provider == Provider::Codex => Ok(Vec::new()),
             other => {
                 let error = other
                     .and_then(|r| r.as_ref().err())
                     .cloned()
                     .unwrap_or_else(|| {
-                        "OpenCode skills are loading. Try sending again in a moment.".into()
+                        format!(
+                            "{} skills are loading. Try sending again in a moment.",
+                            scope.provider.name()
+                        )
                     });
                 self.load_skills(scope.clone());
                 Err(error)
             }
         }
+    }
+}
+
+/// ACP expands leading slash skills, not literal `$` mentions. Do this before
+/// recording the optimistic message so replay can match the actual prompt.
+pub(super) fn acp_prompt(draft: String, skills: &[String]) -> String {
+    if skills.is_empty() {
+        return draft;
+    }
+    let mut body = String::new();
+    let mut last = 0;
+    for (start, tail) in crate::application::skill_mentions(&draft) {
+        if let Some(id) = skills.iter().find(|id| {
+            tail.strip_prefix(id.as_str())
+                .is_some_and(|s| s.is_empty() || s.starts_with(char::is_whitespace))
+        }) {
+            body.push_str(&draft[last..start]);
+            last = start + id.len() + 1;
+        }
+    }
+    body.push_str(&draft[last..]);
+    let prefix = format!("/{}", skills.join(" /"));
+    if body.trim().is_empty() {
+        prefix
+    } else {
+        format!("{prefix} {}", body.trim())
     }
 }

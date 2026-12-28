@@ -28,6 +28,69 @@ fn pane(size: (f32, f32)) -> Runtime<Workspace> {
 
 const WORKER: &str = "019957f1-7066-7194-a819-c7ce81bb04f3";
 
+#[test]
+fn antigravity_task_updates_in_place_without_inventing_a_child_conversation() {
+    let mut rt = live_runtime_size((800., 620.));
+    let event = |method: &str, params| {
+        Event::Antigravity(caelum_protocol::AntigravityEvent {
+            project_path: "/project".into(),
+            session_id: Some("parent".into()),
+            method: method.into(),
+            params,
+        })
+    };
+    rt.update(|s, _| {
+        let l = live::live_mut(s);
+        l.fixture = true;
+        l.app.sessions[0].scope.provider = Provider::Antigravity;
+        l.app.sessions[0].remote_id = Some("parent".into());
+        l.app.commands();
+        l.apply_events([event(
+            "tool_call",
+            json!({
+                "toolCallId":"launch", "name":"invoke_subagent", "status":"in_progress",
+                "rawInput":{"TypeName":"research", "Role":"Review retry handling",
+                    "Prompt":"Find the retry limit", "Model":"gemini-4-neon"}
+            }),
+        )]);
+    });
+    advance(&mut rt, 0.3);
+    assert_eq!(sidebar_counts(&rt), "1 subagent running");
+    assert!(composer_strip_text(&rt).contains("Review retry handling"));
+    click(&mut rt, "subagents-composer-inspect");
+    assert_list(&rt, "1 running · 1 subagent");
+    click(&mut rt, "subagent-drawer-row-0-acp-tool-launch");
+    assert!(contents(&rt, PROMPT).contains("Find the retry limit"));
+    assert!(rt.find("subagent-detail-stop").is_none());
+    assert!(rt.find("subagent-detail-open").is_none());
+    rt.update(|s, _| {
+        let l = live::live_mut(s);
+        assert!(
+            !l.app
+                .commands()
+                .iter()
+                .any(|(_, cmd)| matches!(cmd, Command::Resume(_)))
+        );
+        l.apply_events([
+            event(
+                "tool_call_update",
+                json!({"toolCallId":"launch","rawOutput":{"output":"Checking…"}}),
+            ),
+            event(
+                "tool_call_update",
+                json!({"toolCallId":"launch","status":"completed",
+                "content":[{"type":"content","content":{"type":"text","text":"Three retries."}}]}),
+            ),
+        ]);
+    });
+    advance(&mut rt, 0.3);
+    assert!(contents(&rt, SCROLL).contains("Three retries."));
+    assert!(!contents(&rt, SCROLL).contains("Checking…"));
+    assert!(contents(&rt, PROMPT).contains("Find the retry limit"));
+    click(&mut rt, LIST);
+    assert_list(&rt, "1 done · 1 subagent");
+}
+
 fn codex_event(thread: &str, method: &str, mut params: serde_json::Value) -> Event {
     params["threadId"] = thread.into();
     Event::Codex(caelum_protocol::CodexEvent {

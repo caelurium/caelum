@@ -326,6 +326,10 @@ fn polish_scene(state: &mut Workspace, name: &str) -> bool {
         crate::panels::show(state, crate::panels::Screen::Settings);
         return true;
     }
+    if name == "composer-codex" {
+        models::codex(state);
+        return true;
+    }
     if matches!(name, "models" | "models-empty") {
         models::scene(state, name);
         return true;
@@ -677,6 +681,12 @@ pub(crate) fn density_scene(
 
 /// Populated regression scenes share the production renderer and use no services.
 pub fn scene(state: &mut Workspace, name: &str) {
+    if name == "antigravity-settings" {
+        return models::modes(state);
+    }
+    if name == "antigravity-composer" {
+        return models::acp_composer(state);
+    }
     if name == "handoff" {
         return handoff::scene(state);
     }

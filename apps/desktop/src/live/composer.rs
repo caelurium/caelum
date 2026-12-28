@@ -64,7 +64,7 @@ pub fn composer(s: &Workspace, k: &Kit, padding: f32, wide: bool, layers: &mut V
         },
         if index.is_none() {
             "Enter to send · Shift+Enter for a new line"
-        } else if owner.provider(l) == caelum_core::application::Provider::OpenCode {
+        } else if owner.provider(l).supports_skills() {
             "Use / for commands, @ for files, # for PRs, $ for skills."
         } else {
             "Use / for commands, @ for files, # for PRs."

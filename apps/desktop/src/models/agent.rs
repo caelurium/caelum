@@ -19,6 +19,11 @@ fn choice_label(choice: &ProviderChoice) -> &str {
 }
 
 impl Owner {
+    fn modes(&self) -> bool {
+        matches!(self, Self::Home(scope, _) | Self::Session(_, scope)
+            if scope.provider == caelum_core::application::Provider::Antigravity)
+    }
+
     fn agents<'a>(&self, l: &'a Live) -> &'a [ProviderChoice] {
         match self {
             Self::Home(scope, _) | Self::Session(_, scope) => l.app.choices.get(scope),
@@ -96,7 +101,7 @@ pub(crate) fn trigger(s: &Workspace, k: &Kit) -> Option<El> {
     let expanded = matches!(l.models.menu, Some(Menu::Agent(_)));
     Some(
         Select::new::<&str>("agent", &[])
-            .label("Agent")
+            .label(if owner.modes() { "Mode" } else { "Agent" })
             .current(Some(value))
             .disabled(!owner.editable(l))
             .open(expanded)
@@ -121,7 +126,11 @@ pub(crate) fn trigger(s: &Workspace, k: &Kit) -> Option<El> {
             .max_w(132.)
             .min_w(48.)
             .shrink()
-            .help(format!("Agent: {value}\nShift+Tab to cycle agents")),
+            .help(if owner.modes() {
+                format!("Mode: {value}\nShift+Tab to cycle modes")
+            } else {
+                format!("Agent: {value}\nShift+Tab to cycle agents")
+            }),
     )
 }
 
@@ -138,7 +147,11 @@ pub(super) fn overlay(s: &Workspace, k: &Kit, layers: &mut Vec<El>, owner: &Owne
         .w((window[2] - 16.).clamp(1., 208.))
         .padding(6.)
         .role("dialog")
-        .label("Choose agent")
+        .label(if owner.modes() {
+            "Choose mode"
+        } else {
+            "Choose agent"
+        })
         .modal(true, close)
         .focus_group()
         .focus_return(owner.editor_key());
@@ -174,7 +187,7 @@ pub(super) fn overlay(s: &Workspace, k: &Kit, layers: &mut Vec<El>, owner: &Owne
         .growth(rune::GrowthSpec::default())
         .focus_group()
         .role("listbox")
-        .label("Agents")
+        .label(if owner.modes() { "Modes" } else { "Agents" })
         .virtual_rows(
             count,
             32.,

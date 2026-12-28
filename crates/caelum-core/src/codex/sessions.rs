@@ -2,13 +2,27 @@ use super::{
     threads::{in_checkout, thread_info, ThreadList},
     CodexConnection, CodexError, CodexProvider, PROVIDER_NAME,
 };
-use crate::application::{CodexPermissions, HistoryAction, Options};
+use crate::application::{commands::CodexCommand, CodexPermissions, HistoryAction, Options};
+use crate::projects::Project;
 use caelum_protocol::{
-    CodexSessionInfo, LineChanges, ProviderChoice, ProviderChoices, ProviderModelChoice,
-    SessionDetails, SessionHistoryPage,
+    CodexSessionInfo, CodexThreadInfo, LineChanges, ModelServiceTier, ProviderChoice,
+    ProviderChoices, ProviderModelChoice, SessionDetails, SessionHistoryPage,
 };
 use serde_json::{json, Value};
 use std::{collections::HashSet, path::Path};
+
+fn session_info(project: &Project, thread: CodexThreadInfo, response: &Value) -> CodexSessionInfo {
+    CodexSessionInfo {
+        project: project.info(),
+        thread,
+        model: response["model"].as_str().map(str::to_owned),
+        effort: response["reasoningEffort"].as_str().map(str::to_owned),
+        service_tier: response["serviceTier"].as_str().map(str::to_owned),
+        approval_policy: response["approvalPolicy"].as_str().map(str::to_owned),
+        approvals_reviewer: response["approvalsReviewer"].as_str().map(str::to_owned),
+        sandbox_type: response["sandbox"]["type"].as_str().map(str::to_owned),
+    }
+}
 
 impl CodexProvider {
     pub(crate) fn side_command(
@@ -73,12 +87,7 @@ impl CodexProvider {
                 )
             })?;
         connection.remember_thread(&thread.id);
-        Ok(CodexSessionInfo {
-            project: project.info(),
-            thread,
-            effort: result["reasoningEffort"].as_str().map(str::to_owned),
-            model: result["model"].as_str().map(str::to_owned),
-        })
+        Ok(session_info(&project, thread, &result))
     }
 
     pub(crate) fn rename(&self, path: &str, id: &str, title: &str) -> Result<(), CodexError> {
@@ -205,6 +214,16 @@ impl CodexProvider {
                         .get("defaultReasoningEffort")
                         .and_then(Value::as_str)
                         .map(str::to_owned),
+                    service_tiers: model["serviceTiers"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .filter_map(|tier| {
+                            serde_json::from_value::<ModelServiceTier>(tier.clone()).ok()
+                        })
+                        .filter(|tier| !tier.id.trim().is_empty())
+                        .collect(),
+                    default_service_tier: model["defaultServiceTier"].as_str().map(str::to_owned),
                 })
             }));
             cursor = response
@@ -224,6 +243,13 @@ impl CodexProvider {
         ) {
             if let Some(model) = config.pointer("/config/model").and_then(Value::as_str) {
                 default_model = Some(model.to_owned());
+            }
+            if let Some(tier) = config["config"]["service_tier"].as_str() {
+                for model in &mut models {
+                    if let Some(id) = model.service_tier_id(tier) {
+                        model.default_service_tier = Some(id.into());
+                    }
+                }
             }
             // Some app-server versions only expose the configured model's window.
             if let Some(model) = models
@@ -257,16 +283,35 @@ impl CodexProvider {
         model: Option<&str>,
         permissions: Option<CodexPermissions>,
     ) -> Result<CodexSessionInfo, CodexError> {
+        self.start_thread(
+            project_path,
+            &Options {
+                model: model.map(str::to_owned),
+                permissions,
+                ..Default::default()
+            },
+        )
+    }
+
+    pub(crate) fn start_thread(
+        &self,
+        project_path: impl AsRef<Path>,
+        options: &Options,
+    ) -> Result<CodexSessionInfo, CodexError> {
         let project = self.project(project_path)?;
         let connection = self.connection(&project)?;
-        let policy = permissions.unwrap_or_default();
+        let policy = options.permissions.unwrap_or_default();
         let mut params = json!({
             "cwd": project.path().to_string_lossy(),
             "approvalPolicy": policy.approval_policy(),
+            "approvalsReviewer": policy.approvals_reviewer(),
             "sandbox": policy.sandbox(),
             "serviceName": "caelum",
-            "model": model
+            "model": options.model
         });
+        if let Some(tier) = &options.service_tier {
+            params["serviceTier"] = tier.as_str().into();
+        }
         if connection
             .version
             .get()
@@ -283,18 +328,7 @@ impl CodexProvider {
             .and_then(thread_info)
             .ok_or_else(|| CodexError::Protocol("thread/start response has no thread".into()))?;
         connection.remember_thread(&thread.id);
-        Ok(CodexSessionInfo {
-            project: project.info(),
-            thread,
-            effort: response
-                .get("reasoningEffort")
-                .and_then(Value::as_str)
-                .map(str::to_owned),
-            model: response
-                .get("model")
-                .and_then(Value::as_str)
-                .map(str::to_owned),
-        })
+        Ok(session_info(&project, thread, &response))
     }
 
     pub fn resume_session(
@@ -321,18 +355,7 @@ impl CodexProvider {
             .and_then(thread_info)
             .ok_or_else(|| CodexError::Protocol("thread/resume response has no thread".into()))?;
         connection.remember_thread(&thread.id);
-        Ok(CodexSessionInfo {
-            project: project.info(),
-            thread,
-            effort: response
-                .get("reasoningEffort")
-                .and_then(Value::as_str)
-                .map(str::to_owned),
-            model: response
-                .get("model")
-                .and_then(Value::as_str)
-                .map(str::to_owned),
-        })
+        Ok(session_info(&project, thread, &response))
     }
 
     pub fn session_history(
@@ -411,6 +434,7 @@ impl CodexProvider {
                 permissions,
                 ..Default::default()
             },
+            &[],
             None,
         )
         .map(|_| ())
@@ -422,17 +446,25 @@ impl CodexProvider {
         thread_id: &str,
         prompt: &str,
         options: &Options,
+        skills: &[String],
         projects: Option<&[crate::application::Binding]>,
     ) -> Result<Option<String>, CodexError> {
         if thread_id.trim().is_empty() {
             return Err(CodexError::InvalidThreadId);
         }
+        let mut input = prompt_input(prompt)?;
+        let project = self.project(project_path.as_ref())?;
+        let connection = self.connection_for_thread(&project, thread_id)?;
+        input.extend(connection.skill_inputs(&project, skills)?);
         let mut params = json!({
             "threadId": thread_id,
             "model": options.model,
             "effort": options.effort,
-            "input": prompt_input(prompt)?
+            "input": input
         });
+        if let Some(tier) = &options.service_tier {
+            params["serviceTier"] = tier.as_str().into();
+        }
         super::sandbox::configure(
             &mut params,
             project_path.as_ref(),
@@ -440,11 +472,46 @@ impl CodexProvider {
             options,
             projects,
         )?;
-        let project = self.project(project_path)?;
+        self.start_turn(&connection, thread_id, "turn/start", params)
+    }
+
+    pub(crate) fn run_command(
+        &self,
+        path: &str,
+        thread_id: &str,
+        command: &CodexCommand,
+    ) -> Result<(), CodexError> {
+        if thread_id.trim().is_empty() {
+            return Err(CodexError::InvalidThreadId);
+        }
+        let project = self.project(path)?;
         let connection = self.connection_for_thread(&project, thread_id)?;
+        let mut params = json!({"threadId": thread_id});
+        let method = match command {
+            CodexCommand::Compact => "thread/compact/start",
+            CodexCommand::Review(instructions) => {
+                params["target"] = if instructions.is_empty() {
+                    json!({"type": "uncommittedChanges"})
+                } else {
+                    json!({"type": "custom", "instructions": instructions})
+                };
+                "review/start"
+            }
+        };
+        self.start_turn(&connection, thread_id, method, params)
+            .map(drop)
+    }
+
+    fn start_turn(
+        &self,
+        connection: &CodexConnection,
+        thread_id: &str,
+        method: &str,
+        params: Value,
+    ) -> Result<Option<String>, CodexError> {
         let _guard = self.guard_turn_start()?;
         connection.queue_turn(thread_id);
-        match connection.request("turn/start", params) {
+        match connection.request(method, params) {
             Ok(result) => Ok(connection.complete_turn_start(thread_id, &result)),
             Err(error) => {
                 connection.remove_pending_turn(thread_id);
@@ -459,6 +526,7 @@ impl CodexProvider {
         thread_id: &str,
         expected_turn_id: &str,
         prompt: &str,
+        skills: &[String],
     ) -> Result<(), CodexError> {
         if thread_id.trim().is_empty() {
             return Err(CodexError::InvalidThreadId);
@@ -466,9 +534,10 @@ impl CodexProvider {
         if expected_turn_id.trim().is_empty() {
             return Err(CodexError::Protocol("Missing active Codex turn ID".into()));
         }
-        let input = prompt_input(prompt)?;
+        let mut input = prompt_input(prompt)?;
         let project = self.project(project_path)?;
         let connection = self.connection_for_thread(&project, thread_id)?;
+        input.extend(connection.skill_inputs(&project, skills)?);
         connection.request(
             "turn/steer",
             json!({"threadId": thread_id, "expectedTurnId": expected_turn_id, "input": input}),

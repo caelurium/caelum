@@ -617,6 +617,7 @@ fn settings_provider_and_composer_choices_apply_to_first_send() {
                             name: "Low".into(),
                         }],
                         default_effort: Some("low".into()),
+                        ..Default::default()
                     })
                     .collect(),
                 agents: vec![
@@ -873,10 +874,7 @@ fn opencode_provider_settings_routes_subagent_models() {
                     ProviderModelChoice {
                         id: "anthropic/claude-sonnet".into(),
                         name: "Claude Sonnet".into(),
-                        provider: None,
-                        context_window: None,
-                        efforts: vec![],
-                        default_effort: None,
+                        ..Default::default()
                     },
                     ProviderModelChoice {
                         id: "deepseek/deepseek-chat".into(),
@@ -893,7 +891,7 @@ fn opencode_provider_settings_routes_subagent_models() {
                                 name: "High".into(),
                             },
                         ],
-                        default_effort: None,
+                        ..Default::default()
                     },
                 ],
                 agents: vec![ProviderChoice {

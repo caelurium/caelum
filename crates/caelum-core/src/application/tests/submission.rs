@@ -193,7 +193,7 @@ fn antigravity_questions_hold_followups_until_dismissal_or_the_answer_turn_finis
             };
             app.apply(Event::Completed(
                 request,
-                Ok(Reply::Resumed(summary(sc, "thread"), idle)),
+                Ok(Reply::Resumed(summary(sc, "thread"), Box::new(idle))),
             ));
         }
         let sent: Vec<_> = app
@@ -231,7 +231,7 @@ fn provider_interruptions_without_error_details_hold_queued_work_after_refresh()
         };
         app.apply(Event::Completed(
             resume,
-            Ok(Reply::Resumed(summary(sc, "thread"), idle)),
+            Ok(Reply::Resumed(summary(sc, "thread"), Box::new(idle))),
         ));
         assert!(app.sessions[i].queue_paused(), "{status}");
         assert_eq!(app.sessions[i].queue.len(), 1);
@@ -438,8 +438,16 @@ fn send_now_steers_the_started_codex_turn_and_adopts_its_user_echo() {
     app.sessions[i].draft = "urgent".into();
     assert!(app.send_now(i, "urgent".into()));
     let commands = app.commands();
-    let [(request, Command::Steer(key, text, Steering::Codex { expected_turn_id }))] =
-        commands.as_slice()
+    let [(
+        request,
+        Command::Steer(
+            key,
+            text,
+            Steering::Codex {
+                expected_turn_id, ..
+            },
+        ),
+    )] = commands.as_slice()
     else {
         panic!("expected just turn/steer: {commands:?}");
     };
@@ -507,12 +515,12 @@ fn codex_resume_recovers_only_the_current_in_progress_turn_for_steering() {
     };
     app.apply(Event::Completed(
         r,
-        Ok(Reply::Resumed(summary(sc, "thread"), history)),
+        Ok(Reply::Resumed(summary(sc, "thread"), Box::new(history))),
     ));
     assert!(app.sessions[i].can_steer());
     assert!(app.send_now(i, "more".into()));
     assert!(matches!(app.commands().as_slice(),
-        [(_, Command::Steer(_, _, Steering::Codex { expected_turn_id }))] if expected_turn_id == "live"));
+        [(_, Command::Steer(_, _, Steering::Codex { expected_turn_id, .. }))] if expected_turn_id == "live"));
     app.apply(codex(
         "/a",
         "thread",
@@ -679,6 +687,39 @@ fn idle_send_now_dispatches_only_the_selected_work_despite_pause_inbox_and_refre
 }
 
 #[test]
+fn antigravity_send_now_waits_for_the_prompt_reply_after_writing_cancel() {
+    let mut app = Workspace::default();
+    let i = started(&mut app, scope(Provider::Antigravity, "/a"), "thread");
+    assert!(app.send_now(i, "replacement".into()));
+    let (cancel, Command::Cancel(_)) = app.commands().pop().unwrap() else {
+        panic!("expected cancellation");
+    };
+    app.apply(Event::Completed(cancel, Ok(Reply::Done)));
+    app.refresh(i);
+    assert!(app.sessions[i].stopping());
+    assert!(app.commands().is_empty());
+    app.apply(Event::Antigravity(caelum_protocol::AntigravityEvent {
+        project_path: "/a".into(),
+        session_id: Some("thread".into()),
+        method: "antigravity/turnCompleted".into(),
+        params: json!({"stopReason":"cancelled"}),
+    }));
+    let commands = app.commands();
+    let turns: Vec<_> = commands
+        .iter()
+        .filter_map(|(_, command)| match command {
+            Command::Send(key, text, ..) => Some((key.id.as_str(), text.as_str())),
+            Command::Cancel(_) | Command::Resume(_) | Command::Start(..) => {
+                panic!("unexpected lifecycle command: {command:?}")
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(turns, [("thread", "replacement")], "{commands:?}");
+    assert!(app.sessions[i].working() && !app.sessions[i].stopping());
+}
+
+#[test]
 fn unavailable_steering_interrupts_then_sends_before_refresh_or_queue_advancement() {
     for provider in [Provider::Antigravity, Provider::Codex] {
         let mut app = Workspace::default();
@@ -693,22 +734,26 @@ fn unavailable_steering_interrupts_then_sends_before_refresh_or_queue_advancemen
         };
         assert!(app.sessions[i].stopping());
         app.refresh(i);
-        let (stale, _) = app.commands().pop().unwrap();
-        if provider == Provider::Codex {
+        let stale = if provider == Provider::Codex {
+            let (stale, _) = app.commands().pop().unwrap();
             app.apply(codex(
                 "/a",
                 "thread",
                 "turn/completed",
                 json!({"turn":{"status":"interrupted"}}),
             ));
+            Some(stale)
         } else {
+            // An ACP session/load would race the cancellation and replace the worker.
+            assert!(app.commands().is_empty());
             app.apply(Event::Antigravity(caelum_protocol::AntigravityEvent {
                 project_path: "/a".into(),
                 session_id: Some("thread".into()),
                 method: "antigravity/turnCompleted".into(),
                 params: json!({"stopReason":"cancelled"}),
             }));
-        }
+            None
+        };
         assert!(!app
             .commands()
             .iter()
@@ -722,7 +767,9 @@ fn unavailable_steering_interrupts_then_sends_before_refresh_or_queue_advancemen
         assert!(
             matches!(app.commands().as_slice(), [(_, Command::Send(_, text, ..))] if text == "urgent")
         );
-        app.apply(Event::Completed(stale, Err("stale".into())));
+        if let Some(stale) = stale {
+            app.apply(Event::Completed(stale, Err("stale".into())));
+        }
         let s = &app.sessions[i];
         assert!(s.working() && !s.queue_paused() && !s.stopping() && !s.loading());
         assert_eq!(s.queue[0].text, "later");

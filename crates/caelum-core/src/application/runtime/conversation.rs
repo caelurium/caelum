@@ -1,11 +1,57 @@
 use super::{Options, Provider, ProviderRuntime, Reply, SessionKey, Steering, Summary};
-use crate::application::{Attachment, AttachmentKind, ExportFormat, ForkBoundary};
+use crate::application::{
+    commands::CodexCommand, Attachment, AttachmentKind, CodexPermissions, ExportFormat,
+    ForkBoundary, Scope,
+};
 use crate::opencode::Delivery;
 
 #[cfg(all(test, unix))]
 mod tests;
 
+impl Summary {
+    pub(super) fn codex(scope: &Scope, info: caelum_protocol::CodexSessionInfo) -> Self {
+        let permissions = CodexPermissions::from_session(&info);
+        Self {
+            key: SessionKey {
+                scope: scope.clone(),
+                id: info.thread.id,
+            },
+            parent_id: None,
+            title: crate::codex::thread_title(info.thread.name, info.thread.preview),
+            updated_at: info.thread.updated_at.map(|at| at.saturating_mul(1000)),
+            working: info.thread.is_working,
+            options: Options {
+                model: info.model,
+                effort: info.effort,
+                service_tier: info.service_tier,
+                agent: None,
+                permissions,
+            },
+        }
+    }
+}
+
 impl ProviderRuntime {
+    pub(super) fn commands(&self, scope: &Scope) -> Result<Reply, String> {
+        let path = &scope.project;
+        match scope.provider {
+            Provider::OpenCode => self.opencode.commands(path).map_err(|e| e.to_string()),
+            Provider::Antigravity => self.antigravity.commands(path).map_err(|e| e.to_string()),
+            Provider::Codex => Ok(CodexCommand::catalog()),
+        }
+        .map(Reply::Commands)
+    }
+
+    pub(super) fn skills(&self, scope: &Scope) -> Result<Reply, String> {
+        let path = &scope.project;
+        match scope.provider {
+            Provider::OpenCode => self.opencode.skills(path).map_err(|e| e.to_string()),
+            Provider::Antigravity => self.antigravity.skills(path).map_err(|e| e.to_string()),
+            Provider::Codex => self.codex.skills(path).map_err(|e| e.to_string()),
+        }
+        .map(Reply::Skills)
+    }
+
     pub(super) fn steer(
         &self,
         key: &SessionKey,
@@ -13,9 +59,15 @@ impl ProviderRuntime {
         target: &Steering,
     ) -> Result<(), String> {
         match (key.scope.provider, target) {
-            (Provider::Codex, Steering::Codex { expected_turn_id }) => self
+            (
+                Provider::Codex,
+                Steering::Codex {
+                    expected_turn_id,
+                    skills,
+                },
+            ) => self
                 .codex
-                .steer_prompt(&key.scope.project, &key.id, expected_turn_id, text)
+                .steer_prompt(&key.scope.project, &key.id, expected_turn_id, text, skills)
                 .map_err(|e| e.to_string()),
             (Provider::OpenCode, Steering::OpenCode { message_id, skills }) => {
                 self.deliver_opencode(key, message_id, text, skills, Delivery::Steer)
@@ -128,7 +180,14 @@ impl ProviderRuntime {
         let sent = match key.scope.provider {
             Provider::Codex => self
                 .codex
-                .start_prompt(&key.scope.project, &key.id, prompt, options, projects)
+                .start_prompt(
+                    &key.scope.project,
+                    &key.id,
+                    prompt,
+                    options,
+                    skills,
+                    projects,
+                )
                 .map(|turn_id| {
                     if let Some(cp) = checkpoint.as_mut() {
                         cp.turn_id = turn_id;
@@ -184,16 +243,13 @@ impl ProviderRuntime {
         from: &str,
         to: &str,
     ) -> Result<Reply, String> {
-        if key.scope.provider == Provider::Codex {
+        if matches!(key.scope.provider, Provider::Codex | Provider::Antigravity) {
             return crate::checkpoints::diff_since(&key.scope.project, from).map(|diff| {
                 Reply::ReviewedCheckpointFiles {
                     paths: diff.paths,
                     working_tree: diff.working_tree,
                 }
             });
-        }
-        if key.scope.provider != Provider::OpenCode {
-            return Err("File restoration is unavailable for this provider.".into());
         }
         self.opencode
             .checkpoint_files(&key.scope.project, &key.id, from, to)
@@ -293,17 +349,7 @@ impl ProviderRuntime {
                         matches!(boundary, ForkBoundary::CodexBefore(_)),
                     )
                     .map_err(|e| e.to_string())?;
-                (
-                    info.thread.id,
-                    info.thread.name.unwrap_or(info.thread.preview),
-                    info.thread.updated_at.map(|t| t.saturating_mul(1000)),
-                    Options {
-                        model: info.model,
-                        effort: info.effort,
-                        agent: None,
-                        permissions: None,
-                    },
-                )
+                return Ok(Summary::codex(scope, info));
             }
             (
                 Provider::OpenCode,
@@ -327,7 +373,7 @@ impl ProviderRuntime {
                         model: s.model,
                         effort: s.effort,
                         agent: s.agent,
-                        permissions: None,
+                        ..Default::default()
                     },
                 )
             }

@@ -1,4 +1,4 @@
-use super::{Pending, Session, Workspace};
+use super::{controls::NativeCommand, Pending, Session, Workspace};
 use crate::application::{Command, Provider, QueuedPrompt, SessionKey, Summary};
 use caelum_protocol::{ApprovalPrompt, QuestionPrompt};
 
@@ -23,6 +23,7 @@ pub(super) enum Submission {
     Stopping {
         request: u64,
     },
+    AwaitingAcpStop,
 }
 
 pub(super) struct Attempt {
@@ -57,11 +58,6 @@ pub(super) enum QuestionWait {
     AnswerTurn(u64),
 }
 
-pub(super) struct NativeCommand {
-    request: u64,
-    prompt: String,
-}
-
 impl Session {
     pub(super) fn owns_question(&self, prompt: &QuestionPrompt) -> bool {
         prompt.project_path == self.scope.project
@@ -74,10 +70,12 @@ impl Session {
     }
 
     pub fn stopping(&self) -> bool {
-        matches!(self.submission, Submission::Stopping { .. })
-            || self
-                .active_attempt()
-                .is_some_and(|a| matches!(a.intent, Intent::Stop))
+        matches!(
+            self.submission,
+            Submission::Stopping { .. } | Submission::AwaitingAcpStop
+        ) || self
+            .active_attempt()
+            .is_some_and(|a| matches!(a.intent, Intent::Stop))
             || self
                 .priority_attempt()
                 .is_some_and(|a| matches!(a.intent, Intent::Stop))
@@ -166,8 +164,7 @@ impl Workspace {
             return false;
         }
         let queued = self.will_queue(index);
-        let session = &mut self.sessions[index];
-        if !session.can_submit() {
+        if !self.sessions[index].can_submit() {
             return false;
         }
         let native_command = prompt
@@ -175,52 +172,49 @@ impl Workspace {
             .strip_prefix('/')
             .filter(|_| matches!(origin, Origin::Direct) && !prompt.trim().starts_with("//"));
         if let Some(command) = native_command {
+            if scope.provider == Provider::Codex {
+                return match crate::application::commands::CodexCommand::parse(command) {
+                    Ok(command) => self.run_codex_command(index, command, Some(prompt)),
+                    Err(error) => {
+                        self.sessions[index].error = Some(error);
+                        false
+                    }
+                };
+            }
             let name = command.split_whitespace().next().unwrap_or_default();
-            if !self
-                .provider_commands
-                .get(&session.scope)
-                .is_some_and(|commands| commands.iter().any(|c| c.name == name))
-            {
-                session.error =
-                    Some(
-                        if self.pending.values().any(
-                            |p| matches!(p, Pending::Commands(scope) if scope == &session.scope),
-                        ) {
-                            "Commands are loading. Try again when discovery finishes.".into()
-                        } else {
-                            format!("Unknown command /{name}")
-                        },
-                    );
+            if let Err(error) = self.require_command(index, name) {
+                self.sessions[index].error = Some(error);
                 return false;
             }
         }
-        let provider_command =
-            native_command.is_some() && session.scope.provider == Provider::OpenCode;
+        let provider_command = native_command.is_some() && scope.provider == Provider::OpenCode;
+        let prompt = if native_command.is_some() && scope.provider == Provider::Antigravity {
+            prompt.trim().to_owned()
+        } else if scope.provider == Provider::Antigravity {
+            super::skills::acp_prompt(prompt, &skills)
+        } else {
+            prompt
+        };
+        let session = &mut self.sessions[index];
         let prompt = crate::application::composer::with_context(&prompt, &session.attachments);
-        if let Some(key) = session.key().filter(|_| native_command.is_some()) {
+        // ACP slash commands are ordinary session/prompt turns, including their
+        // admission, checkpoints, queuing and completion (Reply::Sent).
+        if let Some(key) = session.key().filter(|_| provider_command) {
             session.error = None;
             session.attachments.clear();
             session.draft.clear();
             session.options_dirty = false;
-            let command = if provider_command {
-                Command::RunOpenCodeCommand(
-                    key,
-                    prompt.clone(),
-                    session.options.clone(),
-                    session.projects.clone(),
-                )
-            } else {
-                Command::Send(
-                    key,
-                    prompt.clone(),
-                    session.options.clone(),
-                    skills,
-                    None,
-                    session.projects.clone(),
-                )
-            };
+            let command = Command::RunOpenCodeCommand(
+                key,
+                prompt.clone(),
+                session.options.clone(),
+                session.projects.clone(),
+            );
             let request = self.request(command, Pending::Control(index));
-            self.sessions[index].native_command = Some(NativeCommand { request, prompt });
+            self.sessions[index].native_command = Some(NativeCommand {
+                request,
+                prompt: Some(prompt),
+            });
             return true;
         }
         if !prioritize
@@ -590,7 +584,7 @@ impl Workspace {
                     self.stop_provider(index, key);
                 }
             }
-            Submission::Stopping { .. } => {}
+            Submission::Stopping { .. } | Submission::AwaitingAcpStop => {}
         }
     }
 
@@ -609,16 +603,32 @@ impl Workspace {
         if !matches!(session.submission, Submission::Creating { request, .. } if request == id) {
             return;
         }
-        let Submission::Creating { attempt, .. } = std::mem::take(&mut session.submission) else {
+        let Submission::Creating { mut attempt, .. } = std::mem::take(&mut session.submission)
+        else {
             unreachable!();
         };
         let result = result.and_then(|summary| {
             (session.scope == summary.key.scope)
-                .then_some(summary.key)
+                .then_some(summary)
                 .ok_or_else(|| "Provider created a session in a different project".to_string())
         });
         match result {
-            Ok(key) => {
+            Ok(summary) => {
+                let key = summary.key;
+                if session.scope.provider == Provider::Antigravity {
+                    crate::antigravity::protocol::merge_options(
+                        &mut attempt.prompt.options,
+                        summary.options,
+                    );
+                    if !session.options_dirty {
+                        session.options.clone_from(&attempt.prompt.options);
+                    }
+                } else if let Some(tier) = summary.options.service_tier {
+                    if !session.options_dirty {
+                        session.options.service_tier = Some(tier.clone());
+                    }
+                    attempt.prompt.options.service_tier = Some(tier);
+                }
                 session.remote_id = Some(key.id.clone());
                 match attempt.intent {
                     Intent::Continue => self.admit_first_prompt(index, key, attempt),
@@ -708,6 +718,11 @@ impl Workspace {
         }
         session.submission = Submission::Idle;
         match result {
+            // session/cancel is a notification. Its write can finish before
+            // session/prompt replies; don't load or replace the worker yet.
+            Ok(()) if session.scope.provider == Provider::Antigravity && session.working() => {
+                session.submission = Submission::AwaitingAcpStop;
+            }
             Ok(()) => {
                 session.revision += 1;
                 session.conversation.settle();
@@ -723,27 +738,6 @@ impl Workspace {
                 session.cancel_priority();
                 session.error = Some(error);
             }
-        }
-    }
-
-    pub(super) fn complete_native_command(
-        &mut self,
-        index: usize,
-        id: u64,
-        result: Result<(), String>,
-    ) {
-        let session = &mut self.sessions[index];
-        if session
-            .native_command
-            .as_ref()
-            .is_none_or(|command| command.request != id)
-        {
-            return;
-        }
-        let command = session.native_command.take().unwrap();
-        if let Err(error) = result {
-            session.error = Some(error);
-            session.failed_prompt = Some(command.prompt);
         }
     }
 

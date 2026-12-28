@@ -264,6 +264,8 @@ impl Connections {
         let queueable = matches!(
             &command,
             Command::Choices(_)
+                | Command::Commands(_)
+                | Command::Skills(_)
                 | Command::SetSubagentModel { .. }
                 | Command::SetOrchestratorPreset { .. }
                 | Command::Start(_, _)
@@ -277,6 +279,7 @@ impl Connections {
                 | Command::DeleteSession(_)
                 | Command::History(..)
                 | Command::CodexControlHistory(..)
+                | Command::RunCodexCommand(..)
                 | Command::Export(..)
                 | Command::Send(..)
                 | Command::Task(

@@ -1,7 +1,7 @@
 use std::{
     collections::{HashMap, VecDeque},
     path::Path,
-    process::{Command, Stdio},
+    process::Command,
 };
 
 use caelum_protocol::{AntigravityEvent, ProviderChoices};
@@ -21,7 +21,7 @@ impl AntigravityProvider {
         let project = Project::open(path)?;
         let connection = self.connection(&project)?;
         self.verify_session_owned(&connection, &project, session)?;
-        print_text(&self.executable()?, prompt, Some(&(model.into(), None)))
+        print_text(self, prompt, Some(&(model.into(), None)))
     }
 
     pub fn rename(
@@ -57,7 +57,8 @@ impl AntigravityProvider {
         let connection = self.connection(&project)?;
         self.verify_session_owned(&connection, &project, session_id)?;
 
-        let excerpt = match lock(&connection.transcripts).format_excerpt(session_id) {
+        let cached = lock(&connection.transcripts).format_excerpt(session_id);
+        let excerpt = match cached {
             Some(excerpt) => excerpt,
             None => {
                 if lock(&connection.progress).is_working(session_id) {
@@ -65,10 +66,12 @@ impl AntigravityProvider {
                         "Antigravity session has no recorded transcript yet".into(),
                     ));
                 }
-                let (_, replayed) = self.load_session(&connection, project.path(), session_id)?;
+                let worker = connection.worker(session_id);
+                let (_, replayed) =
+                    self.load_session(&connection, &mut lock(&worker), &project, session_id)?;
                 let page = protocol::history_from_updates(
                     &replayed,
-                    false,
+                    session_id,
                     &SessionOptionState::default(),
                     Some(project.path()),
                 );
@@ -80,9 +83,8 @@ impl AntigravityProvider {
             }
         };
 
-        let model = fast_model(lock(&connection.choices).as_ref());
-        let executable = self.executable()?;
-        let title = generate_title(&executable, &excerpt, model.as_ref())?;
+        let model = fast_model(lock(&connection.choices).get(project.path()));
+        let title = generate_title(self, &excerpt, model.as_ref())?;
 
         {
             let mut metadata = lock(&self.inner.metadata);
@@ -114,7 +116,6 @@ const MAX_TURNS: usize = 12;
 const MAX_TURN_CHARS: usize = 400;
 const MAX_EXCERPT_CHARS: usize = 3_600;
 const MAX_TITLE_CHARS: usize = 80;
-const TITLE_PRINT_TIMEOUT: &str = "30s";
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Role {
@@ -264,25 +265,26 @@ pub(super) fn fast_model(choices: Option<&ProviderChoices>) -> Option<(String, O
     Some((model.id.clone(), effort))
 }
 
-pub(super) fn generate_title(
-    executable: &Path,
+fn generate_title(
+    provider: &AntigravityProvider,
     excerpt: &str,
     model: Option<&(String, Option<String>)>,
 ) -> Result<String, AntigravityError> {
     let prompt = format!(
         "Generate a concise, descriptive session title (3 to 7 words, no quotes, no trailing punctuation, no markdown, single line) that captures the current topic of this conversation. Reply with ONLY the title.\n\nConversation:\n{excerpt}"
     );
-    let raw = print_text(executable, &prompt, model)?;
+    let raw = print_text(provider, &prompt, model)?;
     sanitize_title(&raw)
         .ok_or_else(|| AntigravityError::Protocol("Antigravity title response was empty".into()))
 }
 
 fn print_text(
-    executable: &Path,
+    provider: &AntigravityProvider,
     prompt: &str,
     model: Option<&(String, Option<String>)>,
 ) -> Result<String, AntigravityError> {
-    let mut command = Command::new(executable);
+    let executable = provider.executable()?;
+    let mut command = Command::new(&executable);
     command
         .args([
             "--print",
@@ -290,24 +292,16 @@ fn print_text(
             "--disable-slash-commands",
             "--output-format",
             "json",
-            "--print-timeout",
-            TITLE_PRINT_TIMEOUT,
         ])
         .current_dir(std::env::temp_dir())
-        .env("PATH", crate::executable::path(executable))
-        .stdin(Stdio::null());
+        .env("PATH", crate::executable::path(&executable));
     if let Some((model_id, effort)) = model {
         command.args(["--model", model_id]);
         if let Some(effort) = effort {
             command.args(["--effort", effort]);
         }
     }
-    let output = command.output().map_err(|error| {
-        AntigravityError::Launch(format!(
-            "Could not run `{}` --print for title generation: {error}",
-            executable.display()
-        ))
-    })?;
+    let output = provider.print_output(&mut command)?;
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr).trim().to_owned();
         return Err(AntigravityError::Protocol(if stderr.is_empty() {
@@ -396,6 +390,7 @@ mod tests {
                         name: "High".into(),
                     }],
                     default_effort: Some("high".into()),
+                    ..Default::default()
                 },
                 ProviderModelChoice {
                     id: "gemini-3.8-flash".into(),
@@ -413,6 +408,7 @@ mod tests {
                         },
                     ],
                     default_effort: Some("medium".into()),
+                    ..Default::default()
                 },
             ],
         };

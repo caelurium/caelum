@@ -23,6 +23,12 @@ interactions = {
         {"t": 0.30, "type": "key", "name": "Tab", "ctrl": True},
     ]),
     "session-focus-model": ("provider-agents", [{"t": 0.25, "key": "settings-focus-model-trigger"}]),
+    "antigravity-modes": ("antigravity-composer", [{"t": 0.25, "key": "agent-trigger"}]),
+    "antigravity-subagent": ("antigravity-composer", [
+        {"t": 0.1, "type": "key", "name": "Escape"},
+        {"t": 0.35, "key": "subagent-0-acp-tool-review"},
+        {"t": 0.65, "type": "scroll", "key": "live-transcript-0", "dy": -180, "dur": 0.15},
+    ]),
     "ssh-providers": ("ssh-worktree", [{"t": 0.25, "key": "nav-settings"}, {"t": 0.5, "key": "settings-providers"}]),
     "ssh-provider-scope": ("ssh-worktree", [
         {"t": 0.2, "key": "nav-settings"}, {"t": 0.4, "key": "settings-providers"},
@@ -327,6 +333,14 @@ interactions = {
     "worktrees-form": ("worktree-create", []),
     "worktree-prune-preview": ("worktrees", [{"t": 0.25, "key": "prune-worktrees"}]),
     "composer-permissions": ("", [{"t": 0.25, "key": "composer-add"}, {"t": 0.5, "key": "permissions-trigger"}]),
+    "composer-fast-mode": ("composer-codex", [
+        {"t": 0.2, "key": "model-trigger"}, {"t": 0.45, "key": "model-fast-mode"},
+        {"t": 0.7, "type": "move", "x": 0, "y": 0},
+    ]),
+    "composer-fast": ("composer-codex", [
+        {"t": 0.2, "key": "model-trigger"}, {"t": 0.45, "key": "model-fast-mode"},
+        {"t": 0.7, "type": "key", "name": "Escape"},
+    ]),
     "composer-add": ("composer-options", [{"t": 0.25, "key": "composer-add"}]),
     "new-session-draft": ("session-feed", [{"t": 0.25, "key": "thread-tabs-new"}]),
     "composer-target": ("composer-options", [{"t": 0.25, "key": "composer-target"}]),
@@ -553,6 +567,7 @@ scenes += ("turn-summary", "turn-summary-compact", "message-actions", "steering"
 scenes += ("overlapping-edits", "overlapping-edits-many")
 scenes += ("work-fold", "work-fold-codex", "work-fold-expanded", "work-fold-live", "work-fold-failed", "work-fold-exit", "work-fold-fetch")
 scenes += ("composer-skills",)
+scenes += ("codex-skills", "antigravity-composer", "antigravity-settings")
 scenes += ("shells-collapsed", "scheduled-watch", "vercel", "vercel-settings", "sidebar-projects")
 scenes += ("shell-completed", "shell-output-completed", "shell-output-expired")
 scenes += ("checkout-output",)
@@ -604,6 +619,9 @@ MERMAID = (("figure", "Mermaid"), ("img", "Mermaid diagram"))
 FALLBACK_SOURCE = "flowchart LR\n  A -->"
 FILE_IMAGE = "black-hole-ascii-dark-background.png"
 EXPECTATIONS = {
+    "codex-skills": Expect(texts=("Skills", "$review")),
+    "composer-fast-mode": Expect((("switch", "Fast mode"),), texts=("· High · Fast",)),
+    "composer-fast": Expect(texts=("· High · Fast",)),
     "remote-project-choice": Expect(texts=("Empty workspace", "Open project folder…")),
     "remote-empty-workspace": Expect(texts=("Empty workspace", "Harness", "Create VM")),
     "terminal-single": Expect((("tab", "Terminal 1"), ("log", "Terminal output")), texts=("$ git status",)),

@@ -1,7 +1,7 @@
 use super::source::Source;
 use crate::{composer::chrome::Draft, live::Live, panels::Screen};
 use caelum_core::{
-    application::{Options, Scope},
+    application::{Options, Provider, Scope},
     remote::VmProvider,
 };
 
@@ -159,20 +159,23 @@ impl Owner {
             && l.app.provider_options(scope).is_some_and(|saved| {
                 saved.model == current.model
                     && saved.effort == current.effort
+                    && saved.service_tier == current.service_tier
                     && saved.agent == current.agent
             })
+    }
+
+    fn browsing_current(&self, l: &Live) -> bool {
+        self.active(l)
+            && l.models
+                .browsing()
+                .is_some_and(|(owner, tab)| owner == self && *tab == self.source())
     }
 
     pub(super) fn save_defaults(&self, l: &mut Live) {
         let Self::Session(i, scope) = self else {
             return;
         };
-        if !self.active(l)
-            || !l
-                .models
-                .browsing()
-                .is_some_and(|(owner, tab)| owner == self && *tab == self.source())
-        {
+        if !self.browsing_current(l) {
             return;
         }
         // Permissions have their own setting. Never promote a session override.
@@ -188,11 +191,63 @@ impl Owner {
         l.app.edit_provider_options(scope, |saved| {
             saved.model = options.model;
             saved.effort = options.effort;
+            saved.service_tier = options.service_tier;
             saved.agent = options.agent;
         });
         l.app
             .set_default_provider_for(Some(&scope.project), scope.provider);
         l.models.query.focused = true;
+    }
+
+    pub(super) fn fast_mode<'a>(
+        &self,
+        l: &'a Live,
+    ) -> Option<(&'a caelum_protocol::ModelServiceTier, bool)> {
+        let (Self::Home(scope, _) | Self::Session(_, scope)) = self else {
+            return None;
+        };
+        if scope.provider != Provider::Codex {
+            return None;
+        }
+        let options = self.options(l);
+        let model = self
+            .source()
+            .model(&l.app, options.model.as_deref().unwrap_or_default())?;
+        let fast = model.service_tiers.iter().find(|tier| tier.is_fast())?;
+        let tier = options
+            .service_tier
+            .as_deref()
+            .or(model.default_service_tier.as_deref())
+            .and_then(|id| model.service_tier_id(id));
+        Some((fast, tier == Some(fast.id.as_str())))
+    }
+
+    pub(super) fn toggle_fast_mode(&self, l: &mut Live) {
+        if !self.browsing_current(l) {
+            return;
+        }
+        let Some((fast, enabled)) = self.fast_mode(l) else {
+            return;
+        };
+        let tier = Some(if enabled {
+            "default".into()
+        } else {
+            fast.id.clone()
+        });
+        match self {
+            Self::Session(i, _) => {
+                l.app.sessions[*i].options.service_tier = tier;
+                l.app.options_changed(*i);
+            }
+            Self::Home(scope, _) => {
+                let mut options = l.app.home_options();
+                options.service_tier = tier;
+                l.app.home.draft.options = options;
+                l.app.home.draft.provider = Some(scope.provider);
+            }
+            _ => return,
+        }
+        l.schedule();
     }
 
     pub(super) fn model_trigger(&self) -> String {
@@ -272,11 +327,9 @@ impl Owner {
                         .then(|| source.default_model(&l.app).map(str::to_owned))
                         .flatten()
                 });
-                let effort = source
-                    .models(&l.app)
-                    .iter()
-                    .find(|m| Some(&m.id) == model.as_ref())
-                    .and_then(|m| m.default_effort.clone());
+                let choice = model.as_deref().and_then(|id| source.model(&l.app, id));
+                let effort = choice.and_then(|m| m.default_effort.clone());
+                let tier = choice.and_then(|m| m.default_service_tier.clone());
                 if let Self::Subagent(_, agent) = self {
                     l.app
                         .set_subagent_model(scope.clone(), agent.clone(), model, effort);
@@ -286,6 +339,7 @@ impl Owner {
                 let update = |o: &mut Options| {
                     o.model = model;
                     o.effort = effort;
+                    o.service_tier = tier;
                 };
                 match self {
                     Self::Home(..) => {

@@ -30,6 +30,9 @@ assert Path.cwd() != project
 
 models = {'thread-existing': 'saved-model'}
 efforts = {'thread-existing': 'low'}
+options = {'thread-existing': {'serviceTier': 'priority', 'approvalPolicy': 'on-request',
+                               'approvalsReviewer': 'guardian_subagent', 'sandbox': {'type': 'workspaceWrite'}}}
+fast = {'id': 'priority', 'name': 'Fast', 'description': '2x speed, increased usage'}
 directories = {'thread-existing': project, 'foreign-thread': root}
 archived = set()
 deleted = set()
@@ -197,12 +200,16 @@ class Client(BaseHTTPRequestHandler):
             directories[tid] = cwd
             models[tid] = params.get('model') or 'default-model'
             efforts[tid] = 'medium'
+            options[tid] = {'approvalPolicy': params['approvalPolicy'], 'approvalsReviewer': params['approvalsReviewer'],
+                            'sandbox': {'type': 'dangerFullAccess' if params['sandbox'] == 'danger-full-access' else 'workspaceWrite'},
+                            'serviceTier': params.get('serviceTier', 'default')}
             self.subscriptions.add(tid)
-            reply(thread=thread(tid), model=models[tid], reasoningEffort=efforts[tid])
+            reply(thread=thread(tid), model=models[tid], reasoningEffort=efforts[tid], **options[tid])
         elif method == 'thread/resume':
             assert params['excludeTurns']
             self.subscriptions.add(tid)
-            reply(thread=dict(thread(tid), name='Resumed', turns=[]), model=models[tid], reasoningEffort=efforts[tid])
+            reply(thread=dict(thread(tid), name='Resumed', turns=[]), model=models[tid],
+                  reasoningEffort=efforts[tid], **options.get(tid, {}))
             for message in list(pending.values()):
                 if message['params']['threadId'] == tid:
                     self.send(message)
@@ -212,16 +219,45 @@ class Client(BaseHTTPRequestHandler):
             reply(data=[
                 {'model': 'test-model', 'displayName': 'Test model', 'isDefault': True,
                  'contextWindow': 200000, 'maxContextTokens': 400000, 'defaultReasoningEffort': 'medium',
+                 'serviceTiers': [fast], 'defaultServiceTier': 'priority',
                  'supportedReasoningEfforts': [{'reasoningEffort': level} for level in ('low', 'medium', 'high')]},
                 {'model': 'snake', 'displayName': 'Snake', 'context_window': 64000},
                 {'model': 'max', 'displayName': 'Max', 'contextWindow': None, 'maxContextTokens': 128000},
                 {'model': 'invalid', 'displayName': 'Invalid', 'contextWindow': 0, 'context_window': '1', 'maxContextTokens': -1},
                 {'model': 'missing', 'displayName': 'Missing'},
-                {'model': 'configured-model', 'displayName': 'Configured model'},
+                {'model': 'configured-model', 'displayName': 'Configured model', 'serviceTiers': [fast],
+                 'defaultServiceTier': None},
             ], nextCursor=None)
         elif method == 'config/read':
             assert params['cwd'] == str(project)
-            reply(config={'model': 'configured-model', 'model_context_window': 96000})
+            config = {'model': 'configured-model', 'model_context_window': 96000}
+            if (project / 'fast-config').exists():
+                config['service_tier'] = 'fast'
+            reply(config=config)
+        elif method == 'skills/list':
+            assert params == {'cwds': [str(project)]}
+            skill = {'name': 'ship', 'path': str(project / 'ship/SKILL.md'), 'description': 'Full description',
+                     'interface': {'displayName': 'Ship changes', 'shortDescription': 'Check the release'}, 'enabled': True}
+            reply(data=[
+                {'cwd': str(root), 'skills': [dict(skill, name='foreign')]},
+                {'cwd': str(project), 'skills': [skill, dict(skill, name='hidden', enabled=False),
+                                                 dict(skill, name='docs', interface=None),
+                                                 dict(skill, path='duplicate')]},
+            ])
+        elif method in ('thread/compact/start', 'review/start'):
+            compact = method == 'thread/compact/start'
+            (cwd / 'command-request.json').write_text(json.dumps(request))
+            if (cwd / 'command-error').exists():
+                return error('command failed')
+            turn = {'id': 'compact' if compact else 'review', 'status': 'inProgress'}
+            self.event('turn/started', threadId=tid, turn=turn)
+            self.event('item/completed', threadId=tid, turnId=turn['id'],
+                       item={'id': 'result', 'type': 'contextCompaction' if compact else 'exitedReviewMode'})
+            self.event('turn/completed', threadId=tid, turn=dict(turn, status='completed'))
+            if compact:
+                reply()
+            else:
+                reply(turn=turn, reviewThreadId=tid)
         elif method == 'thread/turns/list':
             assert params['itemsView'] in ('full', 'notLoaded') and params['sortDirection'] == 'desc'
             if params['limit'] == 1 and params['itemsView'] == 'notLoaded':
@@ -262,6 +298,11 @@ class Client(BaseHTTPRequestHandler):
                 models[tid] = params['model']
             if params.get('effort'):
                 efforts[tid] = params['effort']
+            for key in ('serviceTier', 'approvalPolicy', 'approvalsReviewer'):
+                if key in params:
+                    options.setdefault(tid, {})[key] = params[key]
+            if 'sandboxPolicy' in params:
+                options.setdefault(tid, {})['sandbox'] = params['sandboxPolicy']
             if prompt in ['stop-before-history', 'stay-active', 'persistent', 'request-approval', 'request-question']:
                 turn_id = {'stop-before-history': 'turn-starting', 'stay-active': 'turn-active'}.get(prompt, prompt)
                 turn = {'id': turn_id, 'status': 'inProgress', 'items': []}

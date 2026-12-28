@@ -54,7 +54,7 @@ impl EditorOwner {
             Self::Home(_) => l.app.home_scope()?,
             _ => return None,
         };
-        (scope.provider == caelum_core::application::Provider::OpenCode).then_some(scope)
+        scope.provider.supports_skills().then_some(scope)
     }
     pub(super) fn editor<'a>(&self, l: &'a Live) -> Option<&'a TextEdit> {
         match self {

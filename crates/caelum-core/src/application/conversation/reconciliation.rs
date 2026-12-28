@@ -16,7 +16,15 @@ pub(super) fn put_single(conversation: &mut Conversation, entry: Entry) {
         {
             let placeholder = Entry::new(String::new(), EntryKind::Tool, String::new(), false);
             let current = std::mem::replace(&mut conversation.entries[index], placeholder);
-            conversation.entries[index] = merge_entry(entry, current);
+            // ACP has already merged the partial tool update into the raw
+            // invocation. Its content is a replacement, not a stream delta.
+            conversation.entries[index] = if entry.metadata["acp"].is_object() {
+                let mut entry = snapshot_entry(entry);
+                entry.started_at = current.started_at.or(entry.started_at);
+                entry
+            } else {
+                merge_entry(entry, current)
+            };
             if subagent_relevant(&conversation.entries[index]) {
                 super::subagents::reconcile(&mut conversation.entries);
             }
@@ -569,7 +577,11 @@ fn merge_entry(mut snapshot: Entry, mut current: Entry) -> Entry {
         if shell {
             super::shells::merge_result(&mut snapshot, &current);
         }
-        if shell || codex_tool || (snapshot.background() && !current.complete()) {
+        if shell
+            || codex_tool
+            || snapshot.metadata["acp"].is_object()
+            || (snapshot.background() && !current.complete())
+        {
             merge_missing_metadata(&mut snapshot.metadata, &current.metadata);
         } else {
             overlay_metadata(&mut snapshot.metadata, &current.metadata);

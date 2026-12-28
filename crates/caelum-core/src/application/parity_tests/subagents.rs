@@ -609,14 +609,14 @@ fn background_orchestrator_keeps_main_session_nonblocking_with_single_final_noti
                         parent_id: None,
                         options: Options::default(),
                     },
-                    caelum_protocol::SessionHistoryPage {
+                    Box::new(caelum_protocol::SessionHistoryPage {
                         data: Vec::new(),
                         next_cursor: None,
                         is_working: Some(false),
                         model: None,
                         effort: None,
                         agent: None,
-                    },
+                    }),
                 )),
             ));
         }

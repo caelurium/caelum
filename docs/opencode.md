@@ -54,6 +54,22 @@ Antigravity uses ACP `session/list` and `session/load` to replay
 history. Neither adapter can verify and take over another client’s live
 request channel. Their normal resumed conversations still support new turns.
 
+### Antigravity recovery
+
+With `agy` 1.6.4, Caelum runs `agy acp --stdio --process-per-session` from
+an empty directory and supplies each checkout as the session's `cwd`.
+`agy server` and `/detach` serve interactive CLI sessions. ACP advertises
+`session/load` and `session/resume`, but neither transfers a running stdio
+prompt, permission requests or its event stream to another client. Loading
+an active session can interrupt the prompt.
+
+On exit, Caelum closes ACP stdin and gives `agy` up to two seconds to flush
+history and stop its workers before terminating the process. On connection
+loss, pending requests are dismissed and unfinished work is marked interrupted.
+Reopening the conversation starts a fresh connection and replays saved updates
+with `session/load`. Check the last messages and local changes before continuing.
+Caelum never automatically resends the interrupted prompt.
+
 ### Moved sessions
 
 If OpenCode moves a session to another linked Git worktree, refreshing or restoring

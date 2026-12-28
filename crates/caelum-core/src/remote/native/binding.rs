@@ -113,6 +113,7 @@ impl Binding {
             | Command::History(k, _)
             | Command::HandoffChat(k)
             | Command::CodexControlHistory(k, _)
+            | Command::RunCodexCommand(k, _)
             | Command::Send(k, ..)
             | Command::Steer(k, ..)
             | Command::RunOpenCodeCommand(k, ..)

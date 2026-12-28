@@ -187,15 +187,15 @@ fn begin(workspace: &mut Workspace) -> (usize, u64, Summary) {
     (index, request, summary)
 }
 
-fn history(working: bool) -> SessionHistoryPage {
-    SessionHistoryPage {
+fn history(working: bool) -> Box<SessionHistoryPage> {
+    Box::new(SessionHistoryPage {
         data: vec![json!({"id":"msg_saved", "type":"user", "text":"Saved prompt"})],
         next_cursor: Some("older".into()),
         is_working: Some(working),
         model: Some("local/saved".into()),
         effort: Some("high".into()),
         agent: Some("build".into()),
-    }
+    })
 }
 
 fn event(method: &str, mut data: serde_json::Value) -> Event {

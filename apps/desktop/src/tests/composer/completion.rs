@@ -4,14 +4,21 @@ use super::*;
 fn skill_completion_inserts_the_id_in_home_and_conversation_without_sending() {
     use crate::live::{live, live_mut};
     use caelum_core::application::{Command, Event, Provider, Reply};
-    for (scene, field) in [("composer-empty", "live-draft-0"), ("home", "home-draft")] {
+    for (scene, field, provider) in [
+        ("composer-empty", "live-draft-0", Provider::OpenCode),
+        ("composer-codex", "live-draft-0", Provider::Codex),
+        ("composer-empty", "live-draft-0", Provider::Antigravity),
+        ("home", "home-draft", Provider::OpenCode),
+        ("home", "home-draft", Provider::Codex),
+        ("home", "home-draft", Provider::Antigravity),
+    ] {
         let mut rt = design_runtime(scene, (800., 620.));
         rt.update(|s, _| {
             let app = &mut live_mut(s).app;
             if scene == "home" {
-                app.home_set_provider(Provider::OpenCode);
+                app.home_set_provider(provider);
             } else {
-                app.sessions[0].scope.provider = Provider::OpenCode;
+                app.sessions[0].scope.provider = provider;
             }
         });
         fill(&mut rt, field, "café $rev");
@@ -20,7 +27,9 @@ fn skill_completion_inserts_the_id_in_home_and_conversation_without_sending() {
             let (id, _) = app
                 .commands()
                 .into_iter()
-                .find(|(_, cmd)| matches!(cmd, Command::Skills(_)))
+                .find(
+                    |(_, cmd)| matches!(cmd, Command::Skills(scope) if scope.provider == provider),
+                )
                 .unwrap();
             app.apply(Event::Completed(
                 id,
@@ -43,6 +52,44 @@ fn skill_completion_inserts_the_id_in_home_and_conversation_without_sending() {
         );
         assert!(!live(&rt.state).app.sessions.iter().any(|s| s.submitting()));
     }
+}
+
+#[test]
+fn antigravity_session_command_updates_drive_the_menu_and_compaction() {
+    use crate::live::{live, live_mut};
+    use caelum_core::application::{Command, Event, Provider};
+    let mut rt = design_runtime("composer-empty", (800., 620.));
+    rt.update(|s, _| {
+        let app = &mut live_mut(s).app;
+        let session = &mut app.sessions[0];
+        session.scope.provider = Provider::Antigravity;
+        session.remote_id = Some("current".into());
+        let project_path = session.scope.project.clone();
+        app.apply(Event::Antigravity(caelum_protocol::AntigravityEvent {
+            project_path,
+            session_id: Some("current".into()),
+            method: "available_commands_update".into(),
+            params: serde_json::json!({"availableCommands":[{"name":"compact","description":"Summarize history"}]}),
+        }));
+        app.commands();
+    });
+    assert!(live(&rt.state).app.supports_compaction(0));
+    fill(&mut rt, "live-draft-0", "/compac");
+    rt.update(|s, _| {
+        let app = &mut live_mut(s).app;
+        app.templates = caelum_core::templates::Catalog::Ready {
+            target: caelum_core::templates::Target::Checkout(app.sessions[0].scope.project.clone()),
+            items: vec![],
+        };
+    });
+    assert_eq!(
+        element(&rt, "completion-0").label.as_deref(),
+        Some("/compact")
+    );
+    key(&mut rt, Key::Enter, Mods::default());
+    assert!(live_mut(&mut rt.state).app.commands().iter().any(|(_, c)| {
+        matches!(c, Command::Send(key, text, ..) if key.scope.provider == Provider::Antigravity && text == "/compact")
+    }));
 }
 
 #[test]

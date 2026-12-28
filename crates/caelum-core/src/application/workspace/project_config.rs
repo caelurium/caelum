@@ -87,6 +87,9 @@ impl Workspace {
                 .is_none_or(|provider| provider == scope.provider);
             if matches_provider {
                 if let Some(model) = &cfg.defaults.model {
+                    if options.model.as_ref() != Some(model) {
+                        options.service_tier = None;
+                    }
                     options.model = Some(model.clone());
                 }
                 if let Some(effort) = &cfg.defaults.effort {

@@ -348,6 +348,26 @@ pub(super) fn providers(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {
             .pb(10.),
         );
     } else {
+        if provider == Provider::Antigravity
+            && let Some(modes) = choices.map(|c| &c.agents).filter(|m| !m.is_empty())
+        {
+            let mut labels = vec!["Provider default".to_owned()];
+            labels.extend(modes.iter().map(|mode| mode.name.clone()));
+            let current = modes
+                .iter()
+                .find(|m| Some(&m.id) == options.agent.as_ref())
+                .map_or("Provider default", |m| m.name.as_str());
+            let target = scope.clone();
+            let modes = modes.clone();
+            let mode = picker_field(s, "Default mode", &labels, current, move |s, label| {
+                let id = modes.iter().find(|m| m.name == label).map(|m| m.id.clone());
+                live_mut(s)
+                    .app
+                    .edit_provider_options(&target, |o| o.agent = id);
+            })
+            .build(k, layers);
+            defaults.push(setting_row("Mode", "", mode, k));
+        }
         defaults.push(setting_row(
             "Model",
             "",

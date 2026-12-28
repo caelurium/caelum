@@ -82,7 +82,7 @@ fn a_detached_turn_rejoins_with_live_items_history_and_no_second_start() {
     assert_eq!(replay.params["item"]["text"], "before");
     let turn = replay.params["turnId"].as_str().unwrap();
     second
-        .steer_prompt(path, &thread, turn, "Adjust course")
+        .steer_prompt(path, &thread, turn, "Adjust course", &[])
         .unwrap();
     let echo = next(&events, "item/completed");
     assert_eq!(echo.params["threadId"], thread);

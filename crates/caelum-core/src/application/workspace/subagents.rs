@@ -400,8 +400,7 @@ impl Workspace {
             scope: scope.clone(),
             id: child.clone(),
         };
-        if !matches!(scope.provider, Provider::OpenCode | Provider::Codex)
-            || owner.has_previous_key(&key)
+        if owner.has_previous_key(&key)
             || (scope == owner.scope && owner.remote_id.as_deref() == Some(&child))
         {
             return None;

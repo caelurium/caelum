@@ -354,6 +354,8 @@ pub(crate) const SCENES: &[Scene] = &[
     ("review-threads", |s| scene(s, "review-threads")),
     ("providers", |s| scene(s, "providers")),
     ("provider-agents", |s| scene(s, "provider-agents")),
+    ("antigravity-settings", |s| scene(s, "antigravity-settings")),
+    ("antigravity-composer", |s| scene(s, "antigravity-composer")),
     ("notifications", |s| scene(s, "notifications")),
     ("storage", |s| scene(s, "storage")),
     ("about", |s| scene(s, "about")),
@@ -366,25 +368,11 @@ pub(crate) const SCENES: &[Scene] = &[
     ("vercel-about", |s| scene(s, "vercel-about")),
     ("vercel-about-update", |s| scene(s, "vercel-about-update")),
     ("models", |s| scene(s, "models")),
+    ("composer-codex", |s| scene(s, "composer-codex")),
     ("vercel-models", models::vercel),
     ("models-settings", |s| models::scene(s, "models-settings")),
-    ("composer-skills", |s| {
-        scene(s, "composer-empty");
-        let l = crate::live::live_mut(s);
-        l.app.sessions[0].scope.provider = caelum_core::application::Provider::OpenCode;
-        let scope = l.app.sessions[0].scope.clone();
-        l.app.skills.insert(
-            scope,
-            Ok(vec![caelum_core::opencode::Skill {
-                id: "review".into(),
-                name: "Code Review".into(),
-                description: "Review a change for correctness and regressions".into(),
-            }]),
-        );
-        l.drafts[0].replace_text("Use $rev");
-        l.drafts[0].set_caret("Use $rev".len());
-        l.drafts[0].focused = true;
-    }),
+    ("composer-skills", |s| models::skills(s, "composer-empty")),
+    ("codex-skills", |s| models::skills(s, "composer-codex")),
     ("composer-commands", |s| {
         use caelum_core::templates::{Catalog, Target, Template};
         scene(s, "composer-empty");
