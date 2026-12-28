@@ -36,13 +36,7 @@ impl OpenCodeProvider {
         let body = if before {
             json!({"before":message})
         } else {
-            let latest = server.request_json(
-                Method::GET,
-                &format!("{route}/message"),
-                &[("limit", "1".into()), ("order", "desc".into())],
-                None,
-            )?;
-            if latest.pointer("/data/0/id").and_then(Value::as_str) != Some(message) {
+            if !at_tip(&server, &route, message)? {
                 return Err(OpenCodeError::Protocol(
                     "The conversation changed. Reload the fork picker to choose the new endpoint."
                         .into(),
@@ -115,20 +109,23 @@ impl OpenCodeProvider {
 
         let mut sessions = Vec::with_capacity(values.len());
         for value in values {
-            if session_directory(value).is_some_and(|directory| project.matches(directory)) {
-                if let Some(mut session) = session_info(value) {
-                    if project.is_remote()
-                        && session.id.strip_prefix("ses_pool").is_some_and(|s| {
-                            s.len() == 32 && s.bytes().all(|b| b.is_ascii_hexdigit())
-                        })
-                    {
-                        continue;
-                    }
-                    session.is_working = active.contains(&session.id);
-                    server.remember_session(&session.id);
-                    sessions.push(session);
-                }
+            if !session_directory(value).is_some_and(|directory| project.matches(directory)) {
+                continue;
             }
+            let Some(mut session) = session_info(value) else {
+                continue;
+            };
+            if project.is_remote()
+                && session
+                    .id
+                    .strip_prefix("ses_pool")
+                    .is_some_and(|s| s.len() == 32 && s.bytes().all(|b| b.is_ascii_hexdigit()))
+            {
+                continue;
+            }
+            session.is_working = active.contains(&session.id);
+            server.remember_session(&session.id);
+            sessions.push(session);
         }
 
         Ok(OpenCodeSessionList {
@@ -153,23 +150,11 @@ impl OpenCodeProvider {
     ) -> Result<OpenCodeSessionInfo, OpenCodeError> {
         let project = self.project(project_path)?;
         let server = self.server(&project)?;
-        let fallback = if model.is_none() && effort.is_some() {
-            let query = [(
-                "location[directory]",
-                project.path().to_string_lossy().into_owned(),
-            )];
-            let response = server.request_json(Method::GET, "/api/model/default", &query, None)?;
-            Some(response.get("data").and_then(model_id).ok_or_else(|| {
-                OpenCodeError::Protocol("no model available for the selected effort".into())
-            })?)
-        } else {
-            None
+        let model = match model {
+            Some(model) => model_ref(model, effort)?,
+            None if effort.is_some() => model_ref(&server.default_model(&project)?, effort)?,
+            None => Value::Null,
         };
-
-        let model = model
-            .or(fallback.as_deref())
-            .map(|model| model_ref(model, effort))
-            .transpose()?;
         let response = server.request_json(
             Method::POST,
             "/api/session",
@@ -412,13 +397,7 @@ impl OpenCodeProvider {
                     .into(),
             ));
         }
-        let latest = server.request_json(
-            Method::GET,
-            &format!("{route}/message"),
-            &[("order", "desc".into()), ("limit", "1".into())],
-            None,
-        )?;
-        if latest.pointer("/data/0/id").and_then(Value::as_str) != Some(tip) {
+        if !at_tip(&server, &route, tip)? {
             return Err(OpenCodeError::Protocol(
                 "History changed. Reopen /rewind to review the new boundary.".into(),
             ));
@@ -644,6 +623,16 @@ impl OpenCodeProvider {
     }
 }
 
+fn at_tip(server: &OpenCodeServer, route: &str, message: &str) -> Result<bool, OpenCodeError> {
+    let latest = server.request_json(
+        Method::GET,
+        &format!("{route}/message"),
+        &[("order", "desc".into()), ("limit", "1".into())],
+        None,
+    )?;
+    Ok(latest.pointer("/data/0/id").and_then(Value::as_str) == Some(message))
+}
+
 const HISTORY_PAGE_LIMIT: usize = 50;
 
 fn history_on(
@@ -652,37 +641,41 @@ fn history_on(
     cursor: Option<&str>,
 ) -> Result<SessionHistoryPage, OpenCodeError> {
     let path = format!("/api/session/{}/message", session.id);
-    let mut query = vec![("limit", HISTORY_PAGE_LIMIT.to_string())];
-    if let Some(cursor) = cursor {
-        query.push(("cursor", cursor.to_owned()));
-    } else {
-        query.push(("order", "desc".to_owned()));
-    }
-    let response = server.request_json(Method::GET, &path, &query, None)?;
-    let messages = response
-        .get("data")
-        .and_then(Value::as_array)
-        .ok_or_else(|| OpenCodeError::Protocol("session history has no data array".into()))?;
-    let raw_cursor: Option<String> = serde_json::from_value(response["cursor"]["next"].clone())
-        .map_err(|_| {
-            OpenCodeError::Protocol("Session history returned an invalid cursor".into())
-        })?;
-    let has_more = response
-        .pointer("/cursor/hasMore")
-        .and_then(Value::as_bool)
-        .unwrap_or(true);
-    let next_cursor = if !has_more || messages.len() < HISTORY_PAGE_LIMIT {
-        None
-    } else {
-        raw_cursor.filter(|c| !c.is_empty())
+    let query = [
+        ("limit", HISTORY_PAGE_LIMIT.to_string()),
+        match cursor {
+            Some(cursor) => ("cursor", cursor.to_owned()),
+            None => ("order", "desc".to_owned()),
+        },
+    ];
+    let mut response = server.request_json(Method::GET, &path, &query, None)?;
+    let mut cursor = response
+        .get_mut("cursor")
+        .map(Value::take)
+        .unwrap_or_default();
+    let Some(Value::Array(mut messages)) = super::response_data(response) else {
+        return Err(OpenCodeError::Protocol(
+            "session history has no data array".into(),
+        ));
     };
+    let next_cursor = match cursor.get_mut("next").map(Value::take) {
+        None | Some(Value::Null) => None,
+        Some(Value::String(next)) => Some(next),
+        _ => {
+            return Err(OpenCodeError::Protocol(
+                "Session history returned an invalid cursor".into(),
+            ))
+        }
+    };
+    let has_more = messages.len() >= HISTORY_PAGE_LIMIT && cursor["hasMore"] != false;
+    messages.reverse();
     Ok(SessionHistoryPage {
         is_working: Some(session.is_working),
         model: session.model.clone(),
         effort: session.effort.clone(),
         agent: session.agent.clone(),
-        data: messages.iter().rev().cloned().collect(),
-        next_cursor,
+        data: messages,
+        next_cursor: next_cursor.filter(|c| has_more && !c.is_empty()),
     })
 }
 

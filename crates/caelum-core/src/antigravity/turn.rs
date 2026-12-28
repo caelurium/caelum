@@ -1,6 +1,48 @@
-use super::{lock, transport, AntigravityError, AntigravityProvider, Project, PROVIDER_NAME};
-use serde_json::json;
-use std::path::Path;
+use super::{
+    lock, transport, AcpConnection, AntigravityError, AntigravityEvent, AntigravityProvider,
+    PendingCall, Project, PROVIDER_NAME,
+};
+use serde_json::{json, Value};
+use std::{path::Path, sync::atomic::Ordering};
+
+impl AcpConnection {
+    pub(super) fn send_prompt(
+        &self,
+        project: &str,
+        session_id: &str,
+        blocks: Vec<Value>,
+    ) -> Result<(), AntigravityError> {
+        let request = self.next_id.fetch_add(1, Ordering::Relaxed);
+        let mut progress = lock(&self.progress);
+        progress.on_prompt_started(session_id, request);
+        transport::publish_event(
+            &self.subscribers,
+            AntigravityEvent {
+                project_path: project.to_owned(),
+                session_id: Some(session_id.to_owned()),
+                method: "antigravity/turnStarted".into(),
+                params: json!({
+                    "sessionId": session_id,
+                    "turnId": uuid::Uuid::new_v4().to_string(),
+                    "_created": crate::application::presentation::now(),
+                }),
+            },
+        );
+        drop(progress);
+
+        let mut params = json!({"sessionId": session_id});
+        params["prompt"] = Value::Array(blocks);
+        let call = PendingCall::Prompt {
+            session_id: session_id.to_owned(),
+            request,
+        };
+        if let Err(error) = self.send_request(request, "session/prompt", params, call) {
+            lock(&self.progress).on_prompt_send_failed(session_id, request);
+            return Err(error);
+        }
+        Ok(())
+    }
+}
 
 impl AntigravityProvider {
     pub fn send_prompt_with_options(

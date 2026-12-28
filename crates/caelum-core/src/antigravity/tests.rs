@@ -10,6 +10,37 @@ const FAKE_SERVER: &str = include_str!("tests/fixtures/server.py");
 mod lifecycle;
 mod parity;
 
+#[test]
+fn replay_joins_adjacent_chunks_but_keeps_role_and_usage_boundaries() {
+    use serde_json::json;
+
+    let page = super::protocol::history_from_updates(
+        &[
+            json!({"sessionUpdate":"user_message_chunk","text":"Explain "}),
+            json!({"sessionUpdate":"user_message_chunk","content":{"text":"café"},"text":"fallback"}),
+            json!({"sessionUpdate":"agent_thought_chunk","text":"Check"}),
+            json!({"sessionUpdate":"agent_thought_chunk","text":"ing"}),
+            json!({"sessionUpdate":"agent_message_chunk","text":"Here"}),
+            json!({"sessionUpdate":"agent_message_chunk","content":{"text":" it is."}}),
+            json!({"sessionUpdate":"usage_update","used":42,"size":100}),
+            json!({"sessionUpdate":"agent_message_chunk","text":"More."}),
+        ],
+        "s1",
+        &Default::default(),
+        None,
+    );
+    assert_eq!(
+        page.data,
+        [
+            json!({"id":"acp-user-1","type":"user","text":"Explain café"}),
+            json!({"id":"acp-reasoning-2","type":"reasoning","text":"Checking"}),
+            json!({"id":"acp-assistant-3","type":"assistant","text":"Here it is."}),
+            json!({"type":"usage","used":42,"size":100}),
+            json!({"id":"acp-assistant-4","type":"assistant","text":"More."}),
+        ]
+    );
+}
+
 struct Fixture {
     _dir: tempfile::TempDir,
     root: PathBuf,

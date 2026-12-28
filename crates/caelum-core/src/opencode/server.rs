@@ -404,11 +404,12 @@ impl OpenCodeServer {
 
     pub(super) fn active_sessions(&self) -> Result<HashSet<String>, OpenCodeError> {
         let response = self.request_json(Method::GET, "/api/session/active", &[], None)?;
-        let active = response
-            .get("data")
-            .and_then(Value::as_object)
-            .ok_or_else(|| OpenCodeError::Protocol("active sessions has no data map".into()))?;
-        Ok(active.keys().cloned().collect())
+        let Some(Value::Object(active)) = super::response_data(response) else {
+            return Err(OpenCodeError::Protocol(
+                "active sessions has no data map".into(),
+            ));
+        };
+        Ok(active.into_iter().map(|(id, _)| id).collect())
     }
 
     pub(super) fn owns_session(&self, session_id: &str) -> bool {

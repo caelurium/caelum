@@ -58,11 +58,14 @@ async fn websocket_reader_backpressures_bursts_and_accepts_an_18_mib_frame() {
     let (_writer, mut messages) = open(url).await;
     let result = tokio::task::spawn_blocking(move || {
         for index in 0..700 {
-            assert_eq!(messages.next().unwrap().unwrap(), index.to_string());
+            assert_eq!(
+                messages.blocking_recv().unwrap().unwrap(),
+                index.to_string()
+            );
         }
-        let frame = messages.next().unwrap().unwrap();
+        let frame = messages.blocking_recv().unwrap().unwrap();
         let size = frame.len();
-        let failure = messages.next().unwrap().unwrap_err().to_string();
+        let failure = messages.blocking_recv().unwrap().unwrap_err().to_string();
         (size, failure)
     })
     .await

@@ -194,12 +194,7 @@ impl OpenCodeProvider {
                     .request_json(Method::GET, "/api/provider", &query, None)
                     .ok()
             });
-            let default_model = scope.spawn(|| {
-                server
-                    .request_json(Method::GET, "/api/model/default", &query, None)
-                    .ok()
-                    .and_then(|response| model_id(response.get("data")?))
-            });
+            let default_model = scope.spawn(|| server.default_model(project).ok());
             let models = server.request_json(Method::GET, "/api/model", &query, None);
             (
                 models,
@@ -334,7 +329,7 @@ impl OpenCodeProvider {
             project.path().to_string_lossy().into_owned(),
         )];
         let response = server.request_json(Method::GET, "/api/command", &query, None)?;
-        serde_json::from_value(response.get("data").cloned().unwrap_or(Value::Null))
+        serde_json::from_value(response_data(response).unwrap_or_default())
             .map_err(|error| OpenCodeError::Protocol(format!("invalid command list: {error}")))
     }
 
@@ -347,9 +342,7 @@ impl OpenCodeProvider {
         )];
         let response =
             server.request_json(Method::GET, "/api/experimental/usage/limits", &query, None)?;
-        response
-            .get("data")
-            .cloned()
+        response_data(response)
             .ok_or_else(|| OpenCodeError::Protocol("usage response has no data".into()))
     }
 
@@ -430,11 +423,12 @@ impl OpenCodeProvider {
             &[],
             None,
         )?;
-        response
-            .get("data")
-            .and_then(Value::as_array)
-            .cloned()
-            .ok_or_else(|| OpenCodeError::Protocol("Inbox response has no data array".into()))
+        match response_data(response) {
+            Some(Value::Array(data)) => Ok(data),
+            _ => Err(OpenCodeError::Protocol(
+                "Inbox response has no data array".into(),
+            )),
+        }
     }
 
     pub fn cancel_queued_prompt(
@@ -546,6 +540,23 @@ impl OpenCodeProvider {
     }
 }
 
+fn response_data(mut response: Value) -> Option<Value> {
+    response.get_mut("data").map(Value::take)
+}
+
+impl OpenCodeServer {
+    fn default_model(&self, project: &Project) -> Result<String, OpenCodeError> {
+        let query = [(
+            "location[directory]",
+            project.path().to_string_lossy().into_owned(),
+        )];
+        let response = self.request_json(Method::GET, "/api/model/default", &query, None)?;
+        model_id(&response["data"]).ok_or_else(|| {
+            OpenCodeError::Protocol("no model available for the selected effort".into())
+        })
+    }
+}
+
 fn select_model(
     server: &OpenCodeServer,
     project: &Project,
@@ -556,20 +567,14 @@ fn select_model(
     if model.is_none() && effort.is_none() {
         return Ok(());
     }
-    let selected_model = model.or(session.model.as_deref());
-    let fallback = if selected_model.is_none() {
-        let query = [(
-            "location[directory]",
-            project.path().to_string_lossy().into_owned(),
-        )];
-        let response = server.request_json(Method::GET, "/api/model/default", &query, None)?;
-        response.get("data").and_then(model_id)
-    } else {
-        None
+    let fallback;
+    let selected_model = match model.or(session.model.as_deref()) {
+        Some(model) => model,
+        None => {
+            fallback = server.default_model(project)?;
+            &fallback
+        }
     };
-    let selected_model = selected_model.or(fallback.as_deref()).ok_or_else(|| {
-        OpenCodeError::Protocol("no model available for the selected effort".into())
-    })?;
 
     let selected_effort = effort.unwrap_or_else(|| {
         if model.is_some_and(|model| session.model.as_deref() != Some(model)) {

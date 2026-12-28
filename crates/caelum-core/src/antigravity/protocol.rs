@@ -319,7 +319,9 @@ pub(crate) fn format_plan_entries(entries: &[Value]) -> String {
         if !out.is_empty() {
             out.push('\n');
         }
-        out.push_str(&format!("{marker} {content}"));
+        out.push_str(marker);
+        out.push(' ');
+        out.push_str(content);
     }
     out
 }
@@ -332,63 +334,32 @@ pub(super) fn history_from_updates(
     project_path: Option<&Path>,
 ) -> SessionHistoryPage {
     let mut data: Vec<Value> = Vec::new();
-    let mut tool_positions: HashMap<String, usize> = HashMap::new();
-    let mut raw_tools: HashMap<String, Value> = HashMap::new();
+    let mut tool_positions: HashMap<&str, usize> = HashMap::new();
+    let mut raw_tools: HashMap<&str, Value> = HashMap::new();
     let mut counter: u64 = 0;
 
     for update in updates {
         let kind = update["sessionUpdate"].as_str().unwrap_or_default();
         match kind {
-            "user_message_chunk" => {
-                let text = chunk_text(update);
+            "user_message_chunk" | "agent_message_chunk" | "agent_thought_chunk" => {
+                let text = chunk_text_ref(update);
                 if text.is_empty() {
                     continue;
                 }
-                if let Some(last) = data.last_mut().filter(|item| item["type"] == "user") {
-                    if let Some(existing) = last["text"].as_str().map(str::to_owned) {
-                        last["text"] = Value::String(format!("{existing}{text}"));
+                let role = match kind {
+                    "user_message_chunk" => "user",
+                    "agent_message_chunk" => "assistant",
+                    _ => "reasoning",
+                };
+                if let Some(last) = data.last_mut().filter(|item| item["type"] == role) {
+                    if let Value::String(existing) = &mut last["text"] {
+                        existing.push_str(text);
                     }
                 } else {
                     counter += 1;
                     data.push(json!({
-                        "id": format!("acp-user-{counter}"),
-                        "type": "user",
-                        "text": text,
-                    }));
-                }
-            }
-            "agent_message_chunk" => {
-                let text = chunk_text(update);
-                if text.is_empty() {
-                    continue;
-                }
-                if let Some(last) = data.last_mut().filter(|item| item["type"] == "assistant") {
-                    if let Some(existing) = last["text"].as_str().map(str::to_owned) {
-                        last["text"] = Value::String(format!("{existing}{text}"));
-                    }
-                } else {
-                    counter += 1;
-                    data.push(json!({
-                        "id": format!("acp-assistant-{counter}"),
-                        "type": "assistant",
-                        "text": text,
-                    }));
-                }
-            }
-            "agent_thought_chunk" => {
-                let text = chunk_text(update);
-                if text.is_empty() {
-                    continue;
-                }
-                if let Some(last) = data.last_mut().filter(|item| item["type"] == "reasoning") {
-                    if let Some(existing) = last["text"].as_str().map(str::to_owned) {
-                        last["text"] = Value::String(format!("{existing}{text}"));
-                    }
-                } else {
-                    counter += 1;
-                    data.push(json!({
-                        "id": format!("acp-reasoning-{counter}"),
-                        "type": "reasoning",
+                        "id": format!("acp-{role}-{counter}"),
+                        "type": role,
                         "text": text,
                     }));
                 }
@@ -397,27 +368,25 @@ pub(super) fn history_from_updates(
                 let Some(tool_id) = update["toolCallId"].as_str().filter(|s| !s.is_empty()) else {
                     continue;
                 };
-                let raw_state = raw_tools
-                    .entry(tool_id.to_owned())
-                    .or_insert_with(|| Value::Object(serde_json::Map::new()));
+                let raw_state = raw_tools.entry(tool_id).or_default();
                 super::tools::merge_raw_tool(raw_state, update);
                 let normalized =
                     super::tools::normalize_tool(raw_state, project_path, Some(session_id));
-                let item = json!({
+                let mut item = json!({
                     "id": format!("acp-tool-{tool_id}"),
                     "type": "tool",
                     "toolCallId": tool_id,
-                    "name": normalized.name,
-                    "status": normalized.status,
-                    "input": normalized.input,
-                    "output": normalized.output,
-                    "error": normalized.error,
-                    "metadata": normalized.metadata,
                 });
+                item["name"] = normalized.name.into();
+                item["status"] = normalized.status.into();
+                item["input"] = normalized.input.into();
+                item["output"] = normalized.output.into();
+                item["error"] = normalized.error.into();
+                item["metadata"] = normalized.metadata;
                 if let Some(&pos) = tool_positions.get(tool_id) {
                     data[pos] = item;
                 } else {
-                    tool_positions.insert(tool_id.to_owned(), data.len());
+                    tool_positions.insert(tool_id, data.len());
                     data.push(item);
                 }
             }
@@ -438,7 +407,7 @@ pub(super) fn history_from_updates(
                         if let Some(&pos) = tool_positions.get("plan") {
                             data[pos] = item;
                         } else {
-                            tool_positions.insert("plan".into(), data.len());
+                            tool_positions.insert("plan", data.len());
                             data.push(item);
                         }
                     }
@@ -469,14 +438,14 @@ pub(super) fn history_from_updates(
 }
 
 pub(crate) fn chunk_text(update: &Value) -> String {
-    let content = &update["content"];
-    if let Some(text) = content["text"].as_str() {
-        return text.to_owned();
-    }
-    if let Some(text) = update["text"].as_str() {
-        return text.to_owned();
-    }
-    String::new()
+    chunk_text_ref(update).to_owned()
+}
+
+pub(super) fn chunk_text_ref(update: &Value) -> &str {
+    update["content"]["text"]
+        .as_str()
+        .or_else(|| update["text"].as_str())
+        .unwrap_or_default()
 }
 
 fn parse_timestamp_ms(value: &Value) -> Option<u64> {

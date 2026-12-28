@@ -457,8 +457,7 @@ impl CodexProvider {
                 {
                     let _ = connection.version.set(version);
                 }
-                connection.notify("initialized", json!({}))?;
-                Ok(Value::Null)
+                connection.notify("initialized", json!({}))
             });
         if let Err(error) = init_result {
             connection.close();
@@ -547,13 +546,6 @@ impl CodexConnection {
         if let Some(reader) = self.reader.lock().unwrap_or_else(|p| p.into_inner()).take() {
             let _ = reader.join();
         }
-    }
-}
-
-fn id_key(id: &Value) -> String {
-    match id {
-        Value::String(value) => value.clone(),
-        _ => id.to_string(),
     }
 }
 

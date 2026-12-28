@@ -2,7 +2,7 @@ use std::{
     collections::{HashMap, HashSet},
     path::{Path, PathBuf},
     sync::{
-        atomic::{AtomicBool, AtomicU64, Ordering},
+        atomic::{AtomicBool, AtomicU64},
         mpsc::{self, Receiver, Sender},
         Arc, Mutex, MutexGuard, Weak,
     },
@@ -43,9 +43,7 @@ const PROVIDER_NAME: &str = "antigravity";
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(60);
 const APPROVAL_TIMEOUT: Duration = Duration::from_secs(5 * 60);
 
-type PendingRequests = Arc<Mutex<HashMap<String, PendingCall>>>;
 type EventSubscribers = Arc<Mutex<Vec<Sender<AntigravityEvent>>>>;
-type ReplayBuffers = Arc<Mutex<HashMap<String, Sender<Value>>>>;
 
 enum PendingCall {
     Reply {
@@ -109,19 +107,20 @@ struct AcpConnection {
     process: process::Process,
     _launch_dir: tempfile::TempDir,
     writer: JsonLines,
-    pending: PendingRequests,
-    next_id: Arc<AtomicU64>,
-    alive: Arc<AtomicBool>,
+    pending: Mutex<HashMap<String, PendingCall>>,
+    next_id: AtomicU64,
+    alive: AtomicBool,
+    subscribers: EventSubscribers,
     workers: Mutex<HashMap<String, Arc<Mutex<Worker>>>>,
     progress: Arc<Mutex<progress::SessionProgressTracker>>,
-    replays: ReplayBuffers,
+    replays: Mutex<HashMap<String, Sender<Value>>>,
     choices: Mutex<HashMap<PathBuf, ProviderChoices>>,
-    tier: Arc<Mutex<Option<Value>>>,
-    commands: Arc<catalogue::Commands>,
-    session_titles: Arc<Mutex<HashMap<String, String>>>,
-    session_projects: Arc<Mutex<HashMap<String, String>>>,
+    tier: Mutex<Option<Value>>,
+    commands: catalogue::Commands,
+    session_titles: Mutex<HashMap<String, String>>,
+    session_projects: Mutex<HashMap<String, String>>,
     session_changes: Mutex<HashMap<String, LineChanges>>,
-    transcripts: Arc<Mutex<titles::TranscriptStore>>,
+    transcripts: Mutex<titles::TranscriptStore>,
 }
 
 impl AcpConnection {
@@ -134,22 +133,11 @@ impl AcpConnection {
 
 struct ReaderContext {
     processes: Weak<ProcessRegistry>,
-    process: process::Process,
-    pending: PendingRequests,
-    writer: JsonLines,
-    next_id: Arc<AtomicU64>,
-    alive: Arc<AtomicBool>,
-    subscribers: EventSubscribers,
+    connection: Arc<AcpConnection>,
     approvals: ApprovalBroker,
     questions: QuestionBroker,
-    default_project: PathBuf,
-    progress: Arc<Mutex<progress::SessionProgressTracker>>,
-    replays: ReplayBuffers,
-    commands: Arc<catalogue::Commands>,
+    default_project: String,
     metadata: Arc<Mutex<metadata::SessionMetadataStore>>,
-    session_titles: Arc<Mutex<HashMap<String, String>>>,
-    session_projects: Arc<Mutex<HashMap<String, String>>>,
-    transcripts: Arc<Mutex<titles::TranscriptStore>>,
 }
 
 impl AntigravityProvider {
@@ -336,7 +324,7 @@ impl AntigravityProvider {
         // A replay is history, not evidence that a worker survived EOF.
         let is_working = lock(&connection.progress).is_working(session_id);
         page.is_working = Some(is_working);
-        let project_str = project.path().to_string_lossy().into_owned();
+        let project_str = project.path().to_string_lossy();
         for item in &mut page.data {
             if !is_working
                 && item["type"] == "tool"
@@ -352,16 +340,9 @@ impl AntigravityProvider {
                 if let Some(raw) = item.pointer("/metadata/acp") {
                     questions::register_from_update(
                         &self.inner.questions,
-                        questions::QuestionReplyContext {
-                            project_path: project_str.clone(),
-                            session_id: session_id.to_owned(),
-                            writer: connection.writer.clone(),
-                            pending: connection.pending.clone(),
-                            next_id: connection.next_id.clone(),
-                            alive: connection.alive.clone(),
-                            progress: connection.progress.clone(),
-                            subscribers: self.inner.subscribers.clone(),
-                        },
+                        &connection,
+                        &project_str,
+                        session_id,
                         raw,
                     );
                 }
@@ -562,36 +543,11 @@ impl AntigravityProvider {
             blocks.push(json!({"type":"text","text":context}));
         }
         lock(&connection.transcripts).record_user_prompt(session_id, prompt);
-        self.inner.questions.clear(
-            PROVIDER_NAME,
-            &project.path().to_string_lossy(),
-            Some(session_id),
-        );
-        let request = connection.next_id.fetch_add(1, Ordering::Relaxed);
-        let mut progress = lock(&connection.progress);
-        progress.on_prompt_started(session_id, request);
-        transport::publish_event(
-            &self.inner.subscribers,
-            AntigravityEvent {
-                project_path: project.path().to_string_lossy().into_owned(),
-                session_id: Some(session_id.to_owned()),
-                method: "antigravity/turnStarted".into(),
-                params: json!({ "sessionId": session_id, "turnId":uuid::Uuid::new_v4().to_string(), "_created":crate::application::presentation::now() }),
-            },
-        );
-        drop(progress);
-        if let Err(error) = connection.send_prompt(
-            request,
-            session_id,
-            json!({
-                "sessionId": session_id,
-                "prompt": blocks,
-            }),
-        ) {
-            lock(&connection.progress).on_prompt_send_failed(session_id, request);
-            return Err(error);
-        }
-        Ok(())
+        let path = project.path().to_string_lossy();
+        self.inner
+            .questions
+            .clear(PROVIDER_NAME, &path, Some(session_id));
+        connection.send_prompt(&path, session_id, blocks)
     }
 
     fn load_session(

@@ -369,7 +369,10 @@ fn checkout_cleanup_rejects_active_turns_and_releases_only_its_connections() {
     let connection = provider.connection(&project).unwrap();
     connection.queue_turn("thread-existing");
     assert!(provider.ensure_checkout_idle(project.path()).is_err());
-    connection.remove_pending_turn("thread-existing");
+    assert!(matches!(
+        connection.complete_turn_start("thread-existing", Err(CodexError::ConnectionClosed)),
+        Err(CodexError::ConnectionClosed)
+    ));
     provider.ensure_checkout_idle(project.path()).unwrap();
     let nested_connection = provider
         .inner
@@ -515,14 +518,25 @@ fn project_sessions_can_be_listed_started_resumed_and_cancelled() {
     ));
 
     let events = provider.subscribe();
+    let observer = provider.subscribe();
+    drop(provider.subscribe());
     provider
         .send_prompt(&project_path, "thread-existing", "Say hello")
         .unwrap();
     let streamed = events.recv_timeout(Duration::from_secs(2)).unwrap();
     assert_eq!(streamed.method, "turn/started");
+    assert_eq!(
+        observer.recv_timeout(Duration::from_secs(2)).unwrap(),
+        streamed
+    );
     let streamed = events.recv_timeout(Duration::from_secs(2)).unwrap();
     assert_eq!(streamed.method, "item/agentMessage/delta");
     assert_eq!(streamed.params["delta"], "Hello from Codex");
+    assert_eq!(
+        observer.recv_timeout(Duration::from_secs(2)).unwrap(),
+        streamed
+    );
+    drop(observer);
     let completed = events.recv_timeout(Duration::from_secs(2)).unwrap();
     assert_eq!(completed.method, "turn/completed");
     assert_eq!(completed.params["threadId"], "thread-existing");

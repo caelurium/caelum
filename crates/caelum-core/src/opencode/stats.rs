@@ -77,7 +77,7 @@ impl OpenCodeProvider {
         }
         let response =
             server.request_json(Method::GET, "/api/experimental/session/stats", &query, None)?;
-        serde_json::from_value(response.get("data").cloned().unwrap_or_default())
+        serde_json::from_value(super::response_data(response).unwrap_or_default())
             .map_err(|error| OpenCodeError::Protocol(format!("invalid statistics: {error}")))
     }
 }

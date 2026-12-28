@@ -8,6 +8,7 @@ use caelum_protocol::{
     CodexSessionInfo, CodexThreadInfo, LineChanges, ModelServiceTier, ProviderChoice,
     ProviderChoices, ProviderModelChoice, SessionDetails, SessionHistoryPage,
 };
+use serde::Deserialize;
 use serde_json::{json, Value};
 use std::{collections::HashSet, path::Path};
 
@@ -183,48 +184,7 @@ impl CodexProvider {
                 if model["isDefault"] == true {
                     default_model = Some(id.to_owned());
                 }
-                Some(ProviderModelChoice {
-                    id: id.to_owned(),
-                    name: model["displayName"].as_str()?.to_owned(),
-                    provider: None,
-                    context_window: [
-                        "contextWindow",
-                        "context_window",
-                        "modelContextWindow",
-                        "model_context_window",
-                        "maxContextTokens",
-                        "max_context_tokens",
-                    ]
-                    .into_iter()
-                    .find_map(|key| model[key].as_u64().filter(|&n| n > 0)),
-                    efforts: model
-                        .get("supportedReasoningEfforts")
-                        .and_then(Value::as_array)
-                        .into_iter()
-                        .flatten()
-                        .filter_map(|effort| {
-                            let id = effort.get("reasoningEffort")?.as_str()?.to_owned();
-                            Some(ProviderChoice {
-                                name: id.clone(),
-                                id,
-                            })
-                        })
-                        .collect(),
-                    default_effort: model
-                        .get("defaultReasoningEffort")
-                        .and_then(Value::as_str)
-                        .map(str::to_owned),
-                    service_tiers: model["serviceTiers"]
-                        .as_array()
-                        .into_iter()
-                        .flatten()
-                        .filter_map(|tier| {
-                            serde_json::from_value::<ModelServiceTier>(tier.clone()).ok()
-                        })
-                        .filter(|tier| !tier.id.trim().is_empty())
-                        .collect(),
-                    default_service_tier: model["defaultServiceTier"].as_str().map(str::to_owned),
-                })
+                model_choice(id, model)
             }));
             cursor = response
                 .get("nextCursor")
@@ -369,27 +329,36 @@ impl CodexProvider {
         }
         let project = self.project(project_path)?;
         let connection = self.connection_for_thread(&project, thread_id)?;
-        let response = connection.request(
+        let mut response = connection.request(
             "thread/turns/list",
             json!({ "threadId": thread_id, "limit": 30, "sortDirection": "desc", "itemsView": "full", "cursor": cursor }),
         )?;
-        let data = response
-            .get("data")
-            .and_then(Value::as_array)
-            .ok_or_else(|| CodexError::Protocol("thread/turns/list has no data array".into()))?;
+        let Some(Value::Array(mut data)) = response.get_mut("data").map(Value::take) else {
+            return Err(CodexError::Protocol(
+                "thread/turns/list has no data array".into(),
+            ));
+        };
+        let is_working = cursor.is_none().then(|| {
+            data.first()
+                .is_some_and(|turn| turn["status"] == "inProgress")
+        });
+        let next_cursor = match response.get_mut("nextCursor").map(Value::take) {
+            None | Some(Value::Null) => None,
+            Some(Value::String(cursor)) => Some(cursor),
+            _ => {
+                return Err(CodexError::Protocol(
+                    "thread/turns/list returned an invalid cursor".into(),
+                ))
+            }
+        };
+        data.reverse();
         Ok(SessionHistoryPage {
             agent: None,
             model: None,
             effort: None,
-            is_working: cursor.is_none().then(|| {
-                data.first().is_some_and(|turn| {
-                    turn.get("status").and_then(Value::as_str) == Some("inProgress")
-                })
-            }),
-            data: data.iter().rev().cloned().collect(),
-            next_cursor: serde_json::from_value(response["nextCursor"].clone()).map_err(|_| {
-                CodexError::Protocol("thread/turns/list returned an invalid cursor".into())
-            })?,
+            is_working,
+            data,
+            next_cursor,
         })
     }
 
@@ -459,9 +428,9 @@ impl CodexProvider {
         let mut params = json!({
             "threadId": thread_id,
             "model": options.model,
-            "effort": options.effort,
-            "input": input
+            "effort": options.effort
         });
+        params["input"] = Value::Array(input);
         if let Some(tier) = &options.service_tier {
             params["serviceTier"] = tier.as_str().into();
         }
@@ -511,13 +480,8 @@ impl CodexProvider {
     ) -> Result<Option<String>, CodexError> {
         let _guard = self.guard_turn_start()?;
         connection.queue_turn(thread_id);
-        match connection.request(method, params) {
-            Ok(result) => Ok(connection.complete_turn_start(thread_id, &result)),
-            Err(error) => {
-                connection.remove_pending_turn(thread_id);
-                Err(error)
-            }
-        }
+        let result = connection.request(method, params);
+        connection.complete_turn_start(thread_id, result)
     }
 
     pub(crate) fn steer_prompt(
@@ -538,10 +502,9 @@ impl CodexProvider {
         let project = self.project(project_path)?;
         let connection = self.connection_for_thread(&project, thread_id)?;
         input.extend(connection.skill_inputs(&project, skills)?);
-        connection.request(
-            "turn/steer",
-            json!({"threadId": thread_id, "expectedTurnId": expected_turn_id, "input": input}),
-        )?;
+        let mut params = json!({"threadId": thread_id, "expectedTurnId": expected_turn_id});
+        params["input"] = Value::Array(input);
+        connection.request("turn/steer", params)?;
         Ok(())
     }
 
@@ -601,20 +564,8 @@ impl CodexProvider {
         }
         let project = self.project(project_path)?;
         let connection = self.connection(&project)?;
-        let response = connection.request("thread/read", json!({ "threadId": thread_id }))?;
-        let cwd = response
-            .pointer("/thread/cwd")
-            .and_then(Value::as_str)
-            .ok_or(CodexError::ThreadNotInProject)?;
-        if !project.matches(cwd) {
-            return Err(CodexError::ThreadNotInProject);
-        }
-        if archived
-            && response
-                .pointer("/thread/status/type")
-                .and_then(Value::as_str)
-                == Some("active")
-        {
+        let active = connection.thread_active_in_project(&project, thread_id)?;
+        if archived && active {
             return Err(CodexError::Protocol(
                 "stop the running turn before archiving this session".into(),
             ));
@@ -647,19 +598,7 @@ impl CodexProvider {
         }
         let project = self.project(project_path)?;
         let connection = self.connection(&project)?;
-        let response = connection.request("thread/read", json!({ "threadId": thread_id }))?;
-        let cwd = response
-            .pointer("/thread/cwd")
-            .and_then(Value::as_str)
-            .ok_or(CodexError::ThreadNotInProject)?;
-        if !project.matches(cwd) {
-            return Err(CodexError::ThreadNotInProject);
-        }
-        if response
-            .pointer("/thread/status/type")
-            .and_then(Value::as_str)
-            == Some("active")
-        {
+        if connection.thread_active_in_project(&project, thread_id)? {
             return Err(CodexError::Protocol(
                 "stop the running turn before deleting this session".into(),
             ));
@@ -702,24 +641,78 @@ impl CodexProvider {
     }
 }
 
+fn model_choice(id: &str, model: &Value) -> Option<ProviderModelChoice> {
+    Some(ProviderModelChoice {
+        id: id.to_owned(),
+        name: model["displayName"].as_str()?.to_owned(),
+        provider: None,
+        context_window: [
+            "contextWindow",
+            "context_window",
+            "modelContextWindow",
+            "model_context_window",
+            "maxContextTokens",
+            "max_context_tokens",
+        ]
+        .into_iter()
+        .find_map(|key| model[key].as_u64().filter(|&n| n > 0)),
+        efforts: model["supportedReasoningEfforts"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|effort| {
+                let id = effort["reasoningEffort"].as_str()?.to_owned();
+                Some(ProviderChoice {
+                    name: id.clone(),
+                    id,
+                })
+            })
+            .collect(),
+        default_effort: model["defaultReasoningEffort"].as_str().map(str::to_owned),
+        service_tiers: model["serviceTiers"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|tier| ModelServiceTier::deserialize(tier).ok())
+            .filter(|tier| !tier.id.trim().is_empty())
+            .collect(),
+        default_service_tier: model["defaultServiceTier"].as_str().map(str::to_owned),
+    })
+}
+
 fn prompt_input(prompt: &str) -> Result<Vec<Value>, CodexError> {
     if prompt.trim().is_empty() {
         return Err(CodexError::EmptyPrompt);
     }
     let (text, images) = crate::application::provider_prompt(prompt);
-    let mut input = Vec::new();
+    let mut input = Vec::with_capacity(images.len() + 1);
     if !text.is_empty() {
-        input.push(json!({"type":"text","text":text}));
+        let mut block = json!({"type":"text"});
+        block["text"] = Value::String(text);
+        input.push(block);
     }
-    input.extend(
-        images
-            .iter()
-            .map(|a| json!({"type":"image","url":a.content})),
-    );
+    for image in images {
+        let mut block = json!({"type":"image"});
+        block["url"] = Value::String(image.content);
+        input.push(block);
+    }
     Ok(input)
 }
 
 impl CodexConnection {
+    fn thread_active_in_project(&self, project: &Project, id: &str) -> Result<bool, CodexError> {
+        let response = self.request("thread/read", json!({ "threadId": id }))?;
+        let thread = &response["thread"];
+        // Archive and delete always require an explicit matching checkout.
+        if !thread["cwd"]
+            .as_str()
+            .is_some_and(|cwd| project.matches(cwd))
+        {
+            return Err(CodexError::ThreadNotInProject);
+        }
+        Ok(thread["status"]["type"] == "active")
+    }
+
     fn require_action(&self, action: HistoryAction) -> Result<(), CodexError> {
         let (minor, operation) = match action {
             HistoryAction::Fork => (143, "Forking at a chosen turn"),

@@ -196,9 +196,12 @@ impl SessionProgressTracker {
                 None
             }
             "agent_thought_chunk" | "agent_message_chunk" | "plan" => {
-                let phase = self.sessions.entry(session_id.to_owned()).or_default();
-                if matches!(phase, Phase::Idle | Phase::Settling(_)) {
-                    *phase = Phase::Reactive;
+                match self.sessions.get_mut(session_id) {
+                    Some(phase @ (Phase::Idle | Phase::Settling(_))) => *phase = Phase::Reactive,
+                    None => {
+                        self.sessions.insert(session_id.to_owned(), Phase::Reactive);
+                    }
+                    _ => {}
                 }
                 None
             }

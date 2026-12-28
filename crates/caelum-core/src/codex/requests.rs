@@ -101,7 +101,7 @@ pub(super) fn request_question(
 pub(super) fn handle_server_request(
     method: &str,
     request_id: Value,
-    params: Value,
+    params: &Value,
     writer: &Arc<super::transport::Writer>,
     approvals: &ApprovalBroker,
     project_path: &Path,
@@ -182,7 +182,7 @@ pub(super) fn handle_server_request(
         description: details.join("\n"),
         provider_details: json!({ "method": method, "params": params }),
     };
-    let waiter = match approvals.request(request.clone()) {
+    let waiter = match approvals.request(request) {
         Ok(waiter) => waiter,
         Err(crate::approvals::ApprovalError::DuplicateRequest) => return,
         Err(_) => {
@@ -191,10 +191,8 @@ pub(super) fn handle_server_request(
         }
     };
     let writer = Arc::clone(writer);
-    let available = request
-        .provider_details
-        .get("params")
-        .and_then(|value| value.get("availableDecisions"))
+    let available = params
+        .get("availableDecisions")
         .and_then(Value::as_array)
         .map(|options| {
             options

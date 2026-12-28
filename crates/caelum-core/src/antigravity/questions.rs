@@ -1,29 +1,14 @@
-use std::sync::{
-    atomic::{AtomicBool, AtomicU64, Ordering},
-    Arc, Mutex,
-};
+use std::sync::{atomic::Ordering, Arc};
 
-use caelum_protocol::{AntigravityEvent, QuestionPrompt};
+use caelum_protocol::QuestionPrompt;
 use serde_json::{json, Value};
 
-use super::{
-    lock, progress::SessionProgressTracker, transport, EventSubscribers, PendingRequests,
-    PROVIDER_NAME,
-};
-use crate::{
-    json_lines::JsonLines,
-    questions::{Answer, QuestionBroker},
-};
+use super::{AcpConnection, PROVIDER_NAME};
+use crate::questions::{Answer, QuestionBroker};
 
-pub(super) struct QuestionReplyContext {
-    pub project_path: String,
-    pub session_id: String,
-    pub writer: JsonLines,
-    pub pending: PendingRequests,
-    pub next_id: Arc<AtomicU64>,
-    pub alive: Arc<AtomicBool>,
-    pub progress: Arc<Mutex<SessionProgressTracker>>,
-    pub subscribers: EventSubscribers,
+struct AnswerField {
+    key: String,
+    title: String,
 }
 
 pub(super) fn is_ask_question(update: &Value) -> bool {
@@ -32,63 +17,47 @@ pub(super) fn is_ask_question(update: &Value) -> bool {
 
 pub(super) fn register_from_update(
     questions: &QuestionBroker,
-    context: QuestionReplyContext,
+    connection: &Arc<AcpConnection>,
+    project: &str,
+    session_id: &str,
     update: &Value,
 ) {
-    let Some((prompt, titles)) =
-        parse_question_prompt(&context.project_path, &context.session_id, update)
-    else {
+    let Some((prompt, fields)) = parse_question_prompt(project, session_id, update) else {
         return;
     };
-    let fields = prompt.fields.clone();
+    let connection = Arc::downgrade(connection);
+    let project = project.to_owned();
+    let session_id = session_id.to_owned();
     let reply = Arc::new(move |answer: Option<Answer>| {
         let Some(answer) = answer else {
             return Ok(());
         };
-        if !context.alive.load(Ordering::Acquire) {
+        let Some(connection) = connection
+            .upgrade()
+            .filter(|c| c.alive.load(Ordering::Acquire))
+        else {
             return Err("Antigravity disconnected before the answer could be sent".into());
-        }
-        let text = format_answer(&titles, &fields, &answer);
+        };
+        let text = format_answer(&fields, &answer);
         if text.trim().is_empty() {
             return Err("Answer before submitting".into());
         }
-        let request = context.next_id.fetch_add(1, Ordering::Relaxed);
-        let mut progress = lock(&context.progress);
-        progress.on_prompt_started(&context.session_id, request);
-        transport::publish_event(
-            &context.subscribers,
-            AntigravityEvent {
-                project_path: context.project_path.clone(),
-                session_id: Some(context.session_id.clone()),
-                method: "antigravity/turnStarted".into(),
-                params: json!({ "sessionId": context.session_id, "turnId":uuid::Uuid::new_v4().to_string(), "_created":crate::application::presentation::now() }),
-            },
-        );
-        drop(progress);
-        if let Err(error) = transport::send_prompt_parts(
-            &context.writer,
-            &context.pending,
-            request,
-            &context.alive,
-            &context.session_id,
-            json!({
-                "sessionId": context.session_id,
-                "prompt": [{ "type": "text", "text": text }],
-            }),
-        ) {
-            lock(&context.progress).on_prompt_send_failed(&context.session_id, request);
-            return Err(error.to_string());
-        }
-        Ok(())
+        connection
+            .send_prompt(
+                &project,
+                &session_id,
+                vec![json!({"type": "text", "text": text})],
+            )
+            .map_err(|error| error.to_string())
     });
     let _ = questions.insert(prompt, reply);
 }
 
-pub(super) fn parse_question_prompt(
+fn parse_question_prompt(
     project_path: &str,
     session_id: &str,
     update: &Value,
-) -> Option<(QuestionPrompt, Vec<String>)> {
+) -> Option<(QuestionPrompt, Vec<AnswerField>)> {
     if !is_ask_question(update) {
         return None;
     }
@@ -100,7 +69,7 @@ pub(super) fn parse_question_prompt(
     };
     let raw_questions = input["questions"].as_array()?;
     let mut fields = Vec::with_capacity(raw_questions.len());
-    let mut titles = Vec::with_capacity(raw_questions.len());
+    let mut answers = Vec::with_capacity(raw_questions.len());
 
     for (index, item) in raw_questions.iter().enumerate() {
         let question = item["question"].as_str()?.trim();
@@ -117,15 +86,19 @@ pub(super) fn parse_question_prompt(
                 (!label.is_empty()).then(|| json!({ "value": label, "label": label }))
             })
             .collect();
+        let key = format!("q{index}");
         fields.push(json!({
-            "key": format!("q{index}"),
+            "key": key,
             "type": if multi { "multiselect" } else { "string" },
             "title": question,
             "required": true,
             "custom": true,
             "options": options,
         }));
-        titles.push(question.to_owned());
+        answers.push(AnswerField {
+            key,
+            title: question.to_owned(),
+        });
     }
 
     if fields.is_empty() {
@@ -145,16 +118,13 @@ pub(super) fn parse_question_prompt(
             },
             fields,
         },
-        titles,
+        answers,
     ))
 }
 
-pub(super) fn format_answer(titles: &[String], fields: &[Value], answer: &Answer) -> String {
+fn format_answer(fields: &[AnswerField], answer: &Answer) -> String {
     let mut lines = Vec::new();
-    for (index, field) in fields.iter().enumerate() {
-        let Some(key) = field["key"].as_str() else {
-            continue;
-        };
+    for AnswerField { key, title } in fields {
         let Some(value) = answer.get(key) else {
             continue;
         };
@@ -175,11 +145,6 @@ pub(super) fn format_answer(titles: &[String], fields: &[Value], answer: &Answer
         if fields.len() == 1 {
             lines.push(formatted);
         } else {
-            let title = titles
-                .get(index)
-                .map(String::as_str)
-                .or_else(|| field["title"].as_str())
-                .unwrap_or(key);
             lines.push(format!("{title}: {formatted}"));
         }
     }
@@ -213,7 +178,7 @@ mod tests {
                 ]
             }
         });
-        let (prompt, titles) = parse_question_prompt("/project", "s1", &update).unwrap();
+        let (prompt, fields) = parse_question_prompt("/project", "s1", &update).unwrap();
         assert_eq!(prompt.provider, "antigravity");
         assert_eq!(prompt.request_id, "call_1");
         assert_eq!(prompt.title, "Questions");
@@ -231,7 +196,7 @@ mod tests {
         .unwrap()
         .clone();
         assert_eq!(
-            format_answer(&titles, &prompt.fields, &answer),
+            format_answer(&fields, &answer),
             "Which color do you prefer?: Blue\nWhich checks should run?: Lint, Tests"
         );
     }
@@ -252,9 +217,9 @@ mod tests {
                 ]
             }
         });
-        let (prompt, titles) = parse_question_prompt("/project", "s1", &update).unwrap();
+        let (prompt, fields) = parse_question_prompt("/project", "s1", &update).unwrap();
         assert_eq!(prompt.title, "Question");
         let answer = json!({ "q0": "Yes" }).as_object().unwrap().clone();
-        assert_eq!(format_answer(&titles, &prompt.fields, &answer), "Yes");
+        assert_eq!(format_answer(&fields, &answer), "Yes");
     }
 }

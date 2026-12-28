@@ -186,7 +186,10 @@ impl TranscriptStore {
             return;
         }
         let role = if is_user { Role::User } else { Role::Assistant };
-        let turns = self.sessions.entry(session_id.to_owned()).or_default();
+        let turns = match self.sessions.get_mut(session_id) {
+            Some(turns) => turns,
+            None => self.sessions.entry(session_id.to_owned()).or_default(),
+        };
         if let Some(last) = turns.back_mut().filter(|t| t.role == role) {
             append_capped(&mut last.text, text, MAX_TURN_CHARS);
         } else {
