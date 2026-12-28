@@ -11,7 +11,7 @@ use caelum_protocol::{ApprovalDecision, ApprovalPrompt, GitHubPullRequest};
 use rune::{Color, El, col, el, icon, row, text};
 use rune_kit::Kit;
 
-use super::{Section, choose, row_key, running_spinner};
+use super::{PreviewMode, Section, choose, inbox, row_key, running_spinner};
 use crate::{
     Workspace, checkouts,
     live::{Live, live, live_mut},
@@ -67,7 +67,7 @@ impl Groups {
             };
             rows[section as usize].push(id);
         }
-        rows[Section::Waiting as usize].sort_by_key(|id| waiting_priority(l, id));
+        rows[Section::Waiting as usize].sort_by_cached_key(|id| waiting_priority(l, id));
         Self(rows)
     }
 
@@ -83,78 +83,85 @@ impl Groups {
         self.0.iter().map(Vec::len).sum()
     }
 
-    fn visible<'a>(
-        &'a self,
-        state: &'a super::State,
-    ) -> impl Iterator<Item = (Section, &'a [FeedSession], bool)> {
+    fn visible(
+        self,
+        state: &super::State,
+    ) -> impl Iterator<Item = (Section, Vec<FeedSession>, bool)> {
         let active = self.count(Section::Waiting) > 0
             || self.count(Section::Unread) > 0
             || self.count(Section::Running) > 0;
+        let filtering = state.filtering();
         Section::ALL
             .into_iter()
-            .zip(&self.0)
+            .zip(self.0)
             .filter_map(move |(section, rows)| {
                 if rows.is_empty() || state.filter.is_some_and(|only| only != section) {
                     return None;
                 }
-                let collapsed = if state.filtering() {
+                let collapsed = if filtering {
                     state.filtered_collapsed[section as usize]
                 } else {
                     state.collapsed[section as usize]
                         .unwrap_or(section == Section::Settled && active && rows.len() >= 3)
                 };
-                Some((section, rows.as_slice(), collapsed))
+                Some((section, rows, collapsed))
             })
-    }
-
-    pub(super) fn preview(&self, l: &Live) -> Option<FeedSession> {
-        let state = &l.overview;
-        let selected = state.session_cursor();
-        let automatic = state.preview_mode != super::PreviewMode::Dismissed && !state.archived;
-        self.visible(state)
-            .filter(|(_, _, collapsed)| !collapsed)
-            .filter(|(section, _, _)| {
-                selected.is_some()
-                    || (automatic && matches!(section, Section::Waiting | Section::Unread))
-            })
-            .flat_map(|(_, rows, _)| rows)
-            .find(|id| {
-                selected.as_ref().is_none_or(|current| current == *id) && id.can_open(&l.app)
-            })
-            .cloned()
     }
 }
 
-pub(super) fn ordered_sessions(l: &Live) -> Vec<FeedSession> {
+pub(super) fn ordered_sessions(l: &Live) -> impl IntoIterator<Item = FeedSession> {
     Groups::new(l, &l.overview.search.text, l.overview.archived)
         .visible(&l.overview)
         .filter(|(_, _, collapsed)| !collapsed)
         .flat_map(|(_, rows, _)| rows)
-        .cloned()
-        .collect()
 }
 
-pub(super) fn view(s: &Workspace, groups: Groups, width: f32, k: &Kit) -> El {
+pub(super) fn view(
+    s: &Workspace,
+    groups: Groups,
+    width: f32,
+    inspector_width: f32,
+    k: &Kit,
+) -> (El, Option<El>) {
     let l = live(s);
+    let state = &l.overview;
+    let side_by_side = state.frame.borrow().side_by_side;
+    let selected = state.session_cursor();
+    let automatic = state.preview_mode != PreviewMode::Dismissed && !state.archived;
+    let mut preview = None;
     // One keyed window keeps the reading position when an earlier group folds
     // or a live session moves between groups.
     let mut rows = Vec::new();
-    for (section, items, collapsed) in groups.visible(&l.overview) {
-        let count = items.len();
+    for (section, items, collapsed) in groups.visible(state) {
         rows.push(ListRow::Header {
             section,
-            count,
+            count: items.len(),
             collapsed,
         });
-        if !collapsed {
-            rows.extend(
-                items
-                    .iter()
-                    .cloned()
-                    .map(|id| ListRow::Session { id, section }),
-            );
+        if collapsed {
+            continue;
         }
+        if side_by_side
+            && preview.is_none()
+            && (selected.is_some()
+                || (automatic && matches!(section, Section::Waiting | Section::Unread)))
+            && let Some(id) = items.iter().find(|id| {
+                selected.as_ref().is_none_or(|current| current == *id) && id.can_open(&l.app)
+            })
+        {
+            preview = inbox::view(s, id, k);
+        }
+        rows.extend(items.into_iter().map(|id| ListRow::Session { id, section }));
     }
+    let width = if preview.is_some() {
+        width - inspector_width - 33.
+    } else {
+        width
+    };
+    (list(l, rows, width, k), preview)
+}
+
+fn list(l: &Live, rows: Vec<ListRow>, width: f32, k: &Kit) -> El {
     if rows.is_empty() {
         let title = if !l.overview.search.text.trim().is_empty() {
             "No matching sessions"
@@ -315,7 +322,7 @@ fn format_turn_preview(l: &Live, preview: &TurnPreview) -> String {
     }
 }
 
-pub(super) fn snippet(value: String, title: &str) -> Option<String> {
+fn snippet(value: String, title: &str) -> Option<String> {
     let plain = if ui::markdown::has_markup(&value) {
         ui::markdown::plain_text(&value, None)
     } else {
@@ -340,7 +347,7 @@ fn outcome(session: &Session) -> Option<String> {
     })
 }
 
-pub(super) fn vm_reply(thread: &Thread) -> Option<String> {
+fn vm_reply(thread: &Thread) -> Option<String> {
     let line = thread
         .lines
         .iter()
@@ -599,10 +606,10 @@ fn session_row(s: &Workspace, id: &FeedSession, section: Section, width: f32, k:
             let stopped = checkout
                 .machine()
                 .is_some_and(|m| matches!(m.state.as_str(), "archived" | "stopped"));
-            let checkout_id = link.checkout.clone();
+            let checkout_id = &link.checkout;
             let quick = if stopped {
                 let busy = matches!(
-                    app.remote.jobs.get(&checkout_id),
+                    app.remote.jobs.get(checkout_id),
                     Some(Job::Busy(_) | Job::Wait(_) | Job::Deleting(_))
                 );
                 let owner = checkout_id.clone();
@@ -616,7 +623,7 @@ fn session_row(s: &Workspace, id: &FeedSession, section: Section, width: f32, k:
                     k,
                 ))
             } else if thread.turn().run().is_some() {
-                let stopping = app.remote.interrupts.contains_key(&checkout_id)
+                let stopping = app.remote.interrupts.contains_key(checkout_id)
                     || matches!(thread.turn(), Turn::Stopping(_));
                 let owner = checkout_id.clone();
                 Some(action_pill(

@@ -1,4 +1,4 @@
-use super::Target;
+use super::{Target, inspector};
 use crate::{
     Workspace, checkouts,
     live::{Live, live, live_mut},
@@ -26,7 +26,7 @@ pub(crate) fn scoped(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {
     let rows = if owner.and_then(|p| l.app.native_checkout(p)).is_some() {
         crate::worktree::view(s, k, layers)
     } else {
-        project_list(s, k, layers, owner, "")
+        project_list(s, k, layers, owner, "", None).0
     }
     .max_w(944.0)
     .px(12.0)
@@ -37,26 +37,24 @@ pub(crate) fn scoped(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {
         .scroll_bar(k)
 }
 
-pub(super) fn view(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {
+pub(super) fn view(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> (El, Option<El>) {
+    let state = &live(s).overview;
+    let cursor = state
+        .cursor
+        .as_ref()
+        .filter(|_| state.frame.borrow().side_by_side);
     // The default unchecked outline blends into the full-row selection.
     let mut kit = k.clone();
     kit.metrics.checkbox = Some(CheckboxColors {
         unchecked_border: Some(k.c.border_strong),
         ..CheckboxColors::kit(k)
     });
-    project_list(
-        s,
-        &kit,
-        layers,
-        None,
-        &live(s).overview.search.text.trim().to_lowercase(),
-    )
+    project_list(s, &kit, layers, None, &state.search.text, cursor)
 }
 
 pub(super) fn refresh(s: &mut Workspace) {
     let l = live_mut(s);
-    let query = l.overview.search.text.trim().to_lowercase();
-    let roots: Vec<_> = projects(&l.app, None, &query)
+    let roots: Vec<_> = projects(&l.app, None, &l.overview.search.text)
         .map(|(root, _)| root.path.clone())
         .collect();
     for project in roots {
@@ -77,9 +75,10 @@ pub(crate) fn matching<'a>(
         .worktrees(&root.path)
         .into_iter()
         .flat_map(|l| &l.worktrees)
+        .filter(|t| !t.main)
         .filter(|t| {
-            !t.main
-                && ui::picker::matches_terms(
+            terms.is_empty()
+                || ui::picker::matches_terms(
                     &terms,
                     &[
                         checkouts::display_name(app, t),
@@ -98,30 +97,26 @@ fn projects<'a>(
     owner: Option<&'a str>,
     query: &'a str,
 ) -> impl Iterator<Item = (&'a ProjectInfo, Vec<&'a GitWorktree>)> {
+    let query = query.trim().to_lowercase();
     app.projects
         .iter()
         .filter(move |p| {
-            app.group_path(&p.path) == p.path && owner.is_none_or(|path| path == p.path)
+            owner.is_none_or(|path| path == p.path) && app.group_path(&p.path) == p.path
         })
-        .filter_map(move |root| matching(app, root, query).map(|trees| (root, trees)))
+        .filter_map(move |root| matching(app, root, &query).map(|trees| (root, trees)))
 }
 
-pub(super) fn targets(l: &Live) -> Vec<Target> {
-    let query = l.overview.search.text.trim().to_lowercase();
+pub(super) fn targets(l: &Live) -> impl Iterator<Item = Target> {
     let app = &l.app;
-    let mut rows = Vec::new();
-    for (root, trees) in projects(app, None, &query) {
-        for tree in trees {
-            if !app.checkout_available(&tree.project.path) {
-                continue;
-            }
-            rows.push(Target::Worktree {
+    projects(app, None, &l.overview.search.text).flat_map(move |(root, trees)| {
+        trees
+            .into_iter()
+            .filter(move |tree| app.checkout_available(&tree.project.path))
+            .map(move |tree| Target::Worktree {
                 project: tree.project.path.clone(),
                 managed: app.is_managed_worktree(&root.path, tree),
-            });
-        }
-    }
-    rows
+            })
+    })
 }
 
 fn project_list(
@@ -130,8 +125,11 @@ fn project_list(
     layers: &mut Vec<El>,
     owner: Option<&str>,
     query: &str,
-) -> El {
-    let app = &live(s).app;
+    cursor: Option<&Target>,
+) -> (El, Option<El>) {
+    let l = live(s);
+    let app = &l.app;
+    let mut preview = None;
     let mut list = col()
         .w_full()
         .gap(18.)
@@ -140,15 +138,31 @@ fn project_list(
         .key("overview-worktrees");
     let mut empty = true;
     for (root, trees) in projects(app, owner, query) {
+        // Validate the cursor against the same filtered rows we render. A live
+        // refresh may have removed, disabled or changed ownership of the tree.
+        if let Some(Target::Worktree { project, managed }) = cursor
+            && trees.iter().any(|tree| {
+                tree.project.path == *project
+                    && app.is_managed_worktree(&root.path, tree) == *managed
+            })
+            && app.checkout_available(project)
+        {
+            preview = inspector::worktree(l, project, k);
+        }
         let section = checkouts::section(s, k, &root.path, &trees, layers, owner.is_some());
         list = list.child(section.key(crate::code_view::source_key(&root.path, "worktree-group")));
         empty = false;
     }
-    if !empty {
-        list
-    } else if query.is_empty() {
-        ui::empty("No open projects", "", k)
-    } else {
-        ui::empty("No matching worktrees", "", k)
+    if empty {
+        list = ui::empty(
+            if query.trim().is_empty() {
+                "No open projects"
+            } else {
+                "No matching worktrees"
+            },
+            "",
+            k,
+        );
     }
+    (list, preview)
 }

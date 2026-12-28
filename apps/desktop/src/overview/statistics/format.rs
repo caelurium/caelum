@@ -31,14 +31,17 @@ pub(super) fn dollars(usd: f64) -> String {
     }
     let amount = format!("{usd:.2}");
     let (whole, cents) = amount.split_once('.').unwrap();
-    let mut value = String::from("$");
+    let mut value = String::with_capacity(1 + amount.len() + whole.len() / 3);
+    value.push('$');
     for (i, digit) in whole.chars().enumerate() {
         if i != 0 && (whole.len() - i).is_multiple_of(3) {
             value.push(',');
         }
         value.push(digit);
     }
-    format!("{value}.{cents}")
+    value.push('.');
+    value.push_str(cents);
+    value
 }
 
 pub(super) fn cost(usd: f64, unpriced: bool) -> String {

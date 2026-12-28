@@ -1,7 +1,6 @@
 use super::{
     Mode,
     format::{compact, daily_cost},
-    ink,
 };
 use crate::{
     Workspace,
@@ -90,15 +89,18 @@ fn spline(points: &[[f32; 2]]) -> Path {
         }
     };
     let mut path = Path::new().move_to(points[0]);
+    let mut start_tangent = tangent(0);
     for (i, pair) in points.windows(2).enumerate() {
         let [x, y] = pair[0];
         let [next, end] = pair[1];
         let dx = (next - x) / 3.;
+        let end_tangent = tangent(i + 1);
         path = path.cubic_to(
-            [x + dx, y + tangent(i) / 3.],
-            [next - dx, end - tangent(i + 1) / 3.],
+            [x + dx, y + start_tangent / 3.],
+            [next - dx, end - end_tangent / 3.],
             pair[1],
         );
+        start_tangent = end_tangent;
     }
     path
 }
@@ -106,7 +108,7 @@ fn spline(points: &[[f32; 2]]) -> Path {
 fn plot(points: &[[f32; 2]], selected: Option<usize>, size: [f32; 2], count: usize, k: &Kit) -> El {
     let [width, height] = size;
     let last = points.len() - 1;
-    let stroke = ink(k);
+    let stroke = k.c.text_accent;
     let mut shape = Shape::new().view_box(width, height);
     for i in 0..=count {
         let y = (height - 1.) * i as f32 / count as f32;
@@ -194,7 +196,9 @@ pub(super) fn view(l: &Live, stats: &OpenCodeStats, wide: bool, k: &Kit) -> El {
     } else {
         "Daily processed tokens"
     };
-    let mut days: Vec<(NaiveDate, f64, Option<&StatsActivity>)> = Vec::new();
+    let mut days: Vec<(NaiveDate, f64, Option<&StatsActivity>)> =
+        Vec::with_capacity(stats.activity.len());
+    let mut peak = 0_f64;
     for day in &stats.activity {
         let Ok(date) = day.date.parse::<NaiveDate>() else {
             continue;
@@ -209,13 +213,14 @@ pub(super) fn view(l: &Live, stats: &OpenCodeStats, wide: bool, k: &Kit) -> El {
         } else {
             day.steps as f64
         };
+        peak = peak.max(value);
         days.push((date, value, Some(day)));
     }
     if days.is_empty() {
         return col().child(ui::caption("No daily activity reported", k));
     }
     let last = days.len() - 1;
-    let (unit, count) = ticks(days.iter().map(|d| d.1).fold(0., f64::max));
+    let (unit, count) = ticks(peak);
     let height = if wide { 156. } else { 108. };
     let width = rune::memo::window_layout(PLOT)
         .map_or(600., |r| r[2])

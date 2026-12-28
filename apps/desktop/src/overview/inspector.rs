@@ -1,7 +1,7 @@
-use super::{PreviewMode, Tab, Target, inbox, navigation, sessions};
+use super::{PreviewMode, Target};
 use crate::{
     Workspace, checkouts,
-    live::{Live, live, live_mut},
+    live::{Live, live_mut},
     ui,
 };
 use caelum_core::application::{FeedSession, Task};
@@ -15,7 +15,9 @@ pub(super) struct Details {
 }
 
 pub(super) fn request_details(l: &mut Live, tx: &mut rune::Tx) {
-    let Some(target) = &l.overview.frame.get_mut().preview else {
+    let Some(target @ (Target::Session(FeedSession::Local(_)) | Target::PullRequest { .. })) =
+        &l.overview.frame.get_mut().preview
+    else {
         l.overview.details = None;
         return;
     };
@@ -55,16 +57,15 @@ pub(super) fn request_details(l: &mut Live, tx: &mut rune::Tx) {
     let Target::PullRequest { project, url } = target else {
         return;
     };
-    let task = Task::Details {
-        project: project.clone(),
-        url: url.clone(),
-    };
     if l.app
         .services
         .reviews
         .get(&(project.clone(), url.clone()))
         .is_none_or(|r| r.details().is_none() || r.cached())
-        && !l.app.services.busy(&task)
+        && !l.app.services.busy(&Task::Details {
+            project: project.clone(),
+            url: url.clone(),
+        })
     {
         l.app.open_review(project.clone(), url.clone());
     }
@@ -93,28 +94,17 @@ fn detail(value: impl Into<String>, k: &Kit) -> El {
     ui::caption(value, k).wrap_anywhere()
 }
 
-pub(super) fn view(s: &Workspace, groups: &sessions::Groups, k: &Kit) -> Option<El> {
-    let l = live(s);
-    let target = if l.overview.tab == Tab::Sessions {
-        Target::Session(groups.preview(l)?)
-    } else {
-        let target = l.overview.cursor.as_ref()?;
-        // Live updates may have removed or disabled the selected row.
-        if !navigation::targets(l).contains(target) {
-            return None;
-        }
-        target.clone()
-    };
-    l.overview.frame.borrow_mut().preview = Some(target.clone());
-    let close = crate::quiet_button(&rune_kit::glyphs::CLOSE, "Close preview")
+pub(super) fn close(k: &Kit) -> El {
+    crate::quiet_button(&rune_kit::glyphs::CLOSE, "Close preview")
         .on_press(dismiss)
         .build(k)
-        .key("overview-preview-close");
-    let body = match &target {
-        Target::Session(id) => return inbox::view(s, id, close, k),
-        Target::Worktree { project, .. } => worktree(l, project, k)?,
-        Target::PullRequest { .. } => return None,
-    };
+        .key("overview-preview-close")
+}
+
+pub(super) fn worktree(l: &Live, project: &str, k: &Kit) -> Option<El> {
+    l.overview.frame.borrow_mut().preview = l.overview.cursor.clone();
+    let body = worktree_details(l, project, k)?;
+    let path = project.to_owned();
     let open = ui::inline_action(
         text("Open")
             .font(k.ty.small_medium)
@@ -125,7 +115,7 @@ pub(super) fn view(s: &Workspace, groups: &sessions::Groups, k: &Kit) -> Option<
     )
     .key("overview-preview-open")
     .label("Open worktree")
-    .on_press(move |s: &mut Workspace, tx: &mut rune::Tx| target.clone().open(s, false, tx));
+    .on_press(move |s: &mut Workspace| checkouts::select(s, &path));
     Some(
         col()
             .key("overview-preview")
@@ -138,14 +128,14 @@ pub(super) fn view(s: &Workspace, groups: &sessions::Groups, k: &Kit) -> Option<
                     .gap(2.)
                     .child(ui::caption("Worktree", k).grow(1.))
                     .child(open)
-                    .child(close),
+                    .child(close(k)),
             )
             .child(ui::divider(k))
             .child(body),
     )
 }
 
-fn worktree(l: &Live, project: &str, k: &Kit) -> Option<El> {
+fn worktree_details(l: &Live, project: &str, k: &Kit) -> Option<El> {
     let app = &l.app;
     let tree = app
         .services

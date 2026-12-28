@@ -2,17 +2,15 @@ use rune::{El, ScrollSpec, col, el, icon, row, text};
 use rune_kit::{Kit, ScrollBar, glyphs};
 
 use super::{
-    Section, Tab, inspector, navigation, next_waiting, on_key, pull_requests, refresh_all,
-    sessions, worktrees,
+    Section, Tab, navigation, next_waiting, on_key, pull_requests, refresh_all, sessions, worktrees,
 };
 use crate::{
     Workspace,
-    live::{live, live_mut},
+    live::{Live, live, live_mut},
     quiet_button, ui,
 };
 
 const COLUMN: f32 = 920.;
-const INSPECTOR: f32 = 344.;
 
 pub fn view(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {
     let l = live(s);
@@ -33,12 +31,17 @@ pub fn view(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {
         .h_full()
         .min_h(0.)
         .min_w(0.);
-    if state.tab == Tab::PullRequests {
+    if state.tab != Tab::Sessions {
         state.hold_approval_position.set(false);
-        return page.child(pull_requests::view(s, pane, height, k, layers));
     }
     let inset = if pane < 700. { 16. } else { 24. };
     let width = pane.min(COLUMN) - 2. * inset;
+    let (side_by_side, inspector_width) = match state.tab {
+        Tab::PullRequests => return page.child(pull_requests::view(s, pane, height, k, layers)),
+        Tab::Sessions => (width >= 820. && !l.review_in_split(), width * 0.44),
+        Tab::Worktrees => (pane >= 1100., 344.),
+    };
+    state.frame.borrow_mut().side_by_side = side_by_side;
     let short = height < 350.;
     let compact = height < 680. || width < 700.;
     let gap = if short {
@@ -48,12 +51,6 @@ pub fn view(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {
     } else {
         14.
     };
-    let side_by_side = match state.tab {
-        Tab::Sessions => width >= 820. && !l.review_in_split(),
-        Tab::Worktrees => pane >= 1100.,
-        Tab::PullRequests => unreachable!(),
-    };
-    let active = sessions::Groups::new(l, "", false);
     let mut column = col()
         .w_full()
         .max_w(COLUMN)
@@ -67,41 +64,32 @@ pub fn view(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {
             12.
         } else {
             20.
-        })
-        .child(tab_bar(s, active.total(), width, k).mb(gap));
-    if state.tab == Tab::Sessions {
-        column = column.child(filters(&active, state.filter, width, k).mb(gap));
-    } else {
-        state.hold_approval_position.set(false);
-    }
-
-    let groups =
-        if state.tab == Tab::Sessions && (state.archived || !state.search.text.trim().is_empty()) {
-            sessions::Groups::new(l, &state.search.text, state.archived)
+        });
+    let (body, preview) = if state.tab == Tab::Sessions {
+        // The filters always describe live work, even when browsing the archive.
+        let active = sessions::Groups::new(l, "", false);
+        let counters = filters(&active, state.filter, width, k);
+        let active_count = active.total();
+        let query = state.search.text.trim();
+        let groups = if state.archived || !query.is_empty() {
+            sessions::Groups::new(l, query, state.archived)
         } else {
             active
         };
-    let preview = side_by_side
-        .then(|| inspector::view(s, &groups, k))
-        .flatten();
-    let inspector_width = if state.tab == Tab::Sessions {
-        width * 0.44
-    } else {
-        INSPECTOR
-    };
-    state.frame.borrow_mut().side_by_side = side_by_side;
-    let mut content = row().key("overview-content").w_full().grow(1.).min_h(0.);
-    let list_width = width
-        - if preview.is_some() {
-            inspector_width + 33.
+        let count = if state.archived {
+            query.is_empty().then(|| groups.total())
         } else {
-            0.
+            Some(active_count)
         };
-    let body = match state.tab {
-        Tab::Sessions => sessions::view(s, groups, list_width, k),
-        Tab::PullRequests => unreachable!(),
-        Tab::Worktrees => worktrees::view(s, k, layers),
+        column = column
+            .child(tab_bar(l, count, width, k).mb(gap))
+            .child(counters.mb(gap));
+        sessions::view(s, groups, width, inspector_width, k)
+    } else {
+        column = column.child(tab_bar(l, None, width, k).mb(gap));
+        worktrees::view(s, k, layers)
     };
+    let mut content = row().key("overview-content").w_full().grow(1.).min_h(0.);
     let mut scroll = viewport("overview-scroll").grow(1.).child(body.pb(24.));
     if state.hold_approval_position.get() {
         // Keep the viewport here as approvals leave and re-enter Waiting.
@@ -205,26 +193,24 @@ fn filters(groups: &sessions::Groups, filter: Option<Section>, width: f32, k: &K
     bar
 }
 
-fn tabs(s: &Workspace, session_count: usize, width: f32, k: &Kit) -> El {
-    let l = live(s);
-    let (sessions, session_count) = if l.overview.archived {
-        ("Archived", l.app.dashboard_sessions("", true).len())
-    } else {
-        ("Sessions", session_count)
-    };
+fn tabs(l: &Live, session_count: Option<usize>, width: f32, k: &Kit) -> El {
+    let archived = l.overview.archived;
+    let show_counts = width >= 520.;
     let mut tabs = ui::segmented_track().key("overview-tabs").label("Overview");
     for (tab, key, title, count) in [
         (
             Tab::Sessions,
             "overview-tab-sessions",
-            sessions,
-            session_count,
+            if archived { "Archived" } else { "Sessions" },
+            (show_counts || archived).then(|| {
+                session_count.unwrap_or_else(|| l.app.dashboard_sessions("", archived).len())
+            }),
         ),
         (
             Tab::Worktrees,
             "overview-tab-worktrees",
             "Worktrees",
-            worktrees::count(l),
+            show_counts.then(|| worktrees::count(l)),
         ),
     ] {
         tabs = tabs.child(
@@ -232,12 +218,9 @@ fn tabs(s: &Workspace, session_count: usize, width: f32, k: &Kit) -> El {
                 .key(key)
                 .gap(5.)
                 .children(
-                    (count > 0 && (width >= 520. || (tab == Tab::Sessions && l.overview.archived)))
-                        .then(|| {
-                            text(count.to_string())
-                                .font(k.ty.small)
-                                .color(k.c.text_muted)
-                        }),
+                    count
+                        .filter(|&n| n > 0)
+                        .map(|n| text(n.to_string()).font(k.ty.small).color(k.c.text_muted)),
                 )
                 .on_press(move |s: &mut Workspace, tx: &mut rune::Tx| {
                     super::select_tab(s, tab, tx)
@@ -247,15 +230,14 @@ fn tabs(s: &Workspace, session_count: usize, width: f32, k: &Kit) -> El {
     tabs
 }
 
-fn tab_bar(s: &Workspace, session_count: usize, width: f32, k: &Kit) -> El {
-    let l = live(s);
+fn tab_bar(l: &Live, session_count: Option<usize>, width: f32, k: &Kit) -> El {
     let controls = row()
         .key("overview-controls")
         .w_full()
         .center_y()
         .gap(6.)
         .child(
-            tabs(s, session_count, width, k)
+            tabs(l, session_count, width, k)
                 .flex_wrap()
                 .shrink()
                 .min_w(0.),
@@ -280,19 +262,19 @@ fn tab_bar(s: &Workspace, session_count: usize, width: f32, k: &Kit) -> El {
             .build(k)
             .key("overview-archived")
         }));
-    let refresh = if l.overview.tab == Tab::Worktrees {
-        quiet_button(&ui::REFRESH, "Refresh worktrees and cleanup eligibility")
-            .on_press(worktrees::refresh)
+    let (placeholder, refresh) = if l.overview.tab == Tab::Worktrees {
+        (
+            "Filter worktrees…",
+            quiet_button(&ui::REFRESH, "Refresh worktrees and cleanup eligibility")
+                .on_press(worktrees::refresh),
+        )
     } else {
-        quiet_button(&ui::REFRESH, "Refresh overview").on_press(refresh_all)
-    }
-    .build(k)
-    .key("overview-refresh");
-    let placeholder = match l.overview.tab {
-        Tab::Sessions => "Filter sessions…",
-        Tab::PullRequests => unreachable!(),
-        Tab::Worktrees => "Filter worktrees…",
+        (
+            "Filter sessions…",
+            quiet_button(&ui::REFRESH, "Refresh overview").on_press(refresh_all),
+        )
     };
+    let refresh = refresh.build(k).key("overview-refresh");
     let search = ui::picker::sidebar(
         ui::picker::input(&l.overview.search, "Filter overview", placeholder, k)
             .on_input_key(on_key),

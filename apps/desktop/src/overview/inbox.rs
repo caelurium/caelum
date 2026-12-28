@@ -1,4 +1,4 @@
-use super::{choose, pull_requests, row_key, sessions};
+use super::{Target, choose, inspector, pull_requests, row_key, sessions};
 use crate::{
     Workspace, checkouts, diagrams,
     live::{Live, live, live_mut},
@@ -18,7 +18,7 @@ use caelum_protocol::QuestionPrompt;
 use rune::{El, ScrollSpec, col, row, text};
 use rune_kit::{ButtonVariant, Kit, ScrollBar};
 
-pub(super) fn view(s: &Workspace, id: &FeedSession, close: El, k: &Kit) -> Option<El> {
+pub(super) fn view(s: &Workspace, id: &FeedSession, k: &Kit) -> Option<El> {
     let l = live(s);
     let app = &l.app;
     let (title, context, pr, unread) = match id {
@@ -42,6 +42,7 @@ pub(super) fn view(s: &Workspace, id: &FeedSession, close: El, k: &Kit) -> Optio
             )
         }
     };
+    l.overview.frame.borrow_mut().preview = Some(Target::Session(id.clone()));
     let owner = id.clone();
     let header = col()
         .w_full()
@@ -61,7 +62,7 @@ pub(super) fn view(s: &Workspace, id: &FeedSession, close: El, k: &Kit) -> Optio
                 )
                 .children(pr)
                 .child(rune::el().grow(1.))
-                .child(close),
+                .child(inspector::close(k)),
         )
         .child(
             text(title)
@@ -95,6 +96,7 @@ pub(super) fn view(s: &Workspace, id: &FeedSession, close: El, k: &Kit) -> Optio
         .key(format!("inbox-{}", row_key(id)))
         .w_full()
         .gap(12.);
+    let (local_prompt, local_reply);
     let (prompt, reply, files) = match id {
         FeedSession::Local(index) => {
             let index = *index;
@@ -125,23 +127,26 @@ pub(super) fn view(s: &Workspace, id: &FeedSession, close: El, k: &Kit) -> Optio
             let entries = &session.conversation.entries;
             let start = turn_start(entries, entries.len());
             let turn = &entries[start.unwrap_or(0)..];
-            let prompt = start.map(|i| entry_text(&entries[i]));
-            let reply = turn
+            local_prompt = start.map(|i| entry_text(&entries[i]));
+            local_reply = turn
                 .iter()
                 .rev()
                 .find(|entry| entry.kind() == EntryKind::Assistant && entry_visible(entry))
                 .map(entry_text);
-            (prompt, reply, turn_files(turn))
+            (
+                local_prompt.as_deref(),
+                local_reply.as_deref(),
+                turn_files(turn),
+            )
         }
         FeedSession::Vm(link) => {
             let (_, thread) = link.resolve(&app.remote.saved)?;
-            let (prompt, reply, files) = vm_turn(thread);
-            (prompt.map(str::to_owned), reply.map(str::to_owned), files)
+            vm_turn(thread)
         }
     };
     for (label, content) in [("You", prompt), ("Latest reply", reply)] {
         if let Some(value) = content.filter(|v| !v.trim().is_empty()) {
-            details = details.child(markdown(s, id, label, &value, k));
+            details = details.child(markdown(s, id, label, value, k));
         }
     }
     if !files.is_empty() {

@@ -28,13 +28,12 @@ impl Target {
         let l = live_mut(s);
         let preview_pr = matches!(self, Self::PullRequest { .. }) && !l.review_in_split();
         let state = &mut l.overview;
-        let frame = state.frame.borrow();
+        let frame = state.frame.get_mut();
         let preview = preview_pr
             || (frame.side_by_side
                 && !(frame.preview.is_some() && state.cursor.as_ref() == Some(&self)));
         let drill_in = preview_pr && !frame.side_by_side;
         let changed = frame.preview.as_ref() != Some(&self);
-        drop(frame);
         if preview {
             if preview_pr && changed {
                 state.prs.reset_detail();
@@ -106,16 +105,11 @@ impl State {
     }
 }
 
-pub(super) fn targets(l: &Live) -> Vec<Target> {
-    match l.overview.tab {
-        Tab::Sessions => sessions::ordered_sessions(l)
-            .into_iter()
-            .filter(|id| id.can_open(&l.app))
-            .map(Target::Session)
-            .collect(),
-        Tab::PullRequests => pull_requests::targets(l),
-        Tab::Worktrees => worktrees::targets(l),
-    }
+fn session_targets(l: &Live) -> impl Iterator<Item = Target> {
+    sessions::ordered_sessions(l)
+        .into_iter()
+        .filter(|id| id.can_open(&l.app))
+        .map(Target::Session)
 }
 
 pub(super) fn search_changed(s: &mut Workspace, tx: &mut Tx) {
@@ -128,7 +122,11 @@ pub(super) fn search_changed(s: &mut Workspace, tx: &mut Tx) {
     // Capture even the initial highlight by identity. Live updates can change
     // the order between typing a query and pressing Enter.
     if !l.overview.search.text.trim().is_empty() {
-        l.overview.cursor = targets(l).into_iter().next();
+        l.overview.cursor = match l.overview.tab {
+            Tab::Sessions => session_targets(l).next(),
+            Tab::PullRequests => pull_requests::first_target(l),
+            Tab::Worktrees => worktrees::targets(l).next(),
+        };
     }
 }
 
@@ -138,7 +136,11 @@ pub(super) fn navigate(s: &mut Workspace, ev: &KeyEvent, tx: &mut Tx) -> bool {
     if l.overview.tab != Tab::Sessions && tx.focused() != Some("overview-search") {
         return false;
     }
-    let mut rows = targets(l);
+    let mut rows = match l.overview.tab {
+        Tab::Sessions => session_targets(l).collect(),
+        Tab::PullRequests => pull_requests::targets(l),
+        Tab::Worktrees => worktrees::targets(l).collect(),
+    };
     if rows.is_empty() {
         return ev.key == Key::Enter;
     }

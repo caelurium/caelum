@@ -1,7 +1,7 @@
 use super::{
     Mode,
     format::{compact, cost, daily_cost, model_name, percent},
-    heading, ink, label,
+    heading, label,
 };
 use crate::{
     Workspace,
@@ -237,14 +237,13 @@ pub(super) fn view(l: &Live, stats: &OpenCodeStats, width: f32, k: &Kit) -> El {
 
 fn model_cell(l: &Live, model: &StatsModelUsage, rank: usize, share: f64, k: &Kit) -> El {
     let id = &model.model.id;
-    let fallback = model_name(id);
     let name = l
         .app
         .choices
         .values()
         .flat_map(|c| &c.models)
         .find(|m| m.id == *id && m.name != *id && !m.name.is_empty())
-        .map_or(fallback.as_str(), |m| m.name.as_str());
+        .map_or_else(|| text(model_name(id)), |m| text(&m.name));
     let provider = &model.model.provider_id;
     let glyph = crate::models::brand_glyph(id.rsplit('/').next().unwrap_or(id))
         .unwrap_or_else(|| ui::provider_glyph_named(provider));
@@ -265,8 +264,7 @@ fn model_cell(l: &Live, model: &StatsModelUsage, rank: usize, share: f64, k: &Ki
                 .grow(1.)
                 .gap(4.)
                 .child(
-                    text(name)
-                        .font(k.ty.ui_medium)
+                    name.font(k.ty.ui_medium)
                         .color(k.c.text_base)
                         .truncate()
                         .help(detail),
@@ -275,7 +273,7 @@ fn model_cell(l: &Live, model: &StatsModelUsage, rank: usize, share: f64, k: &Ki
                     el().w_frac(share as f32)
                         .h(2.)
                         .radius(1.)
-                        .fill(k.alpha(ink(k), 0.8)),
+                        .fill(k.alpha(k.c.text_accent, 0.8)),
                 ),
         )
 }

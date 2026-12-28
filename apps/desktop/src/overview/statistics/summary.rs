@@ -1,7 +1,7 @@
 use super::{
     Mode, chart,
     format::{compact, cost, percent, sessions},
-    heading, ink, label,
+    heading, label,
 };
 use crate::{live::Live, theme, ui};
 use caelum_core::{application::presentation::duration, telemetry::estimated_cost_by_type};
@@ -72,7 +72,7 @@ fn providers(stats: &OpenCodeStats, mode: Mode, k: &Kit) -> El {
             format!("{share} of tokens · {price}")
         };
         let name = p.provider.name();
-        let dot = k.alpha(ink(k), [1., 0.65, 0.45, 0.3][i.min(3)]);
+        let dot = k.alpha(k.c.text_accent, [1., 0.65, 0.45, 0.3][i.min(3)]);
         let title = row()
             .w_full()
             .center_y()
@@ -208,7 +208,7 @@ pub(super) fn by_type(stats: &OpenCodeStats, mode: Mode, k: &Kit) -> El {
             .then_some((("Unattributed", remainder), false)),
     );
     for (i, ((name, value), missing)) in parts.enumerate() {
-        let color = k.alpha(ink(k), [1., 0.53, 0.83, 0.36, 0.7, 0.22][i]);
+        let color = k.alpha(k.c.text_accent, [1., 0.53, 0.83, 0.36, 0.7, 0.22][i]);
         if value > 0. && total > 0. {
             bar = bar.child(el().w_frac((value / total) as f32).h_full().fill(color));
         }

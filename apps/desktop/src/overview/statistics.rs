@@ -18,7 +18,7 @@ use crate::{
 };
 use caelum_core::application::{Task, presentation};
 use caelum_protocol::{OpenCodeStats, OpenCodeStatsFilter, StatsProvider};
-use rune::{Color, El, ScrollSpec, TextEdit, Tx, col, text};
+use rune::{El, ScrollSpec, TextEdit, Tx, col, text};
 use rune_kit::{Kit, ScrollBar};
 
 #[derive(Clone, Copy, Default, PartialEq)]
@@ -268,10 +268,6 @@ fn history(l: &Live, width: f32, k: &Kit) -> El {
         .child(summary::by_type(stats, state.mode, k))
         .child(ui::divider(k))
         .child(breakdown::view(l, stats, width, k))
-}
-
-fn ink(k: &Kit) -> Color {
-    k.c.text_accent
 }
 
 fn heading(title: &str, k: &Kit) -> El {
