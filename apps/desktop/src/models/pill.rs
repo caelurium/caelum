@@ -51,8 +51,14 @@ pub(crate) fn pill(s: &Workspace, k: &Kit, context: Option<El>) -> El {
     let enabled = owner.editable(l);
     let expanded = l.models.browsing().is_some();
     let effort = effort::display(model, options.effort.as_deref());
-    let effort = effort.as_deref();
-    let value = effort.map_or_else(|| name.to_owned(), |level| format!("{name} · {level}"));
+    let fast = owner.fast_mode(l).is_some_and(|(_, enabled)| enabled);
+    let detail = match (effort, fast) {
+        (Some(level), true) => Some(format!("{level} · Fast").into()),
+        (None, true) => Some("Fast".into()),
+        (level, false) => level,
+    };
+    let detail = detail.as_deref();
+    let value = detail.map_or_else(|| name.to_owned(), |detail| format!("{name} · {detail}"));
     let face = row()
         .min_w(48.)
         .max_w(232.)
@@ -68,12 +74,12 @@ pub(crate) fn pill(s: &Workspace, k: &Kit, context: Option<El>) -> El {
                 .shrink()
                 .truncate(),
         )
-        .children(effort.map(|level| {
-            text(format!("· {level}"))
+        .children(detail.map(|detail| {
+            text(format!("· {detail}"))
                 .font(k.ty.small)
                 .color(k.c.text_muted)
                 .group_color(k.c.text_base)
-                .max_w(88.)
+                .max_w(if fast { 120. } else { 88. })
                 .truncate()
                 .shrink_by(0.)
         }));

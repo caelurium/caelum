@@ -293,6 +293,8 @@ The anchored popover keeps its original session or Settings target while open. U
 current models and saved favourites remain visible; arrow keys navigate the
 windowed catalogue, including after Tab moves focus. Escape or an outside click
 closes it; its footer can save the current model, effort and agent as provider defaults.
+For [Codex](codex.md#composer) models that offer **Fast mode**, the footer also
+lets you change and save the speed. Type `$` to pick a Codex or OpenCode skill.
 Hover a response or Tab to its actions to copy, fork or bookmark it.
 The duration beside the agent below a completed response measures elapsed time from the
 original message through completion, including thinking, tool work and retries.
@@ -516,6 +518,8 @@ Antigravity support `/stats` and `/btw question` (`/ask` is an alias).
 `/usage` shows subscription allowances for OpenCode and Antigravity.
 `/sessions` searches the current project's Codex or OpenCode history, including archived
 sessions; choose a result to load that conversation.
+In an idle Codex session, `/compact` compacts the conversation and `/review`
+reviews uncommitted changes or follows the instructions after the command.
 
 ### Prompt templates
 

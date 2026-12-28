@@ -327,6 +327,14 @@ interactions = {
     "worktrees-form": ("worktree-create", []),
     "worktree-prune-preview": ("worktrees", [{"t": 0.25, "key": "prune-worktrees"}]),
     "composer-permissions": ("", [{"t": 0.25, "key": "composer-add"}, {"t": 0.5, "key": "permissions-trigger"}]),
+    "composer-fast-mode": ("composer-codex", [
+        {"t": 0.2, "key": "model-trigger"}, {"t": 0.45, "key": "model-fast-mode"},
+        {"t": 0.7, "type": "move", "x": 0, "y": 0},
+    ]),
+    "composer-fast": ("composer-codex", [
+        {"t": 0.2, "key": "model-trigger"}, {"t": 0.45, "key": "model-fast-mode"},
+        {"t": 0.7, "type": "key", "name": "Escape"},
+    ]),
     "composer-add": ("composer-options", [{"t": 0.25, "key": "composer-add"}]),
     "new-session-draft": ("session-feed", [{"t": 0.25, "key": "thread-tabs-new"}]),
     "composer-target": ("composer-options", [{"t": 0.25, "key": "composer-target"}]),
@@ -543,7 +551,7 @@ scenes += ("provider-timeout", "provider-rejection")
 scenes += ("turn-summary", "turn-summary-compact", "message-actions", "steering")
 scenes += ("overlapping-edits", "overlapping-edits-many")
 scenes += ("work-fold", "work-fold-codex", "work-fold-expanded", "work-fold-live", "work-fold-failed", "work-fold-exit")
-scenes += ("composer-skills",)
+scenes += ("composer-skills", "codex-skills")
 scenes += ("shells-collapsed", "scheduled-watch", "vercel", "vercel-settings", "sidebar-projects")
 scenes += ("shell-completed", "shell-output-completed", "shell-output-expired")
 scenes += ("checkout-output",)
@@ -595,6 +603,9 @@ MERMAID = (("figure", "Mermaid"), ("img", "Mermaid diagram"))
 FALLBACK_SOURCE = "flowchart LR\n  A -->"
 FILE_IMAGE = "black-hole-ascii-dark-background.png"
 EXPECTATIONS = {
+    "codex-skills": Expect(texts=("Skills", "$review")),
+    "composer-fast-mode": Expect((("switch", "Fast mode"),), texts=("· High · Fast",)),
+    "composer-fast": Expect(texts=("· High · Fast",)),
     "remote-project-choice": Expect(texts=("Empty workspace", "Open project folder…")),
     "remote-empty-workspace": Expect(texts=("Empty workspace", "Harness", "Create VM")),
     "terminal-single": Expect((("tab", "Terminal 1"), ("log", "Terminal output")), texts=("$ git status",)),

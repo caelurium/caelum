@@ -29,14 +29,14 @@ pub(super) fn external_session(s: &mut Workspace) {
                 working: true,
                 updated_at: None,
             },
-            history: caelum_protocol::SessionHistoryPage {
+            history: Box::new(caelum_protocol::SessionHistoryPage {
                 data: vec![],
                 next_cursor: None,
                 is_working: Some(true),
                 model: None,
                 effort: None,
                 agent: None,
-            },
+            }),
             interactive: true,
         }),
     ));
@@ -226,14 +226,14 @@ pub(super) fn timeline_page(l: &mut crate::live::Live) {
                 working: true,
                 parent_id: None,
             },
-            caelum_protocol::SessionHistoryPage {
+            Box::new(caelum_protocol::SessionHistoryPage {
                 data,
                 next_cursor: Some("earlier".into()),
                 is_working: Some(true),
                 model: None,
                 effort: None,
                 agent: None,
-            },
+            }),
         )),
     ));
     let entries = &mut l.app.sessions[0].conversation.entries;

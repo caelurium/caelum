@@ -2,6 +2,40 @@ use crate::{Workspace, panels, settings};
 use caelum_core::application::Provider;
 use serde_json::json;
 
+pub(super) fn skills(state: &mut Workspace, scene: &str) {
+    super::scene(state, scene);
+    let l = crate::live::live_mut(state);
+    let scope = l.app.sessions[0].scope.clone();
+    l.app.skills.insert(
+        scope,
+        Ok(vec![caelum_core::opencode::Skill {
+            id: "review".into(),
+            name: "Code Review".into(),
+            description: "Check a change for regressions".into(),
+        }]),
+    );
+    l.sync_editors();
+    l.drafts[0].replace_text("Use $rev");
+    l.drafts[0].set_caret("Use $rev".len());
+    l.drafts[0].focused = true;
+}
+
+pub(super) fn codex(state: &mut Workspace) {
+    let l = crate::live::live_mut(state);
+    let session = &mut l.app.sessions[0];
+    session.options.model = Some("gpt-6.3-astra".into());
+    session.options.effort = Some("high".into());
+    let efforts = ["low", "medium", "high", "xhigh"].map(|id| json!({"id":id,"name":id}));
+    l.app.choices.insert(session.scope.clone(), serde_json::from_value(json!({
+        "models": [
+            {"id":"gpt-6.3-astra","name":"GPT-6.3 Astra","efforts":efforts,
+             "serviceTiers":[{"id":"priority","name":"Fast","description":"2x speed, increased usage"}]},
+            {"id":"gpt-5.4-mini","name":"GPT-5.4 Mini","efforts":[]}
+        ],
+        "agents":[], "defaultModel":"gpt-6.3-astra"
+    })).unwrap());
+}
+
 pub(super) fn agent_defaults(l: &mut crate::live::Live) {
     l.app
         .set_installed_providers(vec![Provider::OpenCode, Provider::Antigravity]);

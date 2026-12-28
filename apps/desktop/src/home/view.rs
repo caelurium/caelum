@@ -263,7 +263,7 @@ fn composer(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {
     let input = text_input(&l.home.editor, TextStyle::new(14.0, 400.0).lh(23.0))
         .label("Home message")
         .placeholder(
-            if l.app.home_provider() == caelum_core::application::Provider::OpenCode {
+            if l.app.home_provider().supports_skills() {
                 "Ask anything or use $ for skills…"
             } else {
                 "Ask anything…"

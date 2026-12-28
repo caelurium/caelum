@@ -2,10 +2,12 @@
 
 use serde::{Deserialize, Serialize};
 
+mod choices;
 mod github_review;
 mod login;
 mod stats;
 mod worktree;
+pub use choices::*;
 pub use github_review::GitHubDiffSide;
 pub use github_review::GitHubPendingReviewComment;
 pub use github_review::GitHubReviewDraft;
@@ -525,6 +527,14 @@ pub struct CodexSessionInfo {
     pub model: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub effort: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub service_tier: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub approval_policy: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub approvals_reviewer: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sandbox_type: Option<String>,
 }
 
 /// Recent Codex-owned threads scoped to one project.
@@ -641,48 +651,6 @@ pub struct SessionBranchUpdate {
 pub struct LineChanges {
     pub additions: u64,
     pub deletions: u64,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ProviderChoice {
-    pub id: String,
-    pub name: String,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ProviderModelChoice {
-    pub id: String,
-    pub name: String,
-    /// The service supplying this model, which may differ from its original vendor.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub provider: Option<ProviderChoice>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub context_window: Option<u64>,
-    pub efforts: Vec<ProviderChoice>,
-    pub default_effort: Option<String>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct SubagentChoice {
-    pub id: String,
-    pub name: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub model: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub effort: Option<String>,
-}
-
-/// Choices reported by the installed provider, rather than hard-coded UI options.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ProviderChoices {
-    pub models: Vec<ProviderModelChoice>,
-    pub agents: Vec<ProviderChoice>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub subagents: Vec<SubagentChoice>,
-    pub default_model: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

@@ -1,4 +1,4 @@
-use super::{Pending, Session, Workspace};
+use super::{controls::NativeCommand, Pending, Session, Workspace};
 use crate::application::{Command, Provider, QueuedPrompt, SessionKey, Summary};
 use caelum_protocol::{ApprovalPrompt, QuestionPrompt};
 
@@ -55,11 +55,6 @@ pub(super) enum Intent {
 pub(super) enum QuestionWait {
     Form,
     AnswerTurn(u64),
-}
-
-pub(super) struct NativeCommand {
-    request: u64,
-    prompt: String,
 }
 
 impl Session {
@@ -175,6 +170,15 @@ impl Workspace {
             .strip_prefix('/')
             .filter(|_| matches!(origin, Origin::Direct) && !prompt.trim().starts_with("//"));
         if let Some(command) = native_command {
+            if scope.provider == Provider::Codex {
+                return match crate::application::commands::CodexCommand::parse(command) {
+                    Ok(command) => self.run_codex_command(index, command, Some(prompt)),
+                    Err(error) => {
+                        session.error = Some(error);
+                        false
+                    }
+                };
+            }
             let name = command.split_whitespace().next().unwrap_or_default();
             if !self
                 .provider_commands
@@ -220,7 +224,10 @@ impl Workspace {
                 )
             };
             let request = self.request(command, Pending::Control(index));
-            self.sessions[index].native_command = Some(NativeCommand { request, prompt });
+            self.sessions[index].native_command = Some(NativeCommand {
+                request,
+                prompt: Some(prompt),
+            });
             return true;
         }
         if !prioritize
@@ -609,16 +616,24 @@ impl Workspace {
         if !matches!(session.submission, Submission::Creating { request, .. } if request == id) {
             return;
         }
-        let Submission::Creating { attempt, .. } = std::mem::take(&mut session.submission) else {
+        let Submission::Creating { mut attempt, .. } = std::mem::take(&mut session.submission)
+        else {
             unreachable!();
         };
         let result = result.and_then(|summary| {
             (session.scope == summary.key.scope)
-                .then_some(summary.key)
+                .then_some(summary)
                 .ok_or_else(|| "Provider created a session in a different project".to_string())
         });
         match result {
-            Ok(key) => {
+            Ok(summary) => {
+                let key = summary.key;
+                if let Some(tier) = summary.options.service_tier {
+                    if !session.options_dirty {
+                        session.options.service_tier = Some(tier.clone());
+                    }
+                    attempt.prompt.options.service_tier = Some(tier);
+                }
                 session.remote_id = Some(key.id.clone());
                 match attempt.intent {
                     Intent::Continue => self.admit_first_prompt(index, key, attempt),
@@ -723,27 +738,6 @@ impl Workspace {
                 session.cancel_priority();
                 session.error = Some(error);
             }
-        }
-    }
-
-    pub(super) fn complete_native_command(
-        &mut self,
-        index: usize,
-        id: u64,
-        result: Result<(), String>,
-    ) {
-        let session = &mut self.sessions[index];
-        if session
-            .native_command
-            .as_ref()
-            .is_none_or(|command| command.request != id)
-        {
-            return;
-        }
-        let command = session.native_command.take().unwrap();
-        if let Err(error) = result {
-            session.error = Some(error);
-            session.failed_prompt = Some(command.prompt);
         }
     }
 

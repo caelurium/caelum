@@ -630,8 +630,10 @@ fn saved_opencode_handoff_keeps_its_owner_settings_and_draft_during_codex_discov
     assert!(cmds.iter().any(|(_, c)| matches!(c, Command::List(s) if s.provider == Provider::Codex && s.project == scope.project)));
     assert!(
         cmds.iter().all(|(_, c)| match c {
-            Command::List(s) | Command::ListArchived(s) | Command::Choices(s) =>
-                s.provider == Provider::Codex,
+            Command::List(s)
+            | Command::ListArchived(s)
+            | Command::Choices(s)
+            | Command::Commands(s) => s.provider == Provider::Codex,
             Command::Task(Task::Git { project } | Task::Directory { project, .. }) =>
                 project == &scope.project,
             _ => false,
@@ -676,6 +678,16 @@ fn vm_routing_refuses_opencode_operations_even_with_a_codex_session_key() {
         },
         id: "thread-existing".into(),
     };
+    for cmd in [
+        Command::Commands(key.scope.clone()),
+        Command::Skills(key.scope.clone()),
+        Command::RunCodexCommand(
+            key.clone(),
+            crate::application::commands::CodexCommand::Compact,
+        ),
+    ] {
+        assert!(binding.outgoing(cmd).is_ok());
+    }
     for mut cmd in [
         Command::Choices(opencode.clone()),
         Command::Start(opencode.clone(), Options::default()),
@@ -690,7 +702,6 @@ fn vm_routing_refuses_opencode_operations_even_with_a_codex_session_key() {
             None,
             None,
         ),
-        Command::Commands(key.scope.clone()),
         Command::Shells(key.clone()),
         Command::Enqueue(key.clone(), "queued".into(), "text".into(), Vec::new()),
         Command::Generate(key, "side question".into()),

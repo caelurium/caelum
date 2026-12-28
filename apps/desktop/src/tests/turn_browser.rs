@@ -179,7 +179,7 @@ fn timeline_earlier_turns_page_into_the_same_list() {
                     working: false,
                     parent_id: None,
                 },
-                history_page(30..40, Some("older")),
+                Box::new(history_page(30..40, Some("older"))),
             )),
         ));
     });

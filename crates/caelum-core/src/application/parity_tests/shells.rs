@@ -427,7 +427,7 @@ fn resume_history_retires_live_commands_before_a_stale_list_and_preserves_missin
         resume,
         Ok(Reply::Resumed(
             summary,
-            page(vec![completion("cargo test", "", 0)]),
+            Box::new(page(vec![completion("cargo test", "", 0)])),
         )),
     ));
     assert!(app.sessions[0].shells.is_empty());

@@ -74,7 +74,7 @@ impl ProviderRuntime {
             .map_err(|e| e.to_string())?;
         Ok(Reply::Attached {
             summary: summary(key, session),
-            history,
+            history: Box::new(history),
             interactive,
         })
     }
@@ -84,7 +84,7 @@ impl ProviderRuntime {
             .opencode
             .resume_with_history(&key.scope.project, &key.id)
         {
-            Ok((info, page)) => Ok(Reply::Resumed(summary(key, info.session), page)),
+            Ok((info, page)) => Ok(Reply::Resumed(summary(key, info.session), Box::new(page))),
             Err(OpenCodeError::SessionNotInProject) => {
                 let (project, archived) = self
                     .opencode
@@ -131,7 +131,7 @@ fn summary(key: &SessionKey, session: caelum_protocol::OpenCodeSession) -> Summa
             model: session.model,
             effort: session.effort,
             agent: session.agent,
-            permissions: None,
+            ..Default::default()
         },
     }
 }

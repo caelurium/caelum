@@ -199,6 +199,7 @@ impl Workspace {
             },
             None => Steering::Codex {
                 expected_turn_id: turn.clone().expect("active Codex turn"),
+                skills: attempt.prompt.skills.clone(),
             },
         };
         session.record_activity(crate::application::presentation::now());

@@ -12,10 +12,7 @@ fn catalogue() -> ModelLists {
     let model = |id: &str, name: &str| ProviderModelChoice {
         id: id.into(),
         name: name.into(),
-        provider: None,
-        context_window: None,
-        efforts: vec![],
-        default_effort: None,
+        ..Default::default()
     };
     let mut open = vec![model("route:a", "Example quick")];
     open.extend((0..70).map(|i| model(&format!("other:{i}"), "Other model")));

@@ -374,11 +374,8 @@ impl Workspace {
             }
         };
         let mut options = self.home_options();
-        if options.model.is_none() {
-            options.model = self
-                .choices
-                .get(&scope)
-                .and_then(|c| c.default_model.clone());
+        if let Some(choices) = self.choices.get(&scope) {
+            options.apply_model_defaults(choices);
         }
         if unbound {
             scope.project = super::scratch::new_session_dir();

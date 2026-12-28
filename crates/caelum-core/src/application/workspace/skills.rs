@@ -3,7 +3,8 @@ use crate::application::{Command, Provider, Scope};
 
 impl Workspace {
     pub fn load_skills(&mut self, scope: Scope) {
-        if scope.provider == Provider::OpenCode
+        if scope.provider.supports_skills()
+            && scope.provider_available()
             && !self
                 .pending
                 .values()
@@ -18,7 +19,7 @@ impl Workspace {
         scope: &Scope,
         draft: &str,
     ) -> Result<Vec<String>, String> {
-        if scope.provider != Provider::OpenCode {
+        if !scope.provider.supports_skills() {
             return Ok(Vec::new());
         }
         let mut mentions = crate::application::skill_mentions(draft)
@@ -52,6 +53,9 @@ impl Workspace {
                 }
                 Ok(ids)
             }
+            // Codex can also resolve plain $mentions. Don't block ordinary
+            // dollar-prefixed text on discovery when no picker was used.
+            _ if scope.provider == Provider::Codex => Ok(Vec::new()),
             other => {
                 let error = other
                     .and_then(|r| r.as_ref().err())

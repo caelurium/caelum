@@ -193,7 +193,7 @@ fn antigravity_questions_hold_followups_until_dismissal_or_the_answer_turn_finis
             };
             app.apply(Event::Completed(
                 request,
-                Ok(Reply::Resumed(summary(sc, "thread"), idle)),
+                Ok(Reply::Resumed(summary(sc, "thread"), Box::new(idle))),
             ));
         }
         let sent: Vec<_> = app
@@ -231,7 +231,7 @@ fn provider_interruptions_without_error_details_hold_queued_work_after_refresh()
         };
         app.apply(Event::Completed(
             resume,
-            Ok(Reply::Resumed(summary(sc, "thread"), idle)),
+            Ok(Reply::Resumed(summary(sc, "thread"), Box::new(idle))),
         ));
         assert!(app.sessions[i].queue_paused(), "{status}");
         assert_eq!(app.sessions[i].queue.len(), 1);
@@ -438,8 +438,16 @@ fn send_now_steers_the_started_codex_turn_and_adopts_its_user_echo() {
     app.sessions[i].draft = "urgent".into();
     assert!(app.send_now(i, "urgent".into()));
     let commands = app.commands();
-    let [(request, Command::Steer(key, text, Steering::Codex { expected_turn_id }))] =
-        commands.as_slice()
+    let [(
+        request,
+        Command::Steer(
+            key,
+            text,
+            Steering::Codex {
+                expected_turn_id, ..
+            },
+        ),
+    )] = commands.as_slice()
     else {
         panic!("expected just turn/steer: {commands:?}");
     };
@@ -507,12 +515,12 @@ fn codex_resume_recovers_only_the_current_in_progress_turn_for_steering() {
     };
     app.apply(Event::Completed(
         r,
-        Ok(Reply::Resumed(summary(sc, "thread"), history)),
+        Ok(Reply::Resumed(summary(sc, "thread"), Box::new(history))),
     ));
     assert!(app.sessions[i].can_steer());
     assert!(app.send_now(i, "more".into()));
     assert!(matches!(app.commands().as_slice(),
-        [(_, Command::Steer(_, _, Steering::Codex { expected_turn_id }))] if expected_turn_id == "live"));
+        [(_, Command::Steer(_, _, Steering::Codex { expected_turn_id, .. }))] if expected_turn_id == "live"));
     app.apply(codex(
         "/a",
         "thread",

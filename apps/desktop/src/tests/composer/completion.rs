@@ -4,14 +4,19 @@ use super::*;
 fn skill_completion_inserts_the_id_in_home_and_conversation_without_sending() {
     use crate::live::{live, live_mut};
     use caelum_core::application::{Command, Event, Provider, Reply};
-    for (scene, field) in [("composer-empty", "live-draft-0"), ("home", "home-draft")] {
+    for (scene, field, provider) in [
+        ("composer-empty", "live-draft-0", Provider::OpenCode),
+        ("composer-codex", "live-draft-0", Provider::Codex),
+        ("home", "home-draft", Provider::OpenCode),
+        ("home", "home-draft", Provider::Codex),
+    ] {
         let mut rt = design_runtime(scene, (800., 620.));
         rt.update(|s, _| {
             let app = &mut live_mut(s).app;
             if scene == "home" {
-                app.home_set_provider(Provider::OpenCode);
+                app.home_set_provider(provider);
             } else {
-                app.sessions[0].scope.provider = Provider::OpenCode;
+                app.sessions[0].scope.provider = provider;
             }
         });
         fill(&mut rt, field, "café $rev");
@@ -20,7 +25,9 @@ fn skill_completion_inserts_the_id_in_home_and_conversation_without_sending() {
             let (id, _) = app
                 .commands()
                 .into_iter()
-                .find(|(_, cmd)| matches!(cmd, Command::Skills(_)))
+                .find(
+                    |(_, cmd)| matches!(cmd, Command::Skills(scope) if scope.provider == provider),
+                )
                 .unwrap();
             app.apply(Event::Completed(
                 id,

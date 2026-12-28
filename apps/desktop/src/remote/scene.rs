@@ -175,10 +175,7 @@ pub(crate) fn scene(s: &mut Workspace, name: &str) {
             .map(|(id, name)| ProviderModelChoice {
                 id: id.into(),
                 name: name.into(),
-                provider: None,
-                context_window: None,
-                efforts: vec![],
-                default_effort: None,
+                ..Default::default()
             });
             let reasoner = ProviderModelChoice {
                 id: "example/reasoner".into(),
@@ -192,6 +189,7 @@ pub(crate) fn scene(s: &mut Workspace, name: &str) {
                     })
                     .into(),
                 default_effort: Some("medium".into()),
+                ..Default::default()
             };
             l.app.remote.models = ModelCatalogue::Ready(
                 [

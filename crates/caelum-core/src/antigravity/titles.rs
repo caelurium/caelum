@@ -396,6 +396,7 @@ mod tests {
                         name: "High".into(),
                     }],
                     default_effort: Some("high".into()),
+                    ..Default::default()
                 },
                 ProviderModelChoice {
                     id: "gemini-3.8-flash".into(),
@@ -413,6 +414,7 @@ mod tests {
                         },
                     ],
                     default_effort: Some("medium".into()),
+                    ..Default::default()
                 },
             ],
         };

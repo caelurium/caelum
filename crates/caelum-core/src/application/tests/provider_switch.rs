@@ -210,7 +210,7 @@ fn offsets_skip_older_threads_until_the_current_history_gap_is_filled() {
     latest.next_cursor = Some("older".into());
     app.apply(Event::Completed(
         resume,
-        Ok(Reply::Resumed(current, latest)),
+        Ok(Reply::Resumed(current, Box::new(latest))),
     ));
     let tail = app.sessions[i].contiguous_history();
     assert_eq!(tail.len(), 1);

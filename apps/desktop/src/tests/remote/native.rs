@@ -50,8 +50,7 @@ fn save_as_default_on_a_vm_keeps_its_model_effort_and_favorites_off_the_laptop_a
     let options = Options {
         model: Some("on-vm".into()),
         effort: Some("high".into()),
-        agent: None,
-        permissions: None,
+        ..Default::default()
     };
     rt.update(|s, _| {
         let app = &mut live_mut(s).app;
@@ -336,6 +335,7 @@ fn active_native_turns_renew_each_vm_at_its_saved_lifetime() {
 
 #[test]
 fn remote_provider_settings_use_the_selected_vm_without_mutating_laptop_defaults() {
+    use caelum_core::application::{CodexPermissions, Scope};
     let mut rt = design_runtime("", (800., 620.));
     rt.update(|s, _| crate::remote::scene(s, "remote-model-draft"));
     advance(&mut rt, 0.2);
@@ -348,18 +348,30 @@ fn remote_provider_settings_use_the_selected_vm_without_mutating_laptop_defaults
         element(&rt, "settings-provider-location").text.as_deref(),
         Some("Remote (VM) · dev-01 · /home/user/project")
     );
-    click(&mut rt, "Default remote permissions-trigger");
-    click(&mut rt, "option2");
-    assert_eq!(
-        live(&rt.state)
-            .app
-            .provider_options(&caelum_core::application::Scope {
-                project: caelum_core::remote::native::project_key("checkout-example"),
-                provider: Provider::Codex,
+    let scope = Scope {
+        project: caelum_core::remote::native::project_key("checkout-example"),
+        provider: Provider::Codex,
+    };
+    for preset in [CodexPermissions::AutoReview, CodexPermissions::FullAccess] {
+        click(&mut rt, "Default remote permissions-trigger");
+        let key = rt
+            .elements()
+            .into_iter()
+            .find(|e| {
+                !e.exiting && e.role == "option" && e.label.as_deref() == Some(preset.label())
             })
-            .and_then(|o| o.permissions),
-        Some(caelum_core::application::CodexPermissions::FullAccess)
-    );
+            .unwrap()
+            .key
+            .unwrap();
+        click(&mut rt, &key);
+        assert_eq!(
+            live(&rt.state)
+                .app
+                .provider_options(&scope)
+                .and_then(|o| o.permissions),
+            Some(preset)
+        );
+    }
     click(&mut rt, "settings-provider-codex");
     let app = &mut live_mut(&mut rt.state).app;
     assert_eq!(app.preferences, preferences);

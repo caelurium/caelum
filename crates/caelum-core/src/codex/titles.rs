@@ -235,18 +235,12 @@ mod tests {
                 ProviderModelChoice {
                     id: "gpt-5.4".into(),
                     name: "GPT-5.4".into(),
-                    provider: None,
-                    context_window: None,
-                    efforts: vec![],
-                    default_effort: None,
+                    ..Default::default()
                 },
                 ProviderModelChoice {
                     id: "gpt-5.4-mini".into(),
                     name: "GPT-5.4 Mini".into(),
-                    provider: None,
-                    context_window: None,
-                    efforts: vec![],
-                    default_effort: None,
+                    ..Default::default()
                 },
             ],
             agents: vec![],
