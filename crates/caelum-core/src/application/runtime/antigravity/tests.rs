@@ -44,7 +44,9 @@ fn antigravity_runtime_discovers_skills_and_reviews_the_pre_prompt_git_tree() {
         runtime.approvals.clone(),
         runtime.questions.clone(),
     );
-    let skills = runtime.execute(&Command::Skills(scope.clone())).unwrap();
+    let skills = runtime
+        .execute(&mut Command::Skills(scope.clone()))
+        .unwrap();
     assert!(
         matches!(skills, Reply::Skills(items) if items.len() == 1 && items[0].id == "review-repo")
     );
@@ -66,7 +68,7 @@ fn antigravity_runtime_discovers_skills_and_reviews_the_pre_prompt_git_tree() {
     {
     }
     let sent = runtime
-        .execute(&Command::Send(
+        .execute(&mut Command::Send(
             key.clone(),
             "/compact".into(),
             options,
@@ -92,7 +94,7 @@ fn antigravity_runtime_discovers_skills_and_reviews_the_pre_prompt_git_tree() {
     }
     fs::write(&file, "after\n").unwrap();
     let reviewed = runtime
-        .execute(&Command::CheckpointFiles(
+        .execute(&mut Command::CheckpointFiles(
             key,
             checkpoint.tree_oid.clone(),
             String::new(),

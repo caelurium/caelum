@@ -1,5 +1,5 @@
 use super::{OpenCodeMove, Options, Provider, ProviderRuntime, Reply, SessionKey, Summary};
-use crate::opencode::OpenCodeError;
+use crate::{application::Scope, opencode::OpenCodeError};
 
 impl ProviderRuntime {
     pub(super) fn run_opencode_command(
@@ -73,7 +73,7 @@ impl ProviderRuntime {
             .attach_session(&key.scope.project, &key.id)
             .map_err(|e| e.to_string())?;
         Ok(Reply::Attached {
-            summary: summary(key, session),
+            summary: Summary::opencode(&key.scope, session),
             history: Box::new(history),
             interactive,
         })
@@ -84,7 +84,10 @@ impl ProviderRuntime {
             .opencode
             .resume_with_history(&key.scope.project, &key.id)
         {
-            Ok((info, page)) => Ok(Reply::Resumed(summary(key, info.session), Box::new(page))),
+            Ok((info, page)) => Ok(Reply::Resumed(
+                Summary::opencode(&key.scope, info.session),
+                Box::new(page),
+            )),
             Err(OpenCodeError::SessionNotInProject) => {
                 let (project, archived) = self
                     .opencode
@@ -120,18 +123,23 @@ impl ProviderRuntime {
     }
 }
 
-fn summary(key: &SessionKey, session: caelum_protocol::OpenCodeSession) -> Summary {
-    Summary {
-        key: key.clone(),
-        title: session.title.unwrap_or_default(),
-        updated_at: session.updated_at,
-        working: session.is_working,
-        parent_id: session.parent_id,
-        options: Options {
-            model: session.model,
-            effort: session.effort,
-            agent: session.agent,
-            ..Default::default()
-        },
+impl Summary {
+    pub(super) fn opencode(scope: &Scope, session: caelum_protocol::OpenCodeSession) -> Self {
+        Self {
+            key: SessionKey {
+                scope: scope.clone(),
+                id: session.id,
+            },
+            title: session.title.unwrap_or_default(),
+            updated_at: session.updated_at,
+            working: session.is_working,
+            parent_id: session.parent_id,
+            options: Options {
+                model: session.model,
+                effort: session.effort,
+                agent: session.agent,
+                ..Default::default()
+            },
+        }
     }
 }

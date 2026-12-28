@@ -1,35 +1,11 @@
 use super::{Options, Provider, ProviderRuntime, Reply, SessionKey, Steering, Summary};
 use crate::application::{
-    commands::CodexCommand, Attachment, AttachmentKind, CodexPermissions, ExportFormat,
-    ForkBoundary, Scope,
+    commands::CodexCommand, Attachment, AttachmentKind, Binding, ExportFormat, ForkBoundary, Scope,
 };
 use crate::opencode::Delivery;
 
 #[cfg(all(test, unix))]
 mod tests;
-
-impl Summary {
-    pub(super) fn codex(scope: &Scope, info: caelum_protocol::CodexSessionInfo) -> Self {
-        let permissions = CodexPermissions::from_session(&info);
-        Self {
-            key: SessionKey {
-                scope: scope.clone(),
-                id: info.thread.id,
-            },
-            parent_id: None,
-            title: crate::codex::thread_title(info.thread.name, info.thread.preview),
-            updated_at: info.thread.updated_at.map(|at| at.saturating_mul(1000)),
-            working: info.thread.is_working,
-            options: Options {
-                model: info.model,
-                effort: info.effort,
-                service_tier: info.service_tier,
-                agent: None,
-                permissions,
-            },
-        }
-    }
-}
 
 impl ProviderRuntime {
     pub(super) fn commands(&self, scope: &Scope) -> Result<Reply, String> {
@@ -110,26 +86,26 @@ impl ProviderRuntime {
     pub(super) fn session_focus(
         &self,
         key: &SessionKey,
-        model: &str,
-        prompt: &str,
+        model: String,
+        prompt: String,
     ) -> Result<String, String> {
         let project = &key.scope.project;
         match key.scope.provider {
             Provider::OpenCode => self
                 .opencode
-                .generate_focus(project, &key.id, model, prompt)
+                .generate_focus(project, &key.id, &model, &prompt)
                 .map_err(|e| e.to_string()),
             Provider::Codex => crate::side_questions::run_codex_prompt(
                 &self.processes,
                 self.codex.side_command(project, &key.id)?,
                 std::path::Path::new(project),
                 &key.id,
-                prompt.into(),
-                Some(model.into()),
+                prompt,
+                Some(model),
             ),
             Provider::Antigravity => self
                 .antigravity
-                .generate_focus(project, &key.id, model, prompt)
+                .generate_focus(project, &key.id, &model, &prompt)
                 .map_err(|e| e.to_string()),
         }
     }
@@ -137,15 +113,19 @@ impl ProviderRuntime {
     pub(super) fn project_context(
         &self,
         key: &SessionKey,
-        projects: Option<&[crate::application::Binding]>,
+        projects: &mut Option<Vec<Binding>>,
     ) -> Result<Option<String>, String> {
-        let Some(projects) = projects.filter(|_| key.scope.provider != Provider::Codex) else {
+        // Codex uses the original bindings directly when starting the turn.
+        if key.scope.provider == Provider::Codex {
+            return Ok(None);
+        }
+        let Some(projects) = projects.take() else {
             return Ok(None);
         };
-        key.scope.provider.validate_access(projects)?;
+        key.scope.provider.validate_access(&projects)?;
         let group = crate::application::ProjectGroup {
             worktree: key.scope.project.clone(),
-            projects: projects.to_vec(),
+            projects,
         };
         group.verify_git(self.vm.as_deref())?;
         let context = group.provider_context();
@@ -164,19 +144,17 @@ impl ProviderRuntime {
         options: &Options,
         skills: &[String],
         message_id: Option<&str>,
-        projects: Option<&[crate::application::Binding]>,
+        projects: &mut Option<Vec<Binding>>,
     ) -> Result<Reply, String> {
         let context = self.project_context(key, projects)?;
-        let excerpt = crate::application::split_context(prompt).0;
-        let mut checkpoint = self
-            .vm
-            .is_none()
-            .then(|| {
-                crate::checkpoints::capture(&key.scope.project, excerpt)
-                    .ok()
-                    .flatten()
-            })
-            .flatten();
+        let mut checkpoint = if self.vm.is_none() {
+            let excerpt = crate::application::split_context(prompt).0;
+            crate::checkpoints::capture(&key.scope.project, excerpt)
+                .ok()
+                .flatten()
+        } else {
+            None
+        };
         let sent = match key.scope.provider {
             Provider::Codex => self
                 .codex
@@ -186,7 +164,7 @@ impl ProviderRuntime {
                     prompt,
                     options,
                     skills,
-                    projects,
+                    projects.as_deref(),
                 )
                 .map(|turn_id| {
                     if let Some(cp) = checkpoint.as_mut() {
@@ -278,10 +256,9 @@ impl ProviderRuntime {
         &self,
         key: &SessionKey,
         boundary: &ForkBoundary,
-        text: &str,
-        attachments: &[Attachment],
+        text: String,
+        mut attachments: Vec<Attachment>,
     ) -> Result<Reply, String> {
-        let mut attachments = attachments.to_vec();
         for a in &mut attachments {
             if let Some(hash) = a
                 .content
@@ -301,10 +278,11 @@ impl ProviderRuntime {
         Ok(Reply::EditableBranch {
             source: key.clone(),
             child,
-            text: text.into(),
+            text,
             attachments,
         })
     }
+
     pub(super) fn history_page(
         &self,
         key: &SessionKey,
@@ -325,6 +303,7 @@ impl ProviderRuntime {
                 .map_err(|e| e.to_string()),
         }
     }
+
     pub(super) fn fork(
         &self,
         source: &SessionKey,
@@ -338,7 +317,7 @@ impl ProviderRuntime {
 
     fn branch(&self, source: &SessionKey, boundary: &ForkBoundary) -> Result<Summary, String> {
         let scope = &source.scope;
-        let (id, title, updated_at, options) = match (scope.provider, boundary) {
+        match (scope.provider, boundary) {
             (Provider::Codex, ForkBoundary::CodexTurn(turn) | ForkBoundary::CodexBefore(turn)) => {
                 let info = self
                     .codex
@@ -349,13 +328,13 @@ impl ProviderRuntime {
                         matches!(boundary, ForkBoundary::CodexBefore(_)),
                     )
                     .map_err(|e| e.to_string())?;
-                return Ok(Summary::codex(scope, info));
+                Ok(Summary::codex(scope, info))
             }
             (
                 Provider::OpenCode,
                 ForkBoundary::OpenCodeBefore(msg) | ForkBoundary::OpenCodeTip(msg),
             ) => {
-                let s = self
+                let mut session = self
                     .opencode
                     .fork_session(
                         &scope.project,
@@ -365,30 +344,11 @@ impl ProviderRuntime {
                     )
                     .map_err(|e| e.to_string())?
                     .session;
-                (
-                    s.id,
-                    s.title.unwrap_or_default(),
-                    s.updated_at,
-                    Options {
-                        model: s.model,
-                        effort: s.effort,
-                        agent: s.agent,
-                        ..Default::default()
-                    },
-                )
+                session.parent_id = None;
+                session.is_working = false;
+                Ok(Summary::opencode(scope, session))
             }
-            _ => return Err("Fork boundary belongs to a different provider".into()),
-        };
-        Ok(Summary {
-            key: SessionKey {
-                scope: scope.clone(),
-                id,
-            },
-            title,
-            updated_at,
-            options,
-            working: false,
-            parent_id: None,
-        })
+            _ => Err("Fork boundary belongs to a different provider".into()),
+        }
     }
 }

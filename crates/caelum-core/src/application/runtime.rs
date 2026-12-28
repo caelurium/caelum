@@ -1,29 +1,30 @@
 use std::{
     sync::{
         atomic::{AtomicBool, Ordering},
-        mpsc::{self, Receiver, RecvTimeoutError, SyncSender},
+        mpsc::{self, Receiver, SyncSender},
         Arc, Mutex,
     },
-    thread::{self, JoinHandle},
-    time::Duration,
+    thread::JoinHandle,
 };
 
 use crate::{
     antigravity::AntigravityProvider, approvals::ApprovalBroker, codex::CodexProvider,
-    opencode::OpenCodeProvider, processes::ProcessRegistry, projects::Project,
-    questions::QuestionBroker,
+    opencode::OpenCodeProvider, processes::ProcessRegistry, questions::QuestionBroker,
 };
 
-use super::{Options, Provider, SessionKey, Summary, Task};
+use super::{Options, Provider, SessionKey, Summary};
 
 mod antigravity;
 #[path = "checkout_watch.rs"]
 mod checkout_watch;
 mod conversation;
+mod dispatch;
+mod forward;
 mod handoff;
 mod messages;
 mod native;
 mod opencode;
+mod sessions;
 mod worker;
 
 pub use messages::{Command, Event, OpenCodeMove, Reply, Steering};
@@ -53,15 +54,18 @@ impl Default for ProviderRuntime {
         let processes = Arc::new(ProcessRegistry::default());
         let approvals = ApprovalBroker::default();
         let questions = QuestionBroker::default();
-        let (p, a, q) = (processes.clone(), approvals.clone(), questions.clone());
         Self {
             side_output: Default::default(),
             usage: Default::default(),
             vm: None,
-            codex: CodexProvider::new(p.clone(), a.clone(), q.clone()),
-            opencode: OpenCodeProvider::new(a.clone(), q.clone()),
-            antigravity: AntigravityProvider::new(p.clone(), a, q),
-            runner: crate::runner::Backend::new(p),
+            codex: CodexProvider::new(processes.clone(), approvals.clone(), questions.clone()),
+            opencode: OpenCodeProvider::new(approvals.clone(), questions.clone()),
+            antigravity: AntigravityProvider::new(
+                processes.clone(),
+                approvals.clone(),
+                questions.clone(),
+            ),
+            runner: crate::runner::Backend::new(processes.clone()),
             processes,
             remote: Arc::default(),
             approvals,
@@ -118,466 +122,24 @@ impl ProviderRuntime {
         self.approvals.shutdown();
         self.processes.shutdown();
     }
-
-    fn execute(&self, command: &Command) -> Result<Reply, String> {
-        if let Some(vm) = &self.vm {
-            if let Some(result) = vm.checkout_command(command, &self.branches) {
-                return result;
-            }
-        }
-        let result = match command {
-            Command::RunCommand {
-                project,
-                run_id,
-                command,
-            } => self.runner.start(project, *run_id, command),
-            Command::StopCommand { project, run_id } => {
-                self.runner.stop(project, *run_id);
-                Ok(())
-            }
-            Command::RecordUsage(_) => return Err("Turn usage requires its local writer.".into()),
-            Command::SideTurn(key, turn) => {
-                return crate::side_questions::run(self, key, turn, &self.side_output)
-                    .map(Reply::Generated);
-            }
-            Command::Remote(op) => return self.remote.execute(op).map(Reply::Remote),
-            Command::Inbox(key) => {
-                return self
-                    .opencode
-                    .inbox(&key.scope.project, &key.id)
-                    .map(Reply::Inbox)
-                    .map_err(|e| e.to_string())
-            }
-            Command::Enqueue(key, id, text, skills) => {
-                self.deliver_opencode(key, id, text, skills, crate::opencode::Delivery::Queue)
-            }
-            Command::Steer(key, text, target) => self.steer(key, text, target),
-            Command::RemoveQueued(key, id) => self
-                .opencode
-                .cancel_queued_prompt(&key.scope.project, &key.id, id)
-                .map_err(|e| e.to_string()),
-            Command::Generate(key, prompt) => {
-                return self
-                    .opencode
-                    .generate_from_context(&key.scope.project, &key.id, prompt)
-                    .map(Reply::Generated)
-                    .map_err(|e| e.to_string())
-            }
-            Command::SessionFocus(key, model, prompt) => {
-                return self.session_focus(key, model, prompt).map(Reply::Generated)
-            }
-            Command::RegenerateTitle(key) => self.regenerate_title(key),
-            Command::Rename(key, title) => match key.scope.provider {
-                Provider::Codex => self
-                    .codex
-                    .rename(&key.scope.project, &key.id, title)
-                    .map_err(|e| e.to_string()),
-                Provider::OpenCode => self
-                    .opencode
-                    .set_title(&key.scope.project, &key.id, title)
-                    .map_err(|e| e.to_string()),
-                Provider::Antigravity => self
-                    .antigravity
-                    .rename(&key.scope.project, &key.id, title)
-                    .map_err(|e| e.to_string()),
-            },
-            Command::Export(key, title, format, path) => self.export(key, title, *format, path),
-            Command::Rewind {
-                key,
-                before,
-                tip,
-                files,
-            } => match key.scope.provider {
-                Provider::Codex if !files => self
-                    .codex
-                    .rewind(&key.scope.project, &key.id, before, tip)
-                    .map_err(|e| e.to_string()),
-                Provider::Codex => Err("Codex rewinds conversation history only.".into()),
-                Provider::OpenCode => self
-                    .opencode
-                    .rewind(&key.scope.project, &key.id, before, tip, *files)
-                    .map_err(|e| e.to_string()),
-                Provider::Antigravity => {
-                    Err("Antigravity ACP does not support rewinding sessions.".into())
-                }
-            },
-            Command::CheckpointFiles(key, from, to) => {
-                return self.checkpoint_files(key, from, to);
-            }
-            Command::Sound(volume) => {
-                #[cfg(target_os = "macos")]
-                if *volume > 0 {
-                    std::process::Command::new("/usr/bin/afplay")
-                        .args([
-                            "-v",
-                            &(f32::from(*volume).min(100.0) / 100.0).to_string(),
-                            "/System/Library/Sounds/Glass.aiff",
-                        ])
-                        .status()
-                        .map_err(|e| e.to_string())?;
-                }
-                #[cfg(not(target_os = "macos"))]
-                let _ = volume;
-                Ok(())
-            }
-            Command::Notify(_) => Err("Desktop notifications require a desktop handler".into()),
-            Command::Task(task) => return task.execute(self).map(Reply::Task),
-            Command::Load(store) => {
-                store.migrate_default()?;
-                let snapshot = store.load_workspace()?;
-                self.open_metadata(&store.0)?;
-                return Ok(Reply::Snapshot(snapshot.map(Box::new)));
-            }
-            Command::Save(store, state) => return store.save(state).map(|()| Reply::Done),
-            Command::Commands(scope) => return self.commands(scope),
-            Command::Skills(scope) => return self.skills(scope),
-            Command::BackgroundTasks(key) => {
-                return self
-                    .opencode
-                    .background_tasks(&key.scope.project, &key.id)
-                    .map(Reply::BackgroundTasks)
-                    .map_err(|e| e.to_string())
-            }
-            Command::Shells(key) => {
-                return self
-                    .opencode
-                    .background_shells(&key.scope.project, &key.id)
-                    .map(Reply::Shells)
-                    .map_err(|e| e.to_string())
-            }
-            Command::Archive(key, archived) => match key.scope.provider {
-                Provider::Codex => self
-                    .codex
-                    .set_session_archived(&key.scope.project, &key.id, *archived)
-                    .map_err(|e| e.to_string()),
-                Provider::OpenCode => self
-                    .opencode
-                    .set_session_archived(&key.scope.project, &key.id, *archived)
-                    .map_err(|e| e.to_string()),
-                Provider::Antigravity => self
-                    .antigravity
-                    .set_session_archived(&key.scope.project, &key.id, *archived)
-                    .map_err(|e| e.to_string()),
-            },
-            Command::DeleteSession(key) => match key.scope.provider {
-                Provider::Codex => self
-                    .codex
-                    .delete_session(&key.scope.project, &key.id)
-                    .map_err(|e| e.to_string()),
-                Provider::OpenCode => self
-                    .opencode
-                    .delete_session(&key.scope.project, &key.id)
-                    .map_err(|e| e.to_string()),
-                Provider::Antigravity => self
-                    .antigravity
-                    .delete_session(&key.scope.project, &key.id)
-                    .map_err(|e| e.to_string()),
-            },
-            Command::Details(key) => {
-                let details = match key.scope.provider {
-                    Provider::Codex => self
-                        .codex
-                        .session_details(&key.scope.project, &key.id)
-                        .map_err(|e| e.to_string())?,
-                    Provider::OpenCode => self
-                        .opencode
-                        .session_details(&key.scope.project, &key.id)
-                        .map_err(|e| e.to_string())?,
-                    Provider::Antigravity => self
-                        .antigravity
-                        .session_details(&key.scope.project, &key.id)
-                        .map_err(|e| e.to_string())?,
-                };
-                return Ok(Reply::Details(self.branches.details(
-                    &key.scope.project,
-                    key.scope.provider.as_str(),
-                    &key.id,
-                    details,
-                )));
-            }
-            Command::Open(path) => {
-                return Project::open(path)
-                    .map(|project| Reply::Project(project.info()))
-                    .map_err(|e| e.to_string());
-            }
-            Command::List(scope) => {
-                let summaries = match scope.provider {
-                    Provider::Codex => self
-                        .codex
-                        .list_sessions(&scope.project)
-                        .map_err(|e| e.to_string())?
-                        .threads
-                        .into_iter()
-                        .map(|s| Summary {
-                            key: SessionKey {
-                                scope: scope.clone(),
-                                id: s.id,
-                            },
-                            parent_id: None,
-                            title: s.name.filter(|v| !v.is_empty()).unwrap_or(s.preview),
-                            updated_at: s.updated_at.map(|at| at.saturating_mul(1000)),
-                            working: s.is_working,
-                            options: Options::default(),
-                        })
-                        .collect(),
-                    Provider::OpenCode => self
-                        .opencode
-                        .list_sessions(&scope.project)
-                        .map_err(|e| e.to_string())?
-                        .sessions
-                        .into_iter()
-                        .map(|s| Summary {
-                            key: SessionKey {
-                                scope: scope.clone(),
-                                id: s.id,
-                            },
-                            parent_id: s.parent_id,
-                            title: s.title.unwrap_or_default(),
-                            updated_at: s.updated_at,
-                            working: s.is_working,
-                            options: Options {
-                                model: s.model,
-                                effort: s.effort,
-                                agent: s.agent,
-                                ..Default::default()
-                            },
-                        })
-                        .collect(),
-                    Provider::Antigravity => self.list_antigravity(scope)?,
-                };
-                return Ok(Reply::Sessions(summaries));
-            }
-            Command::ListArchived(scope) => {
-                let summaries = match scope.provider {
-                    Provider::Codex => self
-                        .codex
-                        .list_archived_sessions(&scope.project)
-                        .map_err(|e| e.to_string())?
-                        .threads
-                        .into_iter()
-                        .map(|s| Summary {
-                            key: SessionKey {
-                                scope: scope.clone(),
-                                id: s.id,
-                            },
-                            parent_id: None,
-                            title: s.name.filter(|v| !v.is_empty()).unwrap_or(s.preview),
-                            updated_at: s.updated_at.map(|at| at.saturating_mul(1000)),
-                            working: s.is_working,
-                            options: Options::default(),
-                        })
-                        .collect(),
-                    Provider::OpenCode => self
-                        .opencode
-                        .list_archived_sessions(&scope.project)
-                        .map_err(|e| e.to_string())?
-                        .sessions
-                        .into_iter()
-                        .map(|s| Summary {
-                            key: SessionKey {
-                                scope: scope.clone(),
-                                id: s.id,
-                            },
-                            parent_id: s.parent_id,
-                            title: s.title.unwrap_or_default(),
-                            updated_at: s.updated_at,
-                            working: s.is_working,
-                            options: Options {
-                                model: s.model,
-                                effort: s.effort,
-                                agent: s.agent,
-                                ..Default::default()
-                            },
-                        })
-                        .collect(),
-                    Provider::Antigravity => self.list_archived_antigravity(scope)?,
-                };
-                return Ok(Reply::Sessions(summaries));
-            }
-            Command::Choices(scope) => {
-                return match scope.provider {
-                    Provider::Codex => self
-                        .codex
-                        .choices(&scope.project)
-                        .map_err(|e| e.to_string()),
-                    Provider::OpenCode => self
-                        .opencode
-                        .choices(&scope.project)
-                        .map_err(|e| e.to_string()),
-                    Provider::Antigravity => self
-                        .antigravity
-                        .choices(&scope.project)
-                        .map_err(|e| e.to_string()),
-                }
-                .map(Reply::Choices);
-            }
-            Command::SetSubagentModel {
-                scope,
-                agent,
-                model,
-                effort,
-            } => {
-                if scope.provider != Provider::OpenCode {
-                    return Err("Subagent model routing is only supported for OpenCode.".into());
-                }
-                return self
-                    .opencode
-                    .set_subagent_model(&scope.project, agent, model.as_deref(), effort.as_deref())
-                    .map(Reply::Choices)
-                    .map_err(|e| e.to_string());
-            }
-            Command::SetOrchestratorPreset { scope, enabled } => {
-                if scope.provider != Provider::OpenCode {
-                    return Err("Orchestrator preset is only supported for OpenCode.".into());
-                }
-                return self
-                    .opencode
-                    .set_orchestrator_preset(&scope.project, *enabled)
-                    .map(Reply::Choices)
-                    .map_err(|e| e.to_string());
-            }
-            Command::Fork(key, boundary) => return self.fork(key, boundary),
-            Command::EditBranch(key, boundary, text, attachments) => {
-                return self.edit_branch(key, boundary, text, attachments);
-            }
-            Command::Start(scope, options) => {
-                return match scope.provider {
-                    Provider::Codex => self
-                        .codex
-                        .start_thread(&scope.project, options)
-                        .map(|s| {
-                            let mut summary = Summary::codex(scope, s);
-                            summary.options.permissions =
-                                summary.options.permissions.or(options.permissions);
-                            summary.options.service_tier = summary
-                                .options
-                                .service_tier
-                                .or_else(|| options.service_tier.clone());
-                            summary
-                        })
-                        .map_err(|e| e.to_string()),
-                    Provider::OpenCode => self
-                        .opencode
-                        .start_session_with_options(
-                            &scope.project,
-                            options.model.as_deref(),
-                            options.effort.as_deref(),
-                            options.agent.as_deref(),
-                        )
-                        .map(|s| Summary {
-                            key: SessionKey {
-                                scope: scope.clone(),
-                                id: s.session.id,
-                            },
-                            parent_id: s.session.parent_id,
-                            title: s.session.title.unwrap_or_default(),
-                            updated_at: s.session.updated_at,
-                            working: s.session.is_working,
-                            options: Options {
-                                model: s.session.model,
-                                effort: s.session.effort,
-                                agent: s.session.agent,
-                                ..Default::default()
-                            },
-                        })
-                        .map_err(|e| e.to_string()),
-                    Provider::Antigravity => self.start_antigravity(scope, options),
-                }
-                .map(Reply::Session);
-            }
-            Command::VerifyOpenCodeMove { from, destination } => {
-                return self.verify_opencode_move(from, destination)
-            }
-            Command::Attach(key) => return self.attach_opencode(key),
-            Command::Resume(key) => {
-                return match key.scope.provider {
-                    Provider::Codex => self
-                        .codex
-                        .resume_session(&key.scope.project, &key.id)
-                        .map(|s| Summary::codex(&key.scope, s))
-                        .map(Reply::Session)
-                        .map_err(|e| e.to_string()),
-                    Provider::OpenCode => self.resume_opencode(key),
-                    Provider::Antigravity => self.resume_antigravity(key),
-                };
-            }
-            Command::History(key, cursor) => {
-                return self
-                    .history_page(key, cursor.as_deref())
-                    .map(Reply::History);
-            }
-            Command::HandoffChat(key) => {
-                return self.handoff_chat(key).map(Reply::HandoffChat);
-            }
-            Command::CodexControlHistory(key, action) => {
-                if key.scope.provider != Provider::Codex {
-                    return Err("Expected a Codex session".into());
-                }
-                self.codex
-                    .check_history_action(&key.scope.project, &key.id, *action)
-                    .map_err(|e| e.to_string())?;
-                return self.history_page(key, None).map(Reply::History);
-            }
-            Command::RunCodexCommand(key, command) => {
-                if key.scope.provider != Provider::Codex {
-                    return Err("Expected a Codex session".into());
-                }
-                self.codex
-                    .run_command(&key.scope.project, &key.id, command)
-                    .map_err(|e| e.to_string())
-            }
-            Command::RunOpenCodeCommand(key, prompt, options, projects) => {
-                self.project_context(key, projects.as_deref())?;
-                self.run_opencode_command(key, prompt, options)
-            }
-            Command::Send(key, prompt, options, skills, message_id, projects) => {
-                let id = message_id.as_deref();
-                let roots = projects.as_deref();
-                return self.send_prompt(key, prompt, options, skills, id, roots);
-            }
-            Command::Cancel(key) => match key.scope.provider {
-                Provider::Codex => self
-                    .codex
-                    .cancel_turn(&key.scope.project, &key.id)
-                    .map_err(|e| e.to_string()),
-                Provider::OpenCode => self
-                    .opencode
-                    .cancel_turn(&key.scope.project, &key.id)
-                    .map_err(|e| e.to_string()),
-                Provider::Antigravity => self
-                    .antigravity
-                    .cancel_turn(&key.scope.project, &key.id)
-                    .map_err(|e| e.to_string()),
-            },
-            Command::Approve(prompt, decision) => self
-                .approvals
-                .resolve_prompt(prompt, *decision)
-                .map_err(|e| e.to_string()),
-            Command::Answer(prompt, answer) => self.questions.resolve(
-                &prompt.provider,
-                &prompt.project_path,
-                &prompt.session_id,
-                &prompt.request_id,
-                answer.clone(),
-            ),
-        };
-        result.map(|()| Reply::Done)
-    }
 }
 
-type Execute = Arc<dyn Fn(&Command) -> Result<Reply, String> + Send + Sync>;
+type Execute = Arc<dyn Fn(&mut Command) -> Result<Reply, String> + Send + Sync>;
+type Wake = Arc<dyn Fn() + Send + Sync>;
+
+const INBOX_CAPACITY: usize = 1024;
+const DRAIN_LIMIT: usize = 256;
 
 /// Background I/O with a bounded UI inbox. The UI drains a batch once per frame;
 /// event arrival wakes it, so idle windows need no polling timer.
 pub struct Runtime {
     usage: crate::telemetry::Store,
     checkout_watch: Option<tokio::sync::watch::Sender<Vec<String>>>,
-    watched_projects: Vec<String>,
-    providers: Option<ProviderRuntime>,
+    providers: Option<Arc<ProviderRuntime>>,
     mailboxes: worker::Mailboxes,
     running: Option<(Receiver<Event>, worker::Workers)>,
     sender: SyncSender<Event>,
-    wake: Arc<dyn Fn() + Send + Sync>,
+    wake: Wake,
     closed: Arc<AtomicBool>,
     forwarders: Vec<JoinHandle<()>>,
 }
@@ -591,71 +153,31 @@ impl Runtime {
         providers: ProviderRuntime,
         wake: impl Fn() + Send + Sync + 'static,
     ) -> Self {
+        let providers = Arc::new(providers);
         let backend = providers.clone();
-        let mut runtime = Self::with_executor(
+        let mut runtime = Self::start(
             Arc::new(move |command| backend.execute(command)),
             Arc::new(wake),
+            providers.usage.clone(),
         );
-        let local = providers.vm.is_none();
-        runtime.usage = providers.usage.clone();
-        providers
-            .side_output
-            .connect(runtime.sender.clone(), runtime.wake.clone());
-        if local {
-            providers
-                .updates
-                .observe(runtime.sender.clone(), runtime.wake.clone());
-            providers
-                .runner
-                .observe(runtime.sender.clone(), runtime.wake.clone());
-        }
-        let branches = providers.branches.clone();
-        runtime.forward(providers.codex.subscribe(), move |event| {
-            let update = branches.codex_event(&event);
-            std::iter::once(Event::Codex(event))
-                .chain(update.map(Event::Branch))
-                .collect()
-        });
-        {
-            let branches = providers.branches.clone();
-            runtime.forward(providers.opencode.subscribe(), move |event| {
-                let update = branches.opencode_event(&event);
-                std::iter::once(Event::OpenCode(event))
-                    .chain(update.map(Event::Branch))
-                    .collect()
-            });
-        }
-        if local {
-            let branches = providers.branches.clone();
-            runtime.forward(providers.antigravity.subscribe(), move |event| {
-                let update = branches.antigravity_event(&event);
-                std::iter::once(Event::Antigravity(event))
-                    .chain(update.map(Event::Branch))
-                    .collect()
-            });
-        }
-        runtime.forward(providers.approvals.subscribe(), |value| {
-            vec![Event::Approvals(value)]
-        });
-        runtime.forward(providers.questions.subscribe(), |value| {
-            vec![Event::Questions(value)]
-        });
+        runtime.subscribe(&providers);
         runtime.providers = Some(providers);
-        if local {
-            runtime.start_checkout_watch();
-        }
         runtime
     }
 
-    pub(super) fn with_executor(execute: Execute, wake: Arc<dyn Fn() + Send + Sync>) -> Self {
-        let (sender, inbox) = mpsc::sync_channel(1024);
+    #[cfg(test)]
+    pub(super) fn with_executor(execute: Execute, wake: Wake) -> Self {
+        Self::start(execute, wake, Default::default())
+    }
+
+    fn start(execute: Execute, wake: Wake, usage: crate::telemetry::Store) -> Self {
+        let (sender, inbox) = mpsc::sync_channel(INBOX_CAPACITY);
         let closed = Arc::new(AtomicBool::new(false));
         let (mailboxes, workers) =
             worker::Workers::start(execute, sender.clone(), wake.clone(), closed.clone());
         Self {
             checkout_watch: None,
-            usage: Default::default(),
-            watched_projects: Vec::new(),
+            usage,
             providers: None,
             mailboxes,
             running: Some((inbox, workers)),
@@ -664,32 +186,6 @@ impl Runtime {
             closed,
             forwarders: Vec::new(),
         }
-    }
-
-    fn forward<T: Send + 'static>(
-        &mut self,
-        receiver: Receiver<T>,
-        event: impl Fn(T) -> Vec<Event> + Send + 'static,
-    ) {
-        let sender = self.sender.clone();
-        let wake = self.wake.clone();
-        let closed = self.closed.clone();
-        self.forwarders.push(thread::spawn(move || {
-            while !closed.load(Ordering::Acquire) {
-                match receiver.recv_timeout(Duration::from_millis(100)) {
-                    Ok(value) => {
-                        for event in event(value) {
-                            if sender.send(event).is_err() {
-                                return;
-                            }
-                            wake();
-                        }
-                    }
-                    Err(RecvTimeoutError::Timeout) => continue,
-                    Err(RecvTimeoutError::Disconnected) => break,
-                }
-            }
-        }));
     }
 
     pub fn submit(&mut self, id: u64, mut command: Command) -> Result<(), String> {
@@ -702,9 +198,6 @@ impl Runtime {
             .is_some()
         {
             return Err("A VM checkout action requires its SSH connection.".into());
-        }
-        if self.closed.load(Ordering::Acquire) {
-            return Err("Application is shutting down".into());
         }
         crate::diagnostics::command("submitted", id, &command);
         self.mailboxes.try_send(id, command).inspect_err(|_| {
@@ -719,13 +212,13 @@ impl Runtime {
     }
 
     pub fn watch_checkouts(&mut self, mut projects: Vec<String>) {
-        projects.sort();
+        let Some(watch) = &self.checkout_watch else {
+            return;
+        };
+        projects.sort_unstable();
         projects.dedup();
-        if projects != self.watched_projects {
-            if let Some(watch) = &self.checkout_watch {
-                watch.send_replace(projects.clone());
-            }
-            self.watched_projects = projects;
+        if *watch.borrow() != projects {
+            watch.send_replace(projects);
         }
     }
 
@@ -734,9 +227,9 @@ impl Runtime {
             .running
             .iter()
             .flat_map(|(inbox, _)| inbox.try_iter())
-            .take(256)
+            .take(DRAIN_LIMIT)
             .collect();
-        if events.len() == 256 {
+        if events.len() == DRAIN_LIMIT {
             (self.wake)();
         }
         events

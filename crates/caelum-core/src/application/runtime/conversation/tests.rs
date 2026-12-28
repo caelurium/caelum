@@ -19,11 +19,12 @@ fn first_image_send_keeps_its_id_through_session_creation_and_the_prompt_request
     app.sessions[index].attachments.push(image.clone());
     assert!(app.send(index, "Describe".into()));
     let pending = app.sessions[index].conversation.entries[0].id.clone();
-    let (start, command) = app.commands().pop().unwrap();
-    app.apply(Event::Completed(start, providers.execute(&command)));
+    let (start, mut command) = app.commands().pop().unwrap();
+    app.apply(Event::Completed(start, providers.execute(&mut command)));
     let (send, command) = app.commands().pop().unwrap();
-    let command: Command = serde_json::from_value(serde_json::to_value(command).unwrap()).unwrap();
-    let reply = providers.execute(&command).unwrap();
+    let mut command: Command =
+        serde_json::from_value(serde_json::to_value(command).unwrap()).unwrap();
+    let reply = providers.execute(&mut command).unwrap();
     app.apply(Event::Completed(send, Ok(reply)));
     providers.shutdown();
 
