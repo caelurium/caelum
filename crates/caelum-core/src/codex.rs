@@ -173,7 +173,7 @@ struct CodexConnection {
 }
 
 struct PendingRequest {
-    reply: Sender<Result<Value, String>>,
+    reply: Sender<Result<Value, CodexError>>,
     observe_thread: Option<String>,
 }
 

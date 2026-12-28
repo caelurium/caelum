@@ -44,6 +44,15 @@ impl TestDirectory {
         crate::test_support::write_executable(&executable, script);
         executable
     }
+
+    fn provider(&self) -> CodexProvider {
+        CodexProvider::with_executable(
+            Arc::new(ProcessRegistry::default()),
+            ApprovalBroker::default(),
+            QuestionBroker::default(),
+            self.fake_codex(true),
+        )
+    }
 }
 
 impl Drop for TestDirectory {
@@ -576,6 +585,65 @@ fn project_sessions_can_be_listed_started_resumed_and_cancelled() {
     ));
     provider.shutdown();
     assert!(processes.poll_exited().unwrap().is_empty());
+}
+
+#[test]
+fn local_websocket_loads_history_over_32_mib_and_stays_open() {
+    let directory = TestDirectory::new();
+    let project = Project::open(directory.project()).unwrap();
+    fs::write(project.path().join("large-history"), "").unwrap();
+    let provider = directory.provider();
+    let connection = provider.connection(&project).unwrap();
+
+    let page = provider
+        .session_history(project.path(), "thread-existing", None)
+        .unwrap();
+    let text = page.data[0]["items"][0]["text"].as_str().unwrap();
+    assert_eq!(text.len(), 33 * 1024 * 1024);
+
+    // Use the original connection so an automatic reconnect cannot hide a failure.
+    let limits = connection
+        .request("account/rateLimits/read", Value::Null)
+        .unwrap();
+    assert_eq!(limits["rateLimits"]["primary"]["usedPercent"], 35);
+}
+
+#[test]
+fn local_websocket_read_failure_reaches_all_pending_requests() {
+    let directory = TestDirectory::new();
+    let project = Project::open(directory.project()).unwrap();
+    let provider = directory.provider();
+    let connection = provider.connection(&project).unwrap();
+    let events = provider.subscribe();
+
+    std::thread::scope(|scope| {
+        let first = scope.spawn(|| connection.request("test/wait", Value::Null));
+        let waiting = events.recv_timeout(Duration::from_secs(2)).unwrap();
+        assert_eq!(waiting.method, "test/waiting");
+
+        let second = connection.request("test/invalidFrame", Value::Null);
+        let event = events.recv_timeout(Duration::from_secs(2)).unwrap();
+        assert_eq!(event.method, "codex/transportError");
+        for result in [first.join().unwrap(), second] {
+            let CodexError::Transport(message) = result.unwrap_err() else {
+                panic!("expected a WebSocket transport error");
+            };
+            assert!(message.starts_with("Codex WebSocket read failed: "));
+            assert_eq!(message, event.params["message"]);
+        }
+    });
+}
+
+#[test]
+fn local_websocket_normal_close_reports_connection_closed() {
+    let directory = TestDirectory::new();
+    let project = Project::open(directory.project()).unwrap();
+    let provider = directory.provider();
+    let connection = provider.connection(&project).unwrap();
+    assert!(matches!(
+        connection.request("test/close", Value::Null),
+        Err(CodexError::ConnectionClosed)
+    ));
 }
 
 #[test]
