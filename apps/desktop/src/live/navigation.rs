@@ -35,14 +35,22 @@ impl Live {
     }
 
     pub(crate) fn sync_tabs(&mut self) {
-        let active = self.app.selected_tab();
-        let allow = self.panels.screen == Screen::Conversation;
-        self.tabs.sync(&mut self.app, active.as_ref(), allow);
+        // Home can have a restored conversation behind it. Its own destination
+        // determines both the tab strip and the target of New thread.
+        let conversation = self.panels.screen == Screen::Conversation;
+        let active = conversation.then(|| self.app.selected_tab()).flatten();
+        let chats = match &active {
+            Some(FeedSession::Local(i)) => self.app.sessions[*i].unbound,
+            Some(FeedSession::Vm(_)) => false,
+            None if self.panels.screen == Screen::Home => self.app.home.draft.project.is_none(),
+            None => self.showing_chats(),
+        };
+        self.tabs.sync(&mut self.app, active.as_ref(), chats);
         self.panels
             .history
             .retain(|entry| crate::panels::history_is_open(&self.app, entry));
         // Back/forward visits the actual transcript, even within a parent tab.
-        if allow
+        if conversation
             && let Some(active) = self.app.selected_feed_session()
             && crate::panels::history_is_open(&self.app, &active)
         {

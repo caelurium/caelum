@@ -1,5 +1,6 @@
 mod history;
 mod projects;
+mod sections;
 
 use super::*;
 use crate::live::{live, live_mut};
@@ -19,6 +20,7 @@ fn holding_control_previews_recent_threads_before_committing_or_cancelling() {
     advance(&mut rt, 0.3);
     assert_eq!(live(&rt.state).app.selected, Some(4));
     assert!(element(&rt, "recent-local-0").item_selected);
+    assert!(rt.find("recent-local-8").is_none() && rt.find("recent-local-9").is_none());
     let list = element(&rt, "recent-threads");
     assert_eq!(list.rect, list.visible);
     assert!(
@@ -645,6 +647,7 @@ fn home_keeps_the_working_set_and_creates_from_its_titlebar_plus() {
     let mut rt = live_runtime_size((1280.0, 1000.0));
     click(&mut rt, "live-session-1");
     assert!(tab(&rt, 0).is_some() && tab(&rt, 1).is_some());
+    rt.update(|s, _| live_mut(s).app.home_select_project("/project".into()));
     click(&mut rt, "nav-home");
     assert_eq!(live(&rt.state).panels.screen, crate::panels::Screen::Home);
     assert_eq!(element(&rt, "t-project-/project").expanded, Some(false));

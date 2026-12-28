@@ -193,10 +193,6 @@ pub(super) fn titlebar(l: &Live, k: &Kit) -> [El; 2] {
     [home_button(l, k), pull_requests_button(l, k)]
 }
 
-pub(crate) fn conversation_active(l: &Live) -> bool {
-    l.panels.screen == Screen::Conversation && !overview::active(l) && !l.review_visible()
-}
-
 pub(crate) fn footer(l: &Live, k: &Kit) -> El {
     let chats = l.showing_chats();
     let (chat_requests, project_requests) = l.app.waiting_by_section();

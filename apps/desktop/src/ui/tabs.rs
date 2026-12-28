@@ -105,11 +105,6 @@ impl Open {
     }
 }
 
-pub(crate) struct Close {
-    pub(crate) was_active: bool,
-    pub(crate) next: Option<Open>,
-}
-
 #[derive(Default, PartialEq)]
 enum Preview {
     #[default]
@@ -121,6 +116,11 @@ enum Preview {
 #[derive(Default)]
 pub struct State {
     open: Vec<Open>,
+    // Both `visible` and `selected` index `open`. A project's tabs remain
+    // accessible through the switcher and shortcuts while behind a rail button.
+    visible: Vec<usize>,
+    selected: Option<usize>,
+    chats: bool,
     recent: Vec<FeedSession>,
     pub(crate) cycling: recent::State,
     groups: groups::Groups,
@@ -134,7 +134,7 @@ pub struct State {
 
 impl State {
     pub(crate) fn restore(&mut self, app: &Application) {
-        self.held = None;
+        *self = Self::default();
         self.open = app
             .open_tabs
             .iter()
@@ -148,10 +148,20 @@ impl State {
             .iter()
             .filter_map(|path| app.best_project_session(path).map(FeedSession::Local))
             .collect();
-        self.groups = groups::Groups::default();
     }
 
-    fn remember(&mut self, app: &mut Application) {
+    fn regroup(&mut self, app: &mut Application, active: Option<&FeedSession>) {
+        self.groups.sync(app, &mut self.open, active);
+        // Re-evaluate membership even when the ids haven't changed: attaching
+        // or relocating a chat changes its destination in the same local slot.
+        self.visible.clear();
+        for (index, tab) in self.open.iter().enumerate() {
+            let chat = matches!(tab, Open::Local { index, .. } if app.sessions[*index].unbound);
+            if chat == self.chats {
+                self.visible.push(index);
+            }
+        }
+        self.selected = active.and_then(|id| self.visible_index(id));
         if self.open.len() != app.open_tabs.len()
             || self
                 .open
@@ -163,6 +173,19 @@ impl State {
             app.open_tabs.clear();
             app.open_tabs.extend(self.open.iter().map(Open::feed));
         }
+        self.recent.retain(|id| app.open_tabs.contains(id));
+    }
+
+    fn visible(&self) -> impl DoubleEndedIterator<Item = &Open> + ExactSizeIterator {
+        self.visible.iter().map(|&i| &self.open[i])
+    }
+
+    fn active(&self) -> Option<&Open> {
+        self.selected.map(|i| &self.open[i])
+    }
+
+    pub(super) fn action_width(&self) -> Option<f32> {
+        (!self.visible.is_empty()).then_some(if self.chats { 108. } else { 84. })
     }
 
     /// Drop tabs whose conversations vanished or were archived, then open the active
@@ -172,8 +195,16 @@ impl State {
         &mut self,
         app: &mut Application,
         active: Option<&FeedSession>,
-        allow: bool,
+        chats: bool,
     ) {
+        if self.chats != chats {
+            self.chats = chats;
+            self.drag = TabDragState::default();
+            self.drop_slot = None;
+            self.held = None;
+            self.preview = Preview::Hidden;
+            self.revealed = None;
+        }
         let mut open: Vec<Open> = Vec::with_capacity(self.open.len() + 1);
         let linked: Vec<VmLink> = if self.open.iter().any(|tab| matches!(tab, Open::Vm(_))) {
             (0..app.sessions.len())
@@ -190,7 +221,12 @@ impl State {
                     else {
                         continue;
                     };
-                    if session.disposable_draft() && active != Some(&FeedSession::Local(*index)) {
+                    // Only retire an untouched draft when moving to a sibling
+                    // in its own strip. Changing sections parks the whole strip.
+                    if session.unbound == chats
+                        && active.is_some_and(|id| *id != FeedSession::Local(*index))
+                        && session.disposable_draft()
+                    {
                         continue;
                     }
                     // Draft transitions keep the slot. Two different provider IDs
@@ -219,20 +255,17 @@ impl State {
             }
         }
         self.open = open;
-        if allow
-            && let Some(active) = active
+        if let Some(active) = active
             && !self.open.iter().any(|tab| tab.matches(active))
             && let Some(tab) = Open::from_feed(app, active)
         {
             self.open.push(tab);
         }
-        self.groups.sync(app, &mut self.open, active);
-        self.remember(app);
-        self.recent.retain(|id| app.open_tabs.contains(id));
-        if !allow || self.recent.last() != active {
+        self.regroup(app, active);
+        if active.is_none() || self.recent.last() != active {
             self.held = None;
         }
-        if let Some(active) = active.filter(|id| allow && app.open_tabs.contains(id))
+        if let Some(active) = active.filter(|_| self.selected.is_some())
             && self.recent.last() != Some(active)
         {
             self.recent.retain(|id| id != active);
@@ -240,8 +273,11 @@ impl State {
         }
     }
 
-    fn position(&self, feed: &FeedSession) -> Option<usize> {
-        self.open.iter().position(|tab| tab.matches(feed))
+    fn visible_index(&self, feed: &FeedSession) -> Option<usize> {
+        self.visible
+            .iter()
+            .copied()
+            .find(|&i| self.open[i].matches(feed))
     }
 
     fn key(&self, index: usize) -> String {
@@ -257,13 +293,13 @@ impl State {
     }
 
     // Reveal on selection or resize, but let the user scroll away to browse other tabs.
-    pub(crate) fn reveal(&mut self, active: Option<&FeedSession>, width: f32, tx: &mut Tx) {
+    pub(crate) fn reveal(&mut self, width: f32, tx: &mut Tx) {
         if self.held.is_some() {
             return;
         }
-        let target = active
-            .and_then(|feed| self.position(feed))
-            .map(|index| (index, self.open.len(), width as u32));
+        let target = self
+            .selected
+            .map(|index| (index, self.visible.len(), width as u32));
         if self.revealed != target {
             self.revealed = target;
             if let Some((index, ..)) = target {
@@ -273,26 +309,7 @@ impl State {
     }
 
     fn get(&self, id: &str) -> Option<Open> {
-        self.open.iter().find(|tab| tab.id() == id).cloned()
-    }
-
-    pub(crate) fn close(&mut self, id: &str, active: Option<&FeedSession>) -> Close {
-        let Some(position) = self.open.iter().position(|tab| tab.id() == id) else {
-            return Close {
-                was_active: false,
-                next: None,
-            };
-        };
-        let removed = self.open.remove(position);
-        let was_active = active.is_some_and(|active| removed.matches(active));
-        let next = was_active
-            .then(|| {
-                self.open
-                    .get(position.min(self.open.len().saturating_sub(1)))
-                    .cloned()
-            })
-            .flatten();
-        Close { was_active, next }
+        self.visible().find(|tab| tab.id() == id).cloned()
     }
 }
 
@@ -306,6 +323,9 @@ pub(crate) fn select(s: &mut Workspace, id: &str) {
     live_mut(s).tabs.held = None;
     let tab = if let Some(path) = id.strip_prefix("project-") {
         let tabs = &mut live_mut(s).tabs;
+        if tabs.chats {
+            return;
+        }
         tabs.revealed = None;
         tabs.groups.select(path, &tabs.open, &tabs.recent)
     } else {
@@ -319,21 +339,28 @@ pub(crate) fn select(s: &mut Workspace, id: &str) {
 }
 
 pub(crate) fn close(s: &mut Workspace, id: &str) {
-    let active = {
+    let next = {
         let l = live_mut(s);
-        let active = l.app.selected_tab();
-        let outcome = l.tabs.close(id, active.as_ref());
-        l.tabs
-            .groups
-            .sync(&l.app, &mut l.tabs.open, active.as_ref());
-        l.tabs.remember(&mut l.app);
+        let tabs = &mut l.tabs;
+        let Some(slot) = tabs.visible().position(|tab| tab.id() == id) else {
+            return;
+        };
+        let index = tabs.visible[slot];
+        let was_active = tabs.selected == Some(index);
+        let active = tabs.active().map(Open::feed);
+        tabs.open.remove(index);
+        tabs.regroup(&mut l.app, active.as_ref());
         l.schedule();
-        if !outcome.was_active {
+        if !was_active {
             return;
         }
-        outcome.next
+        l.tabs
+            .visible
+            .get(slot)
+            .or_else(|| l.tabs.visible.last())
+            .map(|&i| l.tabs.open[i].clone())
     };
-    match active {
+    match next {
         Some(tab) => activate(s, &tab),
         // Closing the last tab leaves the conversation in the sidebar and its draft intact;
         // it does not archive the session or stop its work.
@@ -467,16 +494,15 @@ fn labels<'a>(
 ) -> Vec<Label<'a>> {
     let font = layout::font(k);
     let tabs = &l.tabs;
-    let chats = ui::navigation::conversation_active(l) && l.showing_chats();
     tabs.groups
-        .slots(&l.app, &tabs.open, chats)
+        .slots(&l.app, &tabs.open, &tabs.visible)
         .into_iter()
         .map(|slot| {
             let tab = &tabs.open[slot.index];
             let group = tab.feed().project_group(&l.app);
             let active = selected == Some(slot.index);
             let (title, _) = identity(&l.app, tab);
-            let breadcrumb = (active && tabs.open.len() == 1).then(|| {
+            let breadcrumb = (active && tabs.visible.len() == 1).then(|| {
                 group.map_or("Chats", |path| crate::checkouts::project_name(&l.app, path))
             });
             let text = group
@@ -537,7 +563,7 @@ fn item<'a>(
         editing = true;
     }
     item.decorate(move |mut slot, _| {
-        if label.active && l.tabs.open.len() == 1 {
+        if label.breadcrumb.is_some() {
             slot = slot.radius(k.radius.md).hover(k.c.hover);
         }
         if let Some(path) = label.group {
@@ -597,8 +623,8 @@ pub(crate) fn strip(s: &Workspace, k: &Kit, viewport: Option<f32>) -> El {
 
 fn threads(s: &Workspace, k: &Kit, viewport: Option<f32>) -> El {
     let l = live(s);
-    let selected = l.app.selected_tab().and_then(|feed| l.tabs.position(&feed));
-    let active = selected.map(|i| l.tabs.open[i].id());
+    let selected = l.tabs.selected;
+    let active = l.tabs.active().map(Open::id);
     let sizing = l.tabs.held.unwrap_or(layout::PointerLayout {
         title: selected,
         viewport,
@@ -606,7 +632,7 @@ fn threads(s: &Workspace, k: &Kit, viewport: Option<f32>) -> El {
     let labels = labels(l, selected, sizing.title, k);
     let slots: Vec<_> = labels.iter().map(|label| label.slot).collect();
     let scoped = slots.iter().any(|slot| slot.scoped);
-    let single = l.tabs.open.len() == 1;
+    let single = l.tabs.visible.len() == 1;
     let translucent = k.c.bg_deep.a < 1.
         || cfg!(target_os = "macos")
             && l.app.preferences.translucent_sidebar
@@ -639,10 +665,9 @@ fn threads(s: &Workspace, k: &Kit, viewport: Option<f32>) -> El {
                 "thread-switcher",
                 "Open threads",
                 |l| {
-                    let active = l.app.selected_tab();
+                    let active = l.tabs.active().map(Open::feed);
                     l.tabs
-                        .open
-                        .iter()
+                        .visible()
                         .map(|tab| {
                             let (title, provider) = identity(&l.app, tab);
                             let project = context(l, tab);
@@ -717,11 +742,9 @@ fn threads(s: &Workspace, k: &Kit, viewport: Option<f32>) -> El {
                     select(s, &reorder.id);
                 }
                 let l = live_mut(s);
+                let active = l.tabs.active().map(Open::feed);
                 groups::reorder(&mut l.tabs.open, &slots, reorder);
-                l.tabs
-                    .groups
-                    .sync(&l.app, &mut l.tabs.open, l.app.selected_tab().as_ref());
-                l.tabs.remember(&mut l.app);
+                l.tabs.regroup(&mut l.app, active.as_ref());
                 l.schedule();
             },
         )

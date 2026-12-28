@@ -82,8 +82,9 @@ fn pinned_projects_survive_closing_the_last_tab_and_restore_in_order() {
 }
 
 #[test]
-fn closing_the_only_conversation_keeps_the_pin_available_on_home() {
+fn closing_the_only_conversation_keeps_the_pin_available_on_project_home() {
     let mut rt = live_runtime_size((800., 620.));
+    rt.update(|s, _| live_mut(s).app.home_select_project("/project".into()));
     fill(&mut rt, "live-draft-0", "Retain this draft");
     secondary(&mut rt, "t-local-0");
     choose_context(&mut rt, "Pin project");
@@ -295,12 +296,16 @@ fn project_tabs_fit_beside_the_sidebar_with_chats_hidden() {
     advance(&mut rt, 0.4);
     assert_eq!(tab(&rt, 3).unwrap().rect, before);
     assert!(!label(&rt, 7).text_cut);
+    assert!(rt.find("thread-switcher-trigger").is_none());
+    rt.set_viewport((1000., 800.), 1.);
+    advance(&mut rt, 0.4);
     click(&mut rt, "thread-switcher-trigger");
     assert_eq!(
         element(&rt, "thread-switcher-1").label.as_deref(),
         Some("Ship the refreshed landing page")
     );
-    for i in 0..7 {
+    assert!(rt.find("thread-switcher-5").is_none());
+    for i in 0..5 {
         let row = element(&rt, &format!("thread-switcher-{i}"));
         assert!(
             rt.elements()
@@ -433,6 +438,11 @@ fn a_partly_visible_tab_reveals_after_the_pointer_leaves() {
     for home in [false, true] {
         let mut rt = design_runtime("thread-tabs", (800., 620.));
         if home {
+            rt.update(|s, _| {
+                live_mut(s)
+                    .app
+                    .home_select_project("/projects/caelum".into())
+            });
             click(&mut rt, "nav-home");
             rt.settle_all();
             rt.frame(1.0 / 60.0);
@@ -570,8 +580,6 @@ fn tab_preview_shows_the_saved_outcome_and_next_step_without_opening_the_thread(
 #[test]
 fn keyboard_input_dismisses_the_preview_until_the_pointer_moves_to_another_tab() {
     let mut rt = design_runtime("thread-tabs", (1512., 950.));
-    rt.update(|s, _| crate::live::select_session(s, 9));
-    advance(&mut rt, 0.4);
     let (x, y) = rt.find("t-local-4").unwrap();
     rt.pointer_move(x, y);
     advance(&mut rt, 0.6);
@@ -579,6 +587,8 @@ fn keyboard_input_dismisses_the_preview_until_the_pointer_moves_to_another_tab()
     key(&mut rt, Key::Escape, Mods::default());
     advance(&mut rt, 0.8);
     assert!(rt.find("thread-preview").is_none());
+    rt.update(|s, _| crate::live::select_session(s, 9));
+    advance(&mut rt, 0.4);
     let (x, y) = rt.find("t-local-8").unwrap();
     rt.pointer_move(x, y);
     advance(&mut rt, 0.6);
@@ -649,8 +659,8 @@ fn keyboard_switcher_restores_focus_and_exposes_grouped_titles() {
 }
 
 #[test]
-fn numbered_shortcuts_and_previous_thread_follow_the_open_tab_order() {
-    let mut rt = design_runtime("thread-tabs", (1512., 950.));
+fn numbered_shortcuts_and_previous_thread_follow_the_visible_tab_order() {
+    let mut rt = design_runtime("thread-tabs", (1000., 800.));
     let cmd = Mods {
         cmd: true,
         ..Default::default()
@@ -661,9 +671,7 @@ fn numbered_shortcuts_and_previous_thread_follow_the_open_tab_order() {
     };
     click(&mut rt, "live-draft-0");
     key(&mut rt, Key::Command('3'), cmd);
-    assert_eq!(live(&rt.state).app.selected, Some(8));
-    advance(&mut rt, 0.3);
-    close_tab(&mut rt, 8);
+    assert_eq!(live(&rt.state).app.selected, Some(3));
     key(&mut rt, Key::Command('1'), cmd);
     advance(&mut rt, 0.3);
     click(&mut rt, "thread-switcher-trigger");

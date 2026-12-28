@@ -2,8 +2,7 @@
 //!
 //! When any project is pinned or has multiple open tabs, projects move to the
 //! left rail and the tab strip shows the active project's tabs as a clean,
-//! flat list. Shortcuts, closing and saved tabs always address `tabs.open` in
-//! order.
+//! flat list. The rail and its switcher belong to Projects only.
 use super::{Application, FeedSession, Open, TabItemStatus, TabReorder, status};
 use std::collections::HashMap;
 
@@ -29,7 +28,6 @@ pub(super) fn strip_kit(k: &rune_kit::Kit, single: bool, translucent: bool) -> r
 pub(super) struct Groups {
     projects: HashMap<String, Project>,
     order: Vec<String>,
-    selected: Option<FeedSession>,
 }
 
 struct Project {
@@ -78,10 +76,11 @@ impl Groups {
                 continue;
             };
             let group = projects.get_mut(path).unwrap();
+            // Gathering an earlier group may also have moved a singleton.
+            group.start = start;
             if group.len < MIN_GROUP {
                 continue;
             }
-            group.start = start;
             while next < start + group.len {
                 let offset = open[next..]
                     .iter()
@@ -91,7 +90,6 @@ impl Groups {
                 next += 1;
             }
         }
-        self.selected = active.cloned();
         self.order = order;
         self.projects = projects
             .into_iter()
@@ -133,16 +131,12 @@ impl Groups {
             .cloned()
     }
 
-    pub fn slots(&self, app: &Application, open: &[Open], chats: bool) -> Vec<Slot> {
+    pub fn slots(&self, app: &Application, open: &[Open], visible: &[usize]) -> Vec<Slot> {
         let rail = self.rail_active(app);
         let mut slots = Vec::new();
-        for (index, tab) in open.iter().enumerate() {
-            let group = tab.feed().project_group(app);
-            if group.is_none() && !chats {
-                continue;
-            }
+        for &index in visible {
             if rail
-                && let Some(path) = group
+                && let Some(path) = open[index].feed().project_group(app)
                 && let Some(project) = self.projects.get(path)
             {
                 if !project.active {
@@ -218,7 +212,10 @@ pub(super) fn reorder(open: &mut [Open], slots: &[Slot], reorder: TabReorder) {
     let (Some(from), Some(to)) = (slots.get(reorder.from), slots.get(reorder.to)) else {
         return;
     };
-    if from.start + from.len > open.len() || to.start + to.len > open.len() {
+    if from.start + from.len > open.len()
+        || to.start + to.len > open.len()
+        || open[from.index].id() != reorder.id
+    {
         return;
     }
     if from.start == to.start {

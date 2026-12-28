@@ -1,5 +1,4 @@
 use crate::{Workspace, context, live, panels, quiet_button, split, ui};
-use caelum_core::application::FeedSession;
 use rune::{Color, Cx, El, Icon, row};
 use rune_kit::{Kit, shell};
 
@@ -164,15 +163,13 @@ pub(crate) fn view(
     };
     // Land the controls at once when returning from a page route.
     let mut trailing = row().center_y().gap(4.0).instant_changes();
-    if threads && !page && !split && !l.app.open_tabs.is_empty() {
-        // Home shares the strip with conversations. Keep New thread out of
-        // a second click by reserving the widest open tab's standard actions.
-        let attach = l.app.open_tabs.iter().any(|tab| {
-            matches!(tab, FeedSession::Local(i) if l.app.sessions.get(*i).is_some_and(|s| s.unbound))
-        });
-        trailing = trailing
-            .min_w(if attach { 108. } else { 84. })
-            .justify_end();
+    if threads
+        && !page
+        && !split
+        && let Some(width) = l.tabs.action_width()
+    {
+        // Reserve Attach only in Chats so New thread stays put within each strip.
+        trailing = trailing.min_w(width).justify_end();
     }
     if threads && split && !page {
         trailing = trailing.child(ui::tabs::plus(k));
