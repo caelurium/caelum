@@ -596,6 +596,9 @@ fn merge_entry(mut snapshot: Entry, mut current: Entry) -> Entry {
         } else if snapshot.kind() == EntryKind::Tool {
             // Codex may refine the parsed actions or omit the original invocation.
             if codex_tool && snapshot.input.is_empty() {
+                if snapshot.name == "webSearch" && current.name == "webFetch" {
+                    snapshot.name = current.name;
+                }
                 snapshot.input = current.input;
             }
             if codex_tool && snapshot.name == "plan" && snapshot.text.is_empty() {

@@ -49,19 +49,21 @@ pub fn activity(session: &Session, needs_input: bool) -> Option<Activity> {
                         "Patch" => "Editing…",
                         "Read" => "Reading…",
                         "Search" => "Searching…",
+                        "Fetch" => "Fetching…",
                         "Plan" => "Planning…",
                         "MCP" => "Calling…",
                         _ => "Using tool…",
                     });
                     let label = match (entry.name.as_str(), name) {
-                        ("commandExecution" | "mcpToolCall" | "imageView" | "webSearch", _) => {
+                        ("commandExecution" | "mcpToolCall" | "imageView" | "webSearch", _)
+                        | (_, "Fetch") => {
                             let input = tool_hint::preview_input(entry);
                             let action = tool_hint::entry_action(
                                 entry,
                                 input.as_ref(),
                                 &session.scope.project,
                             );
-                            format!("{action}…")
+                            format!("{}…", action.trim_end_matches('…'))
                         }
                         (_, "Run") => "Running a command…".into(),
                         (_, "Code") => "Running code…".into(),

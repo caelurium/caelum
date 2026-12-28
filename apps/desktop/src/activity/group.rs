@@ -11,6 +11,7 @@ use std::ops::Range;
 pub(crate) enum Step {
     Thought,
     Read,
+    Fetch,
     Tool,
 }
 
@@ -32,6 +33,8 @@ impl Step {
     pub(crate) fn tool(name: &str) -> Option<Self> {
         if name.eq_ignore_ascii_case("subagent") || name.eq_ignore_ascii_case("background shell") {
             None
+        } else if presentation::is_web_fetch(name) {
+            Some(Self::Fetch)
         } else if name.eq_ignore_ascii_case("read")
             || name.eq_ignore_ascii_case("read_file")
             || name.eq_ignore_ascii_case("imageView")
@@ -47,6 +50,7 @@ impl Step {
 pub(crate) struct Counts {
     thoughts: usize,
     reads: usize,
+    fetches: usize,
     tools: usize,
     failed: usize,
     pub running: Option<usize>,
@@ -70,6 +74,7 @@ pub(crate) fn runs<T>(
             match kind {
                 Step::Thought => counts.thoughts += 1,
                 Step::Read => counts.reads += 1,
+                Step::Fetch => counts.fetches += 1,
                 Step::Tool => counts.tools += 1,
             }
         }
@@ -81,18 +86,19 @@ pub(crate) fn runs<T>(
 
 impl Counts {
     pub(crate) fn len(self) -> usize {
-        self.thoughts + self.reads + self.tools
+        self.thoughts + self.reads + self.fetches + self.tools
     }
 
     fn label(self) -> String {
         [
-            (self.thoughts, "thought"),
-            (self.reads, "read"),
-            (self.tools, "tool call"),
+            (self.thoughts, "thought", "thoughts"),
+            (self.reads, "read", "reads"),
+            (self.fetches, "fetch", "fetches"),
+            (self.tools, "tool call", "tool calls"),
         ]
         .into_iter()
-        .filter(|(n, _)| *n > 0)
-        .map(|(n, name)| format!("{n} {name}{}", if n == 1 { "" } else { "s" }))
+        .filter(|(n, ..)| *n > 0)
+        .map(|(n, one, many)| format!("{n} {}", if n == 1 { one } else { many }))
         .collect::<Vec<_>>()
         .join(" · ")
     }

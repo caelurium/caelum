@@ -33,6 +33,7 @@ impl ToolSource {
 /// Memory-only, bounded display of an explicitly opened tool result.
 pub struct ToolOutput {
     pub command: String,
+    pub fetch: Option<crate::application::presentation::Fetch>,
     pub output: String,
     pub state: ToolState,
     pub clipped: bool,

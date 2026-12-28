@@ -110,6 +110,24 @@ pub(crate) fn normalize_tool(raw: &Value, project_path: Option<&Path>) -> Normal
         };
     }
 
+    // ACP may classify read_url_content as a read. Keep the URL and response
+    // out of file-path normalization and line-number stripping.
+    if kind == "fetch" || crate::application::presentation::is_web_fetch(raw_name) {
+        let (output, error, _) = extract_output(raw, OutputKind::Other);
+        return NormalizedTool {
+            name: "webfetch".into(),
+            status,
+            input: match args {
+                Value::Null => title.to_owned(),
+                Value::String(text) => text,
+                value => value.to_string(),
+            },
+            output,
+            error,
+            metadata: Value::Object(metadata),
+        };
+    }
+
     if matches!(
         raw_name,
         "run_command" | "bash" | "shell" | "execute" | "commandExecution"

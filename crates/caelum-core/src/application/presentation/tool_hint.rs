@@ -2,6 +2,79 @@ use serde_json::Value;
 
 use super::{Entry, EntryKind};
 
+pub fn is_web_fetch(name: &str) -> bool {
+    [
+        "fetch",
+        "webfetch",
+        "web_fetch",
+        "web-fetch",
+        "fetch_url",
+        "fetch-url",
+        "fetchurl",
+        "read_url",
+        "read_url_content",
+        "readurl",
+        "readurlcontent",
+    ]
+    .iter()
+    .any(|alias| name.eq_ignore_ascii_case(alias))
+}
+
+/// The original target belongs in the open disclosure, not the saved activity hint.
+pub struct Fetch {
+    pub url: String,
+    pub markdown: bool,
+}
+
+impl Fetch {
+    pub(crate) fn from_input(input: &Value) -> Option<Self> {
+        Some(Self {
+            url: fetch_url(input)?.to_owned(),
+            markdown: input["format"]
+                .as_str()
+                .is_some_and(|format| format.eq_ignore_ascii_case("markdown")),
+        })
+    }
+}
+
+fn is_http_url(url: &str) -> bool {
+    url.split_once("://").is_some_and(|(scheme, _)| {
+        scheme.eq_ignore_ascii_case("https") || scheme.eq_ignore_ascii_case("http")
+    })
+}
+
+pub(crate) fn fetch_url(input: &Value) -> Option<&str> {
+    ["url", "uri", "href", "Url", "URL"]
+        .into_iter()
+        .filter_map(|key| input[key].as_str())
+        .map(str::trim)
+        .find(|url| !url.is_empty())
+        // Codex can supply a bare URL. Don't expose partial streaming JSON as a target.
+        .or_else(|| input.as_str().map(str::trim).filter(|url| is_http_url(url)))
+}
+
+fn fetch_target(input: &Value) -> Option<String> {
+    let url = fetch_url(input)?;
+    // These hints also appear in saved VM transcripts. Keep credentials, query
+    // parameters and fragments out of them, without re-encoding the path.
+    let url = url.split(['?', '#']).next()?;
+    let target = url
+        .split_once("://")
+        .filter(|(scheme, _)| !scheme.contains('/'))
+        .map_or(url, |(_, rest)| rest)
+        .trim_matches('/');
+    let authority = target.split('/').next()?;
+    let start = authority.rfind('@').map_or(0, |at| at + 1);
+    let target = &target[start..];
+    if authority.len() == start || target.chars().any(char::is_control) {
+        return None;
+    }
+    Some(match target.char_indices().nth(80) {
+        Some((end, _)) => format!("{}…", &target[..end]),
+        None => target.to_owned(),
+    })
+}
+
 /// Only treat a whole invocation as exploration when every action is known.
 /// In particular, a read followed by an unknown command is still a Run.
 pub fn command_action(entry: &Entry) -> Option<&'static str> {
@@ -26,6 +99,9 @@ pub(super) fn input(entry: &Entry) -> Option<Value> {
     match entry.name.as_str() {
         "commandExecution" | "mcpToolCall" => None,
         "webSearch" | "imageView" => Some(Value::String(entry.input.clone())),
+        name if is_web_fetch(name) && is_http_url(entry.input.trim()) => {
+            Some(Value::String(entry.input.clone()))
+        }
         _ => serde_json::from_str(&entry.input).ok(),
     }
 }
@@ -89,6 +165,9 @@ pub(super) fn summary(entry: &Entry, input: &Value, paths: &[String]) -> String 
     if entry.name == "mcpToolCall" {
         return mcp_target(entry);
     }
+    if is_web_fetch(&entry.name) {
+        return fetch_target(input).unwrap_or_default();
+    }
     invocation(&entry.name, input)
         .or_else(|| {
             [
@@ -105,6 +184,40 @@ pub(super) fn summary(entry: &Entry, input: &Value, paths: &[String]) -> String 
         .or_else(|| input.as_str())
         .map(str::to_owned)
         .unwrap_or_else(|| paths.join(", "))
+}
+
+pub(super) fn details(entry: &Entry, name: &str, input: &Value) -> Vec<String> {
+    let mut details = Vec::new();
+    if let Some(cwd) = input["cwd"]
+        .as_str()
+        .or(entry.metadata["cwd"].as_str())
+        .or(input["workdir"].as_str())
+    {
+        details.push(cwd.into());
+    }
+    if entry.background() || input["background"] == true || entry.metadata["background"] == true {
+        details.push("Background".into());
+    }
+    if let Some(signal) = entry.metadata["signal"].as_str() {
+        details.push(signal.into());
+    }
+    if name == "Read" {
+        for (key, label) in [("offset", "From"), ("limit", "Limit")] {
+            if let Some(n) = input[key].as_u64() {
+                details.push(format!("{label} {n}"));
+            }
+        }
+    }
+    if name == "Fetch" {
+        if let Some(code) = ["statusCode", "httpStatus", "status"]
+            .iter()
+            .find_map(|key| entry.metadata[*key].as_u64())
+            .filter(|code| (100..600).contains(code))
+        {
+            details.push(format!("HTTP {code}"));
+        }
+    }
+    details
 }
 
 fn invocation<'a>(name: &str, input: &'a Value) -> Option<&'a str> {
@@ -241,6 +354,7 @@ pub(crate) fn tool_detail(name: &str, input: &Value, root: Option<&str>) -> Opti
             .or_else(|| input.as_str())
             .map(super::excerpt)
             .filter(|s| !s.is_empty()),
+        name if is_web_fetch(name) => fetch_target(input),
         "read" | "read_file" | "imageview" | "edit" | "write" | "grep" | "glob" | "filechange" => {
             let input = input
                 .as_array()
@@ -262,6 +376,7 @@ pub fn tool_action(name: &str, detail: Option<&str>) -> String {
         "edit" | "filechange" | "apply_patch" | "patch" => ("Editing", "Editing files"),
         "write" => ("Writing", "Writing a file"),
         "grep" | "glob" | "search" | "websearch" => ("Searching", "Searching"),
+        name if is_web_fetch(name) => ("Fetching", "Fetching a page"),
         "bash" | "shell" | "exec_command" | "commandexecution" | "background shell" => {
             ("Running", "Running a command")
         }

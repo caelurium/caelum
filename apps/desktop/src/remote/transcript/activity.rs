@@ -4,7 +4,7 @@ use crate::{
     theme, ui,
 };
 use caelum_core::{
-    application::presentation::Outcome,
+    application::presentation::{Outcome, is_web_fetch},
     remote::{Line, ToolLoad, ToolOutput, ToolState},
 };
 use rune::{El, ScrollSpec, col, icon, row, text};
@@ -48,8 +48,10 @@ pub(super) fn tool(
     } else {
         tool_status(state)
     };
-    let name = &line.text;
+    let fetch = is_web_fetch(&line.text);
+    let name = if fetch { "Fetch" } else { &line.text };
     let glyph = match name.to_ascii_lowercase().as_str() {
+        "fetch" => &ui::EXTERNAL,
         "bash" | "shell" | "exec_command" | "commandexecution" => &ui::TERMINAL,
         "execute" => &ui::CODE,
         "read" | "read_file" => &ui::FILE,
@@ -73,7 +75,7 @@ pub(super) fn tool(
                 .group_color(k.c.icon_base),
         )
         .child(if outcome == Outcome::Running {
-            ui::busy_text(name, k.ty.small_medium, k)
+            ui::busy_text(if fetch { "Fetching" } else { name }, k.ty.small_medium, k)
         } else {
             text(name).font(k.ty.small_medium).color(k.c.text_base)
         })
@@ -84,12 +86,12 @@ pub(super) fn tool(
                 .min_w(0.)
                 .grow(1.),
         );
-    header = if outcome == Outcome::Success {
-        header.child(ui::status_dot(k.c.success.fg))
-    } else {
-        header
+    header = match outcome {
+        Outcome::Success => header.child(ui::status_dot(k.c.success.fg)),
+        Outcome::Running if fetch => header,
+        _ => header
             .child(ui::caption(label, k))
-            .child(ui::outcome(outcome, k))
+            .child(ui::outcome(outcome, k)),
     };
     if key.is_empty() || line.tool_source.is_none() {
         return header
@@ -132,6 +134,14 @@ fn details(s: &Workspace, body: &ToolOutput, k: &Kit, following: bool, copy_key:
         .w_full()
         .pl(27.)
         .gap(theme::density(live(s).app.preferences.density).tool_gap);
+    if let Some(fetch) = &body.fetch {
+        content = content.child(crate::activity::fetch_url(
+            s,
+            k,
+            fetch,
+            format!("{copy_key}-url"),
+        ));
+    }
     if !body.command.is_empty() {
         content = content.child(ui::caption("Command", k)).child(
             col()
@@ -162,6 +172,15 @@ fn details(s: &Workspace, body: &ToolOutput, k: &Kit, following: bool, copy_key:
         let error = body.state == ToolState::Failed;
         let copy = body.output.clone();
         let feedback_key = copy_key.to_owned();
+        let output = if !error && body.fetch.as_ref().is_some_and(|f| f.markdown) {
+            crate::activity::fetch_markdown(k, &body.output)
+        } else {
+            text(&body.output)
+                .font(crate::activity::output_font(k))
+                .color(k.c.text_base)
+                .wrap_anywhere()
+                .selectable(true)
+        };
         content = content
             .child(
                 row()
@@ -189,14 +208,7 @@ fn details(s: &Workspace, body: &ToolOutput, k: &Kit, following: bool, copy_key:
                     .scroll(ScrollSpec {
                         stick_bottom: false,
                     })
-                    .child(
-                        text(&body.output)
-                            .font(crate::activity::output_font(k))
-                            .color(k.c.text_base)
-                            .wrap_anywhere()
-                            .selectable(true)
-                            .w_full(),
-                    )
+                    .child(output.w_full())
                     .scroll_bar(k),
                 if error {
                     k.c.danger.fg

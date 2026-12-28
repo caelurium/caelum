@@ -94,13 +94,35 @@ fn tool(entry: &mut Entry, item: &Value) {
             }
         }
         kind
+    } else if kind == "webSearch"
+        && matches!(
+            item["action"]["type"].as_str(),
+            Some("openPage" | "open_page")
+        )
+    {
+        "webFetch"
     } else {
         item["tool"].as_str().unwrap_or(kind)
     }
     .into();
+    let fetch = presentation::is_web_fetch(&entry.name);
     entry.input = match kind {
         "imageView" => display(&item["path"]),
         "mcpToolCall" => display(&item["arguments"]),
+        _ if fetch => {
+            for key in ["statusCode", "httpStatus"] {
+                if let Some(code) = item[key].as_u64() {
+                    set_metadata(entry, key, code);
+                }
+            }
+            [&item["action"], item]
+                .into_iter()
+                .find_map(|source| {
+                    let url = presentation::fetch_url(source)?;
+                    Some(serde_json::json!({"url":url, "format":source["format"]}).to_string())
+                })
+                .unwrap_or_else(|| display(item.get("arguments").unwrap_or(&item["input"])))
+        }
         "webSearch" => [
             &item["query"],
             &item["action"]["query"],
@@ -119,6 +141,15 @@ fn tool(entry: &mut Entry, item: &Value) {
             .unwrap_or_default(),
     };
     let result = &item["result"];
+    if fetch {
+        if let Some(output) = ["contentItems", "content", "output"]
+            .iter()
+            .find_map(|key| item.get(key).filter(|v| !v.is_null()))
+        {
+            entry.output = text_content(output);
+            return;
+        }
+    }
     if kind == "mcpToolCall"
         && result["structuredContent"].is_null()
         && result["content"].as_array().is_some_and(|parts| {

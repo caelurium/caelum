@@ -507,6 +507,15 @@ interactions = {
         {"t": 0.25, "key": "live-work-fold-codex-list"},
         {"t": 0.6, "type": "move", "x": 0, "y": 0},
     ]),
+    "work-fold-fetch-steps": ("work-fold-fetch", [
+        {"t": 0.25, "key": "live-work-fold-opencode-tool-read"},
+        {"t": 0.6, "type": "move", "x": 0, "y": 0},
+    ]),
+    "work-fold-fetch-expanded": ("work-fold-fetch", [
+        {"t": 0.25, "key": "live-work-fold-opencode-tool-read"},
+        {"t": 0.65, "key": "tool-0-opencode-tool-docs"},
+        {"t": 0.9, "type": "move", "x": 0, "y": 0},
+    ]),
     "work-fold-hover": ("work-fold-expanded", [
         {"t": 0.15, "type": "scroll", "key": "live-transcript-0", "dy": 180, "dur": 0.15},
         {"t": 0.7, "type": "move", "key": WORK_GROUP},
@@ -542,7 +551,7 @@ scenes += ("overview-cached", "overview-image")
 scenes += ("provider-timeout", "provider-rejection")
 scenes += ("turn-summary", "turn-summary-compact", "message-actions", "steering")
 scenes += ("overlapping-edits", "overlapping-edits-many")
-scenes += ("work-fold", "work-fold-codex", "work-fold-expanded", "work-fold-live", "work-fold-failed", "work-fold-exit")
+scenes += ("work-fold", "work-fold-codex", "work-fold-expanded", "work-fold-live", "work-fold-failed", "work-fold-exit", "work-fold-fetch")
 scenes += ("composer-skills",)
 scenes += ("shells-collapsed", "scheduled-watch", "vercel", "vercel-settings", "sidebar-projects")
 scenes += ("shell-completed", "shell-output-completed", "shell-output-expired")
@@ -874,6 +883,9 @@ EXPECTATIONS = {
     "work-fold": Expect((("button", "1 thought · 1 read · 2 tool calls"),), texts=("1m 13s",)),
     "work-fold-codex": Expect((("button", "12 reads · 4 tool calls"),), texts=("Running cargo test",), collapsed="live-work-fold-codex-list"),
     "work-fold-codex-expanded": Expect((("button", "Search retry"), ("button", "MCP docs/lookup"))),
+    "work-fold-fetch": Expect((("button", "1 read · 3 fetches"),), texts=("Fetching docs.rs", "1 failed"), collapsed="live-work-fold-opencode-tool-read"),
+    "work-fold-fetch-steps": Expect((("button", "Fetch docs.rs/tokio/latest/tokio"),), texts=("Fetching", "Failed")),
+    "work-fold-fetch-expanded": Expect((("button", "Copy URL"),), texts=("https://docs.rs/tokio/latest/tokio/?search=", "HTTP 200", "Timers")),
     "work-fold-expanded": Expect((("button", "1 thought · 1 read · 2 tool calls"), ("button", "Read src/retry.rs"))),
     "work-fold-live": Expect((("button", "1 thought · 2 reads · 3 tool calls"),), texts=("Running cargo test --workspace",), collapsed=WORK_GROUP),
     "work-fold-live-hover": Expect((("button", "1 thought · 2 reads · 3 tool calls"), ("button", "Read src/retry.rs")), texts=("Running cargo test --workspace",)),

@@ -329,10 +329,10 @@ fn codex_image_mcp_and_web_items_have_distinct_targets_and_argument_semantics() 
     assert_eq!(web.name, "Search");
     assert_eq!(web.summary, "123");
     assert_eq!(running_step(&entries[2], "/repo"), "Searching 123");
-    assert_eq!(
-        Tool::from_entry(&entries[3], 0).summary,
-        "https://example.com"
-    );
+    let page = Tool::from_entry(&entries[3], 0);
+    assert_eq!(page.name, "Fetch");
+    assert_eq!(page.summary, "example.com");
+    assert_eq!(page.fetch.unwrap().url, "https://example.com");
     assert_eq!(
         tool_detail("webSearch", &json!({"query":"Rust docs"}), None).as_deref(),
         Some("Rust docs")

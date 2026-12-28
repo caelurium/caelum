@@ -16,6 +16,7 @@ mod detail;
 pub(crate) use background::background;
 pub(crate) mod group;
 use detail::Part;
+pub(crate) use detail::{fetch_markdown, fetch_url};
 
 pub fn session_activity(
     s: &Workspace,
@@ -160,6 +161,7 @@ pub fn tool(
     // A search scope can be a directory. It isn't a file result to open.
     let files = !patch && presentation.name != "Search" && !presentation.paths.is_empty();
     let has_details = presentation.command.is_some()
+        || presentation.fetch.is_some()
         || !Part::Arguments.value(&presentation).is_empty()
         || !presentation.output.is_empty()
         || !presentation.error.is_empty()
@@ -167,6 +169,7 @@ pub fn tool(
         || files
         || (narrative && !presentation.summary.is_empty());
     let can_expand = patch || has_details;
+    let fetch = presentation.fetch.as_ref().filter(|_| expanded);
     let summary = if patch {
         let count = live(s)
             .patches
@@ -182,6 +185,8 @@ pub fn tool(
             .min_w(0.)
             .help(&presentation.summary),
         )
+    } else if fetch.is_some() {
+        ui::caption(presentation.details.join(" · "), k).truncate()
     } else if narrative && expanded {
         rune::el()
     } else {
@@ -289,7 +294,10 @@ pub fn tool(
         );
     }
     let mut content = col().w_full().gap(density.tool_gap).child(heading);
-    if expanded && !presentation.details.is_empty() {
+    if let Some(fetch) = fetch {
+        content = content
+            .child(fetch_url(s, k, fetch, format!("copy-fetch-url-{index}-{row_id}")).pl(27.));
+    } else if expanded && !presentation.details.is_empty() {
         content = content.child(ui::caption(presentation.details.join(" · "), k).pl(27.0));
     }
     if !expanded
@@ -554,7 +562,6 @@ fn tool_output(s: &Workspace, k: &Kit, index: usize, entry: &Entry, tool: &Tool,
     } else {
         value
     };
-    let spans = crate::live::rows_cache::highlight(k, part.language(tool), displayed);
     let entry_id = entry.id.clone();
     let copy_key = format!("{key}-copy");
     let feedback_key = copy_key.clone();
@@ -575,13 +582,8 @@ fn tool_output(s: &Workspace, k: &Kit, index: usize, entry: &Entry, tool: &Tool,
                     })
                     .child(
                         col().w_full().pr(8.0).py(2.0).child(
-                            text(displayed)
+                            part.body(k, tool, displayed)
                                 .key(format!("{key}-text"))
-                                .font(output_font(k))
-                                .color(k.c.text_base)
-                                .spans(spans)
-                                .wrap_anywhere()
-                                .selectable(true)
                                 .w_full(),
                         ),
                     )

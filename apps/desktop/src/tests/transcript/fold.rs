@@ -67,6 +67,61 @@ fn codex_work_folds_into_one_disclosure_and_reveals_readable_steps_and_mcp_argum
 }
 
 #[test]
+fn narrow_fetch_steps_share_a_fold_and_copy_the_complete_url_and_markdown() {
+    let mut rt = design_runtime("work-fold-fetch", (800., 620.));
+    let clipboard = rune::clipboard::memory();
+    rt.use_clipboard(&clipboard);
+    let group = fold_button(&rt);
+    assert_eq!(group.label.as_deref(), Some("1 read · 3 fetches"));
+    assert_eq!(group.expanded, Some(false));
+    assert!(visible_text(&rt, "1 failed"));
+    assert_eq!(
+        element(&rt, "running-step").text.as_deref(),
+        Some("Fetching docs.rs/tokio/latest/tokio/time/fn.sleep.html")
+    );
+    assert!(!element(&rt, "running-time").text_cut);
+    let docs = "tool-0-opencode-tool-docs";
+    let group = group.key.unwrap();
+    assert!(rt.find(docs).is_none());
+    click(&mut rt, &group);
+    advance(&mut rt, 0.4);
+    assert_eq!(
+        element(&rt, docs).label.as_deref(),
+        Some("Fetch docs.rs/tokio/latest/tokio")
+    );
+    assert_eq!(
+        element(&rt, "tool-0-opencode-tool-guide")
+            .description
+            .as_deref(),
+        Some("Failed")
+    );
+    assert!(visible_text(&rt, "Fetching") && !visible_text(&rt, "filter-crate"));
+    click(&mut rt, docs);
+    advance(&mut rt, 0.4);
+    let url = "https://docs.rs/tokio/latest/tokio/?search=tokio%3A%3Atime%3A%3Asleep&filter-crate=tokio#modules";
+    let target = rt
+        .elements()
+        .into_iter()
+        .find(|e| e.text.as_deref() == Some(url))
+        .unwrap();
+    let copy = "copy-fetch-url-0-opencode-tool-docs";
+    assert!(target.visible[3] >= target.rect[3] - 1.);
+    assert!(!target.text_cut && target.rect[0] + target.rect[2] <= element(&rt, copy).rect[0]);
+    assert!(visible_text(&rt, "HTTP 200") && visible_text(&rt, "Timers"));
+    assert!(!visible_text(&rt, "## Timers"));
+    click(&mut rt, copy);
+    assert_eq!(clipboard.text().unwrap().as_str(), url);
+    click(&mut rt, "tool-output-0-opencode-tool-docs-Output-copy");
+    assert_eq!(
+        clipboard.text().unwrap().as_str(),
+        "## Timers\n\nUse `sleep` for a single delay. **Intervals** track a recurring schedule."
+    );
+    click(&mut rt, &group);
+    advance(&mut rt, 0.3);
+    assert!(!visible_text(&rt, "filter-crate") && rt.find(copy).is_none());
+}
+
+#[test]
 fn narrow_codex_fold_tracks_the_running_action_across_completions() {
     use caelum_core::application::Provider;
     use serde_json::json;
