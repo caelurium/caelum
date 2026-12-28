@@ -85,6 +85,10 @@ pub enum Provider {
 impl Provider {
     pub const ALL: [Self; 3] = [Self::Codex, Self::OpenCode, Self::Antigravity];
 
+    pub fn supports_skills(self) -> bool {
+        matches!(self, Self::Codex | Self::OpenCode)
+    }
+
     pub fn for_project(project: Option<&str>) -> &'static [Self] {
         if project.is_some_and(crate::remote::native::runner_project) {
             return &[Self::OpenCode];
@@ -155,16 +159,23 @@ pub struct SessionKey {
 pub enum CodexPermissions {
     #[default]
     Ask,
+    AutoReview,
     AutoWorkspace,
     FullAccess,
 }
 
 impl CodexPermissions {
-    pub const ALL: [Self; 3] = [Self::Ask, Self::AutoWorkspace, Self::FullAccess];
+    pub const ALL: [Self; 4] = [
+        Self::Ask,
+        Self::AutoReview,
+        Self::AutoWorkspace,
+        Self::FullAccess,
+    ];
 
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Ask => "ask",
+            Self::AutoReview => "auto-review",
             Self::AutoWorkspace => "auto-workspace",
             Self::FullAccess => "full-access",
         }
@@ -173,6 +184,7 @@ impl CodexPermissions {
     pub fn from_id(id: &str) -> Option<Self> {
         match id {
             "ask" => Some(Self::Ask),
+            "auto-review" => Some(Self::AutoReview),
             "auto-workspace" => Some(Self::AutoWorkspace),
             "full-access" => Some(Self::FullAccess),
             _ => None,
@@ -182,6 +194,7 @@ impl CodexPermissions {
     pub fn label(self) -> &'static str {
         match self {
             Self::Ask => "Ask before running",
+            Self::AutoReview => "Auto-review with Guardian",
             Self::AutoWorkspace => "Auto-approve workspace",
             Self::FullAccess => "Full access",
         }
@@ -190,6 +203,7 @@ impl CodexPermissions {
     pub fn short_label(self) -> &'static str {
         match self {
             Self::Ask => "Ask",
+            Self::AutoReview => "Auto-review",
             Self::AutoWorkspace => "Auto (workspace)",
             Self::FullAccess => "Full access",
         }
@@ -198,6 +212,7 @@ impl CodexPermissions {
     pub fn description(self) -> &'static str {
         match self {
             Self::Ask | Self::AutoWorkspace => "Workspace writes and network access",
+            Self::AutoReview => "Reviews requests outside the sandbox",
             Self::FullAccess => "No approvals or sandbox restrictions",
         }
     }
@@ -205,13 +220,21 @@ impl CodexPermissions {
     pub(crate) fn approval_policy(self) -> &'static str {
         match self {
             Self::Ask => "untrusted",
+            Self::AutoReview => "on-request",
             Self::AutoWorkspace | Self::FullAccess => "never",
+        }
+    }
+
+    pub(crate) fn approvals_reviewer(self) -> &'static str {
+        match self {
+            Self::AutoReview => "auto_review",
+            _ => "user",
         }
     }
 
     pub(crate) fn sandbox(self) -> &'static str {
         match self {
-            Self::Ask | Self::AutoWorkspace => "workspace-write",
+            Self::Ask | Self::AutoReview | Self::AutoWorkspace => "workspace-write",
             Self::FullAccess => "danger-full-access",
         }
     }
@@ -220,6 +243,9 @@ impl CodexPermissions {
         match self {
             Self::Ask | Self::AutoWorkspace => {
                 serde_json::json!({ "type": "workspaceWrite", "networkAccess": true })
+            }
+            Self::AutoReview => {
+                serde_json::json!({ "type": "workspaceWrite", "networkAccess": false })
             }
             Self::FullAccess => serde_json::json!({ "type": "dangerFullAccess" }),
         }
@@ -231,9 +257,32 @@ impl CodexPermissions {
 pub struct Options {
     pub model: Option<String>,
     pub effort: Option<String>,
+    /// Omitted inherits Codex's tier; "default" explicitly selects standard speed.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub service_tier: Option<String>,
     pub agent: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub permissions: Option<CodexPermissions>,
+}
+
+impl Options {
+    fn apply_model_defaults(&mut self, choices: &caelum_protocol::ProviderChoices) {
+        if self.model.is_none() {
+            self.model.clone_from(&choices.default_model);
+        }
+        if let Some(model) = choices
+            .models
+            .iter()
+            .find(|m| Some(&m.id) == self.model.as_ref())
+        {
+            self.service_tier = self
+                .service_tier
+                .as_deref()
+                .and_then(|id| model.service_tier_id(id))
+                .or(model.default_service_tier.as_deref())
+                .map(str::to_owned);
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

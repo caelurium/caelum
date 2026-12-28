@@ -265,7 +265,7 @@ impl OpenCodeProvider {
                             })
                         })
                         .collect(),
-                    default_effort: None,
+                    ..Default::default()
                 })
             })
             .collect();

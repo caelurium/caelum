@@ -6,6 +6,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 #[path = "tests/local.rs"]
 mod local_tests;
+mod parity;
 #[path = "tests/websocket.rs"]
 mod websocket_tests;
 
@@ -80,11 +81,11 @@ fn steering_targets_the_started_turn_and_preserves_multimodal_input() {
     assert_eq!(started.method, "turn/started");
     let turn = started.params["turn"]["id"].as_str().unwrap();
     assert!(matches!(
-        provider.steer_prompt(&root, thread, "stale", "wrong turn"),
+        provider.steer_prompt(&root, thread, "stale", "wrong turn", &[]),
         Err(CodexError::Rpc(_))
     ));
     assert!(matches!(
-        provider.steer_prompt(&root, "foreign-thread", turn, "wrong checkout"),
+        provider.steer_prompt(&root, "foreign-thread", turn, "wrong checkout", &[]),
         Err(CodexError::ThreadNotInProject)
     ));
     let image =
@@ -93,7 +94,9 @@ fn steering_targets_the_started_turn_and_preserves_multimodal_input() {
         "Use this instead\n\n<caelum-image-context>\n{}\n</caelum-image-context>",
         json!({"version":1,"images":[image]})
     );
-    provider.steer_prompt(&root, thread, turn, &prompt).unwrap();
+    provider
+        .steer_prompt(&root, thread, turn, &prompt, &[])
+        .unwrap();
     let params: Value =
         serde_json::from_slice(&fs::read(root.join("steer-request.json")).unwrap()).unwrap();
     assert_eq!(
@@ -108,7 +111,7 @@ fn steering_targets_the_started_turn_and_preserves_multimodal_input() {
     assert_eq!(echo.params["turnId"], turn);
     assert_eq!(echo.params["item"]["content"], params["input"]);
     provider
-        .steer_prompt(&root, thread, turn, "One more thing")
+        .steer_prompt(&root, thread, turn, "One more thing", &[])
         .unwrap();
     provider.shutdown();
 }
@@ -829,7 +832,7 @@ fn questions_round_trip_original_rpc_ids_and_clear_on_resolution_or_interrupt() 
 
 #[test]
 fn additional_roots_are_scoped_to_the_current_turn() {
-    use crate::application::{Access, Binding, Options};
+    use crate::application::{Access, Binding, CodexPermissions, Options};
     let directory = TestDirectory::new();
     let [primary, second, third] = ["primary", "second", "third"].map(|name| {
         let path = directory.0.join(name);
@@ -854,7 +857,11 @@ fn additional_roots_are_scoped_to_the_current_turn() {
                 &primary,
                 &thread,
                 "review",
-                &Options::default(),
+                &Options {
+                    permissions: Some(CodexPermissions::AutoReview),
+                    ..Default::default()
+                },
+                &[],
                 Some(&projects),
             )
             .unwrap();
@@ -874,6 +881,9 @@ fn additional_roots_are_scoped_to_the_current_turn() {
         },
     ]);
     assert_eq!(turn["cwd"], primary);
+    assert_eq!(turn["approvalPolicy"], "never");
+    assert_eq!(turn["approvalsReviewer"], "user");
+    assert_eq!(turn["sandboxPolicy"]["networkAccess"], false);
     assert_eq!(turn["sandboxPolicy"]["writableRoots"], json!([second]));
     assert_eq!(turn["sandboxPolicy"]["excludeSlashTmp"], true);
     assert_eq!(turn["sandboxPolicy"]["excludeTmpdirEnvVar"], true);

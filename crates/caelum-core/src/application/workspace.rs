@@ -96,7 +96,7 @@ pub struct Session {
     history_epoch: uuid::Uuid,
     submission: submission::Submission,
     priority: Option<queue::Priority>,
-    native_command: Option<submission::NativeCommand>,
+    native_command: Option<controls::NativeCommand>,
     pub error: Option<String>,
     /// A failed or cancelled submission stays available without replacing a
     /// newer editor draft. The UI can explicitly restore/copy it.
@@ -593,11 +593,32 @@ fn update_summary(session: &mut Session, summary: Summary, request: u64) {
             session.title = title.to_owned();
         }
     }
-    if summary.options.model.is_some() && !session.options_dirty {
-        session.options.model = summary.options.model;
-        session.options.effort = summary.options.effort;
+    if !session.options_dirty {
+        // Session listings have neither field. A resumed model with no tier
+        // inherits its own default, even when the previous turn used Fast.
+        if summary.options.model.is_some() || summary.options.service_tier.is_some() {
+            session.options.service_tier = summary.options.service_tier;
+        }
+        if summary.options.model.is_some() {
+            session.options.model = summary.options.model;
+            session.options.effort = summary.options.effort;
+        }
+        if summary.options.agent.is_some() {
+            session.options.agent = summary.options.agent;
+        }
+    } else if session.options.service_tier.is_none()
+        && session.options.model == summary.options.model
+    {
+        // An older snapshot may be missing the tier. Never import a tier for
+        // a model the user has already switched away from.
+        session.options.service_tier = summary.options.service_tier;
     }
-    if summary.options.agent.is_some() && !session.options_dirty {
-        session.options.agent = summary.options.agent;
+    // Multi-project turns force "never" to disable escalation, regardless of the preset.
+    if let Some(permissions) = summary.options.permissions {
+        if session.projects.is_none()
+            && (!session.options_dirty || session.options.permissions.is_none())
+        {
+            session.options.permissions = Some(permissions);
+        }
     }
 }

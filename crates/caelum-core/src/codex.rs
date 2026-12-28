@@ -19,6 +19,7 @@ mod requests;
 pub(crate) use requests::command_description;
 mod sandbox;
 mod sessions;
+mod skills;
 #[cfg(all(test, unix))]
 mod tests;
 mod threads;

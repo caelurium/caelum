@@ -326,6 +326,10 @@ fn polish_scene(state: &mut Workspace, name: &str) -> bool {
         crate::panels::show(state, crate::panels::Screen::Settings);
         return true;
     }
+    if name == "composer-codex" {
+        models::codex(state);
+        return true;
+    }
     if matches!(name, "models" | "models-empty") {
         models::scene(state, name);
         return true;

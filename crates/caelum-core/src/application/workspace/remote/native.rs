@@ -249,6 +249,9 @@ impl Workspace {
             let i = self.native_editor(Scope { project, provider }, &thread, &h.id);
             let s = &mut self.sessions[i];
             if thread.model.is_some() {
+                if s.options.model != thread.model {
+                    s.options.service_tier = None;
+                }
                 s.options.model = thread.model;
                 s.options.effort = thread.effort;
             }

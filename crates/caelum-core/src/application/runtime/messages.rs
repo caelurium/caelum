@@ -11,6 +11,8 @@ use caelum_protocol::{
 pub enum Steering {
     Codex {
         expected_turn_id: String,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        skills: Vec<String>,
     },
     OpenCode {
         message_id: String,
@@ -111,6 +113,7 @@ pub enum Command {
     History(SessionKey, Option<String>),
     HandoffChat(SessionKey),
     CodexControlHistory(SessionKey, crate::application::HistoryAction),
+    RunCodexCommand(SessionKey, crate::application::commands::CodexCommand),
     Send(
         SessionKey,
         String,
@@ -173,10 +176,11 @@ pub enum Reply {
         text: String,
         attachments: Vec<crate::application::Attachment>,
     },
-    Resumed(Summary, SessionHistoryPage),
+    // Keep combined history reads from inflating every streamed Event.
+    Resumed(Summary, Box<SessionHistoryPage>),
     Attached {
         summary: Summary,
-        history: SessionHistoryPage,
+        history: Box<SessionHistoryPage>,
         interactive: bool,
     },
     SessionMoved(OpenCodeMove),

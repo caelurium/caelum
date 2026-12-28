@@ -1,5 +1,41 @@
 use super::Provider;
 
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum CodexCommand {
+    Compact,
+    Review(String),
+}
+
+impl CodexCommand {
+    pub(crate) fn catalog() -> Vec<caelum_protocol::OpenCodeCommandInfo> {
+        [
+            ("compact", "Compact conversation context"),
+            (
+                "review",
+                "Review uncommitted changes or give review instructions",
+            ),
+        ]
+        .into_iter()
+        .map(|(name, description)| caelum_protocol::OpenCodeCommandInfo {
+            name: name.into(),
+            description: Some(description.into()),
+        })
+        .collect()
+    }
+
+    pub(super) fn parse(command: &str) -> Result<Self, String> {
+        let (name, args) = command
+            .split_once(char::is_whitespace)
+            .unwrap_or((command, ""));
+        match name {
+            "compact" if args.trim().is_empty() => Ok(Self::Compact),
+            "compact" => Err("/compact does not take arguments.".into()),
+            "review" => Ok(Self::Review(args.trim().to_owned())),
+            _ => Err(format!("Unknown command /{name}")),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LocalCommand {
     New,

@@ -71,10 +71,9 @@ fn model_choice(m: ProviderModel) -> ProviderModelChoice {
         },
         // `/prompt` accepts Boat's ID, which can differ from the native sdkId.
         id: m.id,
-        provider: None,
-        context_window: None,
         efforts,
         default_effort,
+        ..Default::default()
     }
 }
 

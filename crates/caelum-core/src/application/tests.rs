@@ -1,6 +1,7 @@
 mod approval_rules;
 mod archive;
 mod checkouts;
+mod codex_parity;
 mod controls;
 mod fork;
 mod history;

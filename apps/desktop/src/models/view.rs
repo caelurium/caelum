@@ -9,7 +9,7 @@ use crate::{
     ui,
 };
 use rune::{Color, El, Icon, ScrollSpec, col, el, icon, row, text};
-use rune_kit::{ButtonVariant, Kit, ScrollBar};
+use rune_kit::{ButtonVariant, Kit, ScrollBar, Switch};
 use std::collections::BTreeMap;
 
 const ROW_HEIGHT: f32 = 32.0;
@@ -531,6 +531,20 @@ fn view(s: &Workspace, k: &Kit, owner: &Owner, source: &Source) -> (El, f32, f32
             .key("model-result-count"),
         )
         .child(rune::el().grow(1.));
+    if current_name.is_some()
+        && owner.source() == *source
+        && let Some((tier, enabled)) = owner.fast_mode(l)
+    {
+        let owner = owner.clone();
+        footer = footer.child(
+            Switch::new(enabled)
+                .label("Fast mode")
+                .on_toggle(move |s: &mut Workspace| owner.toggle_fast_mode(live_mut(s)))
+                .build(k)
+                .key("model-fast-mode")
+                .help(&tier.description),
+        );
+    }
     if settings {
         let location = crate::settings::provider_location(l);
         footer = footer.child(
@@ -546,7 +560,7 @@ fn view(s: &Workspace, k: &Kit, owner: &Owner, source: &Source) -> (El, f32, f32
         && let Some(name) = current_name
     {
         let help = format!(
-            "{} · {name}\nUse this model, effort and agent for new sessions",
+            "{} · {name}\nUse these model settings for new sessions",
             owner.source().name()
         );
         footer = footer.child(if owner.defaults_saved(l) {

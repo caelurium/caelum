@@ -306,11 +306,8 @@ impl Workspace {
             self.cancel_mentions(index);
         }
         let mut options = self.provider_options(&scope).cloned().unwrap_or_default();
-        if options.model.is_none() {
-            options.model = self
-                .choices
-                .get(&scope)
-                .and_then(|c| c.default_model.clone());
+        if let Some(choices) = self.choices.get(&scope) {
+            options.apply_model_defaults(choices);
         }
         let s = &mut self.sessions[index];
         s.detach_backend();

@@ -137,6 +137,7 @@ pub(super) fn parse_choices(result: &Value) -> ProviderChoices {
                 context_window: None,
                 efforts,
                 default_effort: model_default_effort,
+                ..Default::default()
             });
         }
     } else if !available_model_ids.is_empty() {
@@ -154,8 +155,7 @@ pub(super) fn parse_choices(result: &Value) -> ProviderChoices {
                     name: name.to_owned(),
                     provider: None,
                     context_window: None,
-                    efforts: Vec::new(),
-                    default_effort: None,
+                    ..Default::default()
                 });
             }
         }

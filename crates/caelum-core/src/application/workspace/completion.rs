@@ -524,9 +524,7 @@ impl Workspace {
                     .iter_mut()
                     .filter(|s| s.scope == scope && s.remote_id.is_none() && !s.submitting())
                 {
-                    if session.options.model.is_none() {
-                        session.options.model = choices.default_model.clone();
-                    }
+                    session.options.apply_model_defaults(&choices);
                 }
                 self.choices.insert(scope.clone(), choices);
                 if stale {
@@ -541,13 +539,13 @@ impl Workspace {
                     interactive,
                 },
             ) => {
-                self.complete_attachment(request, index, summary, history, interactive);
+                self.complete_attachment(request, index, summary, *history, interactive);
             }
             (Pending::Resume(index), Reply::Session(summary)) => {
                 self.complete_resume(request, index, summary, None);
             }
             (Pending::Resume(index), Reply::Resumed(summary, page)) => {
-                self.complete_resume(request, index, summary, Some(page));
+                self.complete_resume(request, index, summary, Some(*page));
             }
             (Pending::Resume(index), Reply::SessionMoved(change)) => {
                 self.resume_moved(request, index, change);

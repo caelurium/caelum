@@ -41,7 +41,7 @@ impl ProviderRuntime {
                     model: s.session.model,
                     effort: s.session.effort,
                     agent: s.session.agent,
-                    permissions: None,
+                    ..Default::default()
                 },
             })
             .map_err(|e| e.to_string())
@@ -62,10 +62,10 @@ impl ProviderRuntime {
                             model: info.session.model,
                             effort: info.session.effort,
                             agent: info.session.agent,
-                            permissions: None,
+                            ..Default::default()
                         },
                     },
-                    page,
+                    Box::new(page),
                 )
             })
             .map_err(|e| e.to_string())
@@ -91,7 +91,7 @@ fn antigravity_summaries(
                 model: s.model,
                 effort: s.effort,
                 agent: s.agent,
-                permissions: None,
+                ..Default::default()
             },
         })
         .collect()

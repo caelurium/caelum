@@ -795,7 +795,7 @@ fn send_now_help_and_dispatch_follow_the_available_turn() {
         }
         if active {
             assert!(
-                matches!(commands.as_slice(), [(_, Command::Steer(_, text, Steering::Codex {expected_turn_id}))] if text == "Now" && expected_turn_id == "active")
+                matches!(commands.as_slice(), [(_, Command::Steer(_, text, Steering::Codex {expected_turn_id, ..}))] if text == "Now" && expected_turn_id == "active")
             );
         } else {
             assert!(

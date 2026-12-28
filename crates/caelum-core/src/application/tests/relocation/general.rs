@@ -84,7 +84,7 @@ fn verified_move_promotes_the_same_thread_and_saves_it_as_a_project_session() {
     };
     restored.apply(Event::Completed(
         request,
-        Ok(Reply::Resumed(destination, history)),
+        Ok(Reply::Resumed(destination, Box::new(history))),
     ));
     assert_eq!(
         restored.sessions[index].conversation.entries[0].text,

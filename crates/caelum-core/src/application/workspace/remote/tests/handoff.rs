@@ -625,7 +625,7 @@ fn pi_handoff_publishes_from_main_and_survives_restore_without_replaying_chat_af
                     id: "high".into(),
                     name: "High".into(),
                 }],
-                default_effort: None,
+                ..Default::default()
             }]
             .into(),
         )]

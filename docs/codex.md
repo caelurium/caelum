@@ -8,9 +8,17 @@
 
 If Codex is missing or unavailable, see [first-session troubleshooting](desktop.md#first-session-troubleshooting).
 
+## Composer
+
+Open the model picker to switch **Fast mode** on or off for supported models. Hover over the switch for Codex’s speed and usage details. **Save as default** includes that choice. Switching models uses the new model’s own default.
+
+Type `$` in Home or a conversation to see enabled skills for the active checkout. Tab or Enter inserts a skill name. Caelum resolves its path on the machine running Codex, including for queued messages.
+
+In an idle conversation, use `/compact` or **Compact session** in the context meter to start `thread/compact/start`. `/review` reviews uncommitted changes inline; `/review check the migration` passes custom instructions to `review/start`.
+
 ## Permissions
 
-New threads request the `workspace-write` sandbox and `untrusted` approval policy. Workspace permission modes (`Ask` and `Auto (workspace)`) keep filesystem writes scoped to the workspace while allowing outbound network (`networkAccess: true`) on turns.
+New threads default to **Ask** (`workspace-write`, `untrusted`). **Ask** and **Auto (workspace)** allow outbound network access on turns. **Auto-review with Guardian** uses `on-request` and routes requests to Codex’s `auto_review` reviewer, with network access disabled inside the workspace sandbox. **Full access** removes sandbox restrictions. When a thread resumes, Caelum restores the recognized permission preset unless you have a pending selection.
 
 ## Protocol behavior
 
@@ -18,7 +26,9 @@ Local projects share a detached `codex app-server` for the same Codex home. Each
 
 The implementation follows the current [Codex app-server documentation](https://developers.openai.com/codex/app-server) and [authentication documentation](https://developers.openai.com/codex/auth). JSON-RPC responses are correlated independently from notifications; output deltas and item lifecycle events are forwarded to the desktop. Command execution and file-change approval requests are shown inline in the requesting session. Cancelling a turn sends `turn/interrupt`. If the server itself exits, Caelum starts a new one on reconnect and can recover persisted history. After a CLI update, Caelum replaces the old server on an idle reconnect.
 
-History uses `thread/turns/list` with `itemsView: "full"`, newest-first pages and opaque cursors. Native items cross the desktop boundary intact and share stable identities with live events. Model choices, supported reasoning efforts, and model-default effort come from `model/list`; `config/read` resolves the project’s default model. New sessions pass the model choice to `thread/start`. Pending model and effort selections go to the next `turn/start`, which makes them defaults for subsequent turns. The pickers restore `model` and `reasoningEffort` from `thread/start` and `thread/resume` responses. Selections survive failed sends and reconnects.
+History uses `thread/turns/list` with `itemsView: "full"`, newest-first pages and opaque cursors. Native items cross the desktop boundary intact and share stable identities with live events.
+
+`model/list` supplies models, reasoning efforts, service tiers and their defaults. `config/read` resolves the checkout’s default model and `service_tier`. Caelum sends the advertised Fast tier ID (for example, `priority`) or `default` for standard speed as `serviceTier` on `thread/start` and `turn/start`. The next turn applies pending model, effort and speed changes. `thread/resume` restores them on reconnect.
 
 Reasoning summary sections stream by `summaryIndex`, with `contentIndex` tracking raw reasoning when available. The desktop prefers provider-supplied summaries, displays expandable thinking previews, and reconciles final items with in-flight history. The composer outline pulses throughout the turn, including long gaps without events. Running tools and commands show elapsed time, and reduced-motion preferences disable the pulse.
 

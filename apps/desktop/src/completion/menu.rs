@@ -85,7 +85,7 @@ pub(super) fn panel(s: &Workspace, k: &Kit, token: Completion) -> El {
     let selected = live(s).completion.active.min(count.saturating_sub(1));
     let (heading, hint) = match token.kind {
         CompletionKind::Command => ("Slash commands", "↑↓ Navigate · Tab Complete · ↵ Run"),
-        CompletionKind::Skill => ("OpenCode skills", "↑↓ Navigate · Tab / ↵ Complete"),
+        CompletionKind::Skill => ("Skills", "↑↓ Navigate · Tab / ↵ Complete"),
         CompletionKind::File => ("Attach file", "↑↓ Navigate · Tab / ↵ Attach"),
         CompletionKind::PullRequest => ("Attach pull request", "↑↓ Navigate · Tab / ↵ Attach"),
     };

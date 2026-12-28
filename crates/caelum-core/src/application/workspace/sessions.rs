@@ -166,9 +166,7 @@ impl Workspace {
     pub(super) fn request_catalogue(&mut self, scope: Scope) {
         self.notices.remove(&scope);
         self.request_choices(scope.clone());
-        if matches!(scope.provider, Provider::OpenCode | Provider::Antigravity) {
-            self.request(Command::Commands(scope.clone()), Pending::Commands(scope));
-        }
+        self.request(Command::Commands(scope.clone()), Pending::Commands(scope));
     }
 
     fn pending_choices(&mut self, scope: &Scope) -> Option<&mut bool> {
@@ -296,24 +294,6 @@ impl Workspace {
         self.new_session_slot(scope.for_new_session())
     }
 
-    pub fn supports_compaction(&self, index: usize) -> bool {
-        let Some(session) = self.sessions.get(index) else {
-            return false;
-        };
-        session.remote_id.is_some()
-            && self
-                .provider_commands
-                .get(&session.scope)
-                .is_some_and(|commands| commands.iter().any(|c| c.name == "compact"))
-    }
-
-    pub fn compact_session(&mut self, index: usize) -> bool {
-        if !self.supports_compaction(index) {
-            return false;
-        }
-        self.send(index, "/compact".into())
-    }
-
     /// Creates a fresh session in the same scope with a carry-over summary draft.
     pub fn start_fresh_with_summary(&mut self, index: usize) -> Option<usize> {
         let session = self.sessions.get(index)?;
@@ -344,9 +324,7 @@ impl Workspace {
         session.record_activity(crate::application::presentation::now());
         session.options = self.project_options(&scope);
         if let Some(choices) = self.choices.get(&scope) {
-            if session.options.model.is_none() {
-                session.options.model = choices.default_model.clone();
-            }
+            session.options.apply_model_defaults(choices);
         }
         let index = self.sessions.len();
         self.sessions.push(session);
