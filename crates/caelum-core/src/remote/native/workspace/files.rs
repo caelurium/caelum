@@ -62,19 +62,9 @@ impl Access {
             .channel(&["-s"])
             .arg("sftp")
             .stdin(Stdio::piped())
+            .stderr(Stdio::null())
             .spawn()
             .map_err(error)?;
-        if let Some(mut stderr) = child.stderr.take() {
-            tokio::spawn(async move {
-                let mut buffer = [0; 1024];
-                loop {
-                    match stderr.read(&mut buffer).await {
-                        Ok(0) | Err(_) => break,
-                        Ok(_) => {}
-                    }
-                }
-            });
-        }
         let stream = tokio::io::join(
             child.stdout.take().expect("piped stdout"),
             child.stdin.take().expect("piped stdin"),

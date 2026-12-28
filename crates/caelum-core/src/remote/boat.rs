@@ -7,11 +7,7 @@ mod stats;
 mod tools;
 mod worktree;
 
-pub(super) use checkout::quote as checkout_quote;
-
-use super::{
-    Host, Inventory, Lifetime, Machine, MachineId, Machines, Outcome, Plan, Source, Target,
-};
+use super::{Host, Inventory, Lifetime, Machine, MachineId, Outcome, Target};
 use boat_sdk::{
     sandbox::{
         requests::{ResumeRequest, StopRequest, UpdateSandboxRequest},
@@ -24,7 +20,6 @@ use boat_sdk::{
 #[cfg(test)]
 mod tests;
 
-#[derive(Clone)]
 pub(super) struct Boat {
     pub(super) client: Client,
     pub(super) account: String,
@@ -143,10 +138,8 @@ impl Boat {
             account_label,
         })
     }
-}
 
-impl Machines for Boat {
-    async fn inventory(&self) -> Result<Inventory, String> {
+    pub(super) async fn inventory(&self) -> Result<Inventory, String> {
         let mut machines = Vec::new();
         let mut query = SandboxListQuery {
             limit: Some(100),
@@ -175,10 +168,7 @@ impl Machines for Boat {
         })
     }
 
-    async fn create(&self, source: &Source, plan: &Plan) -> Result<Machine, String> {
-        self.create_checkout(source, plan).await
-    }
-    async fn power(&self, machine: &MachineId, resume: bool) -> Result<Machine, String> {
+    pub(super) async fn power(&self, machine: &MachineId, resume: bool) -> Result<Machine, String> {
         self.owns(machine)?;
         let response = if resume {
             self.client
@@ -194,28 +184,6 @@ impl Machines for Boat {
             return Err("Boat returned a different machine".into());
         }
         self.inspect(machine).await.map(|s| self.machine(s))
-    }
-    async fn prepare(
-        &self,
-        target: &Target,
-        base: &str,
-        branch: Option<&str>,
-    ) -> Result<Outcome, String> {
-        let outcome = self.prepare_checkout(target, base, branch).await?;
-        if let Outcome::Prepared { machine, root, .. } = &outcome {
-            if target.opencode_runner {
-                super::native::prepare_runner(
-                    self,
-                    super::native::NativeTarget {
-                        machine: machine.key.clone(),
-                        repository: target.repository.clone(),
-                        checkout_root: root.clone(),
-                    },
-                )
-                .await?;
-            }
-        }
-        Ok(outcome)
     }
 }
 

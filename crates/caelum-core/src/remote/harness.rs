@@ -1,4 +1,4 @@
-use super::{Continuation, Target};
+use super::Continuation;
 use serde::{Deserialize, Serialize};
 
 mod state;
@@ -377,15 +377,15 @@ impl Thread {
                 return;
             }
             if line.key.is_none() {
-                line.key.clone_from(&old.key);
+                line.key = old.key.take();
             }
             if matches!(line.speaker, Speaker::Tool(_)) && line.tool_detail.is_none() {
-                line.tool_detail.clone_from(&old.tool_detail);
+                line.tool_detail = old.tool_detail.take();
             }
             if matches!(line.speaker, Speaker::Tool(_) | Speaker::ReasoningSummary)
                 && line.text.is_empty()
             {
-                line.text.clone_from(&old.text);
+                line.text = std::mem::take(&mut old.text);
             }
             *old = line;
         } else {
@@ -440,15 +440,4 @@ pub struct Prompt {
     pub effort: Option<String>,
     pub conversation: Option<String>,
     pub text: String,
-}
-
-pub(super) trait Harness {
-    async fn send(&self, target: &Target, prompt: &Prompt) -> Result<super::Outcome, String>;
-    async fn follow(
-        &self,
-        target: &Target,
-        run: &Run,
-        cursor: Option<&str>,
-    ) -> Result<Page, String>;
-    async fn interrupt(&self, target: &Target, run: &Run) -> Result<(), String>;
 }

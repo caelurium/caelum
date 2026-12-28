@@ -1,6 +1,7 @@
-use super::{checkout::quote, setup_error::Step, Boat};
+use super::{setup_error::Step, Boat};
 use crate::remote::{
     checkout::{repo_name, valid_root},
+    shell::quote,
     valid_branch, Source, Target,
 };
 use boat_sdk::commands::{models::CommandResponse, CommandRequest};
@@ -64,15 +65,15 @@ fi"#
     pub(super) async fn worktree<'a>(
         &'a self,
         target: &'a Target,
-        new_clone: Option<(&str, &str)>,
+        clone_base: Option<&str>,
     ) -> Result<Worktree<'a>, String> {
         if target.repository == Source::WORKSPACE {
-            return self.workspace(target, new_clone.is_some()).await;
+            return self.workspace(target, clone_base.is_some()).await;
         }
-        let (repo, base) = new_clone.unwrap_or((&target.repository, ""));
+        let repo = &target.repository;
+        let base = clone_base.unwrap_or_default();
         repo_name(repo)?;
-        if !repo.eq_ignore_ascii_case(&target.repository)
-            || new_clone.is_some() && !valid_branch(base)
+        if clone_base.is_some_and(|b| !valid_branch(b))
             || target.root.as_deref().is_some_and(|r| !valid_root(r))
         {
             return Err("Invalid VM checkout target.".into());
@@ -85,7 +86,7 @@ fi"#
             include_str!("locate_checkout.py"),
         );
         let mut request = CommandRequest::new(script);
-        if new_clone.is_some() {
+        if clone_base.is_some() {
             request.timeout_seconds = Some(300);
         }
         let reply = self.exec(target, request).await?;
@@ -109,11 +110,10 @@ fi"#
         let diagnostic = reply
             .stderr
             .chars()
-            .filter(|character| !character.is_control() || *character == ' ')
+            .filter(|character| !character.is_control())
             .take(512)
-            .collect::<String>()
-            .trim()
-            .to_owned();
+            .collect::<String>();
+        let diagnostic = diagnostic.trim();
         Err(match (reply.exit_code, target.root.as_deref()) {
             (Some(40), Some(path)) => format!("The saved checkout of {repo} is missing at {path} on this VM. Restore it there, then choose Refresh checkout."),
             (Some(40), None) => format!("No checkout of {repo} was found on this VM. Check Boat’s GitHub repository access and restore the checkout, then choose Refresh checkout."),

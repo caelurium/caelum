@@ -1,6 +1,5 @@
 use super::{api, Boat};
-use crate::remote::VmProvider;
-use crate::remote::{harness::Harness, Outcome, Page, Prompt, Run, RunStatus, Target, TurnEnd};
+use crate::remote::{Outcome, Page, Prompt, Run, RunStatus, Target, TurnEnd, VmProvider};
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
 use boat_sdk::agents::{
     models::{EventsResponse, PromptRun, SandboxEvent},
@@ -140,10 +139,12 @@ impl Boat {
             id: run.id,
         })
     }
-}
 
-impl Harness for Boat {
-    async fn send(&self, target: &Target, prompt: &Prompt) -> Result<Outcome, String> {
+    pub(in crate::remote) async fn send(
+        &self,
+        target: &Target,
+        prompt: &Prompt,
+    ) -> Result<Outcome, String> {
         let provider = prompt.provider;
         let conversation = prompt.conversation.as_deref();
         if conversation.is_some_and(|c| !valid_id(c)) {
@@ -212,7 +213,7 @@ impl Harness for Boat {
         }))
     }
 
-    async fn follow(
+    pub(in crate::remote) async fn follow(
         &self,
         target: &Target,
         run: &Run,
@@ -283,7 +284,11 @@ impl Harness for Boat {
         })
     }
 
-    async fn interrupt(&self, target: &Target, run: &Run) -> Result<(), String> {
+    pub(in crate::remote) async fn interrupt(
+        &self,
+        target: &Target,
+        run: &Run,
+    ) -> Result<(), String> {
         self.owns(&target.machine)?;
         if !valid_id(&run.conversation) {
             return Err("Cannot interrupt without the exact conversation ID".into());

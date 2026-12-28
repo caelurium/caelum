@@ -3,7 +3,7 @@ mod access;
 mod browse;
 mod create;
 pub mod diagnose;
-mod exec;
+pub(super) mod exec;
 mod inventory;
 mod request;
 mod stats;
@@ -130,36 +130,7 @@ impl Endpoint {
         if !r.ok || r.success == Some(false) {
             return Err("Boat did not authorize this SSH connection.".into());
         }
-        let (host, port) =
-            if let Some(endpoint) = r.ssh_endpoint.as_deref().filter(|s| !s.is_empty()) {
-                if let Ok(s) = endpoint.parse::<SocketAddr>() {
-                    (s.ip().to_string(), s.port())
-                } else {
-                    let (host, port) = endpoint
-                        .rsplit_once(':')
-                        .ok_or("Invalid Boat SSH endpoint")?;
-                    if host.is_empty()
-                        || host.starts_with('-')
-                        || !host
-                            .bytes()
-                            .all(|b| b.is_ascii_alphanumeric() || b".-".contains(&b))
-                    {
-                        return Err("Invalid Boat SSH host".into());
-                    }
-                    (
-                        host.into(),
-                        port.parse::<u16>().map_err(|_| "Invalid Boat SSH port")?,
-                    )
-                }
-            } else {
-                let ip: IpAddr = r
-                    .machine_ip
-                    .as_deref()
-                    .ok_or("Boat did not return a machine IP")?
-                    .parse()
-                    .map_err(|_| "Invalid Boat machine IP")?;
-                (ip.to_string(), 22)
-            };
+        let (host, port) = Self::address(&r)?;
         let user = r.ssh_user.unwrap_or_else(|| "user".into());
         if port == 0
             || user.is_empty()
@@ -171,6 +142,45 @@ impl Endpoint {
             return Err("Invalid Boat SSH login".into());
         }
         let key = r.host_key.ok_or("Boat did not return a host key")?;
+        Ok(Self {
+            host,
+            port,
+            user,
+            pin: Self::pin(&key)?,
+        })
+    }
+
+    fn address(r: &SshKeyResponse) -> Result<(String, u16), String> {
+        let Some(endpoint) = r.ssh_endpoint.as_deref().filter(|s| !s.is_empty()) else {
+            let ip: IpAddr = r
+                .machine_ip
+                .as_deref()
+                .ok_or("Boat did not return a machine IP")?
+                .parse()
+                .map_err(|_| "Invalid Boat machine IP")?;
+            return Ok((ip.to_string(), 22));
+        };
+        if let Ok(s) = endpoint.parse::<SocketAddr>() {
+            return Ok((s.ip().to_string(), s.port()));
+        }
+        let (host, port) = endpoint
+            .rsplit_once(':')
+            .ok_or("Invalid Boat SSH endpoint")?;
+        if host.is_empty()
+            || host.starts_with('-')
+            || !host
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b".-".contains(&b))
+        {
+            return Err("Invalid Boat SSH host".into());
+        }
+        Ok((
+            host.into(),
+            port.parse().map_err(|_| "Invalid Boat SSH port")?,
+        ))
+    }
+
+    fn pin(key: &str) -> Result<String, String> {
         if key.contains(['\r', '\n', '\0']) {
             return Err("Invalid Boat SSH host key".into());
         }
@@ -196,12 +206,7 @@ impl Endpoint {
         {
             return Err("Invalid Boat SSH host key".into());
         }
-        Ok(Self {
-            host,
-            port,
-            user,
-            pin: format!("caelum-boat {kind} {blob}\n"),
-        })
+        Ok(format!("caelum-boat {kind} {blob}\n"))
     }
 }
 
@@ -270,6 +275,54 @@ enum Login<'a> {
     Personal(&'a SshMachine),
 }
 
+impl<'a> Login<'a> {
+    fn configure(
+        self,
+        command: &mut Command,
+        directory: &Path,
+    ) -> Result<(String, Option<&'a SshMachine>), String> {
+        match self {
+            Login::Boat { key, endpoint } => {
+                let known = directory.join("known_hosts");
+                fs::write(&known, &endpoint.pin).map_err(|e| e.to_string())?;
+                command
+                    .args([
+                        "-F",
+                        "/dev/null",
+                        "-o",
+                        "HostKeyAlias=caelum-boat",
+                        "-o",
+                        "GlobalKnownHostsFile=/dev/null",
+                        "-o",
+                        "IdentitiesOnly=yes",
+                        "-o",
+                        "IdentityAgent=none",
+                    ])
+                    .arg("-o")
+                    .arg(format!("UserKnownHostsFile=\"{}\"", known.display()))
+                    .arg("-i")
+                    .arg(key)
+                    .arg("-p")
+                    .arg(endpoint.port.to_string())
+                    .arg("-l")
+                    .arg(&endpoint.user);
+                Ok((endpoint.host, None))
+            }
+            Login::Personal(machine) => {
+                // The smoke fixture supplies an isolated user configuration.
+                #[cfg(test)]
+                if let Some(config) = std::env::var_os("CAELUM_NATIVE_SSH_CONFIG") {
+                    command.arg("-F").arg(config);
+                }
+                if let Some(port) = machine.port {
+                    command.arg("-p").arg(port.to_string());
+                }
+                Ok((machine.openssh_destination(), Some(machine)))
+            }
+        }
+    }
+}
+
 async fn start_master(login: Login<'_>, root: &str) -> Result<Tunnel, String> {
     let control_dir = tempfile::Builder::new()
         .prefix("caelum-")
@@ -277,45 +330,7 @@ async fn start_master(login: Login<'_>, root: &str) -> Result<Tunnel, String> {
         .map_err(|e| e.to_string())?;
     let socket = control_dir.path().join("control");
     let mut command = Command::new("ssh");
-    let destination = match &login {
-        Login::Boat { key, endpoint } => {
-            let known = control_dir.path().join("known_hosts");
-            fs::write(&known, &endpoint.pin).map_err(|e| e.to_string())?;
-            command
-                .args([
-                    "-F",
-                    "/dev/null",
-                    "-o",
-                    "HostKeyAlias=caelum-boat",
-                    "-o",
-                    "GlobalKnownHostsFile=/dev/null",
-                    "-o",
-                    "IdentitiesOnly=yes",
-                    "-o",
-                    "IdentityAgent=none",
-                ])
-                .arg("-o")
-                .arg(format!("UserKnownHostsFile=\"{}\"", known.display()))
-                .arg("-i")
-                .arg(key)
-                .arg("-p")
-                .arg(endpoint.port.to_string())
-                .arg("-l")
-                .arg(&endpoint.user);
-            endpoint.host.clone()
-        }
-        Login::Personal(machine) => {
-            // The smoke fixture supplies an isolated user configuration.
-            #[cfg(test)]
-            if let Some(config) = std::env::var_os("CAELUM_NATIVE_SSH_CONFIG") {
-                command.arg("-F").arg(config);
-            }
-            if let Some(port) = machine.port {
-                command.arg("-p").arg(port.to_string());
-            }
-            machine.openssh_destination()
-        }
-    };
+    let (destination, personal) = login.configure(&mut command, control_dir.path())?;
     let mut child = command
         .args([
             "-T",
@@ -349,8 +364,8 @@ async fn start_master(login: Login<'_>, root: &str) -> Result<Tunnel, String> {
         .spawn()
         .map_err(|e| format!("Start OpenSSH: {e}"))?;
     #[cfg(test)]
-    if let (Login::Personal(_), Some(path), Some(pid)) = (
-        &login,
+    if let (Some(_), Some(path), Some(pid)) = (
+        personal,
         std::env::var_os("CAELUM_NATIVE_SSH_MASTER_PID_FILE"),
         child.id(),
     ) {
@@ -363,9 +378,9 @@ async fn start_master(login: Login<'_>, root: &str) -> Result<Tunnel, String> {
         let _ = child.kill().await;
         let (_, stderr_bytes) = tokio::join!(child.wait(), stderr_task);
         let detail = diagnostic_text(&stderr_bytes.unwrap_or_default());
-        let message = match login {
-            Login::Boat { .. } => "Could not establish the verified SSH master.".into(),
-            Login::Personal(machine) => personal_failure(&destination, machine.port, &detail),
+        let message = match personal {
+            None => "Could not establish the verified SSH master.".into(),
+            Some(machine) => personal_failure(&destination, machine.port, &detail),
         };
         return Err(if detail.is_empty() {
             message

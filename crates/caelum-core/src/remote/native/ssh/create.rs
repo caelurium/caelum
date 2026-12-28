@@ -176,10 +176,10 @@ async fn run_script(
 ) -> Result<Vec<u8>, String> {
     access
         .bounded(timeout, async {
-            let mut all = Vec::with_capacity(arguments.len() + 3);
-            all.extend(["-c", SCRIPT, "caelum"]);
-            all.extend_from_slice(arguments);
-            let mut command = access.invocation("sh", &all);
+            let args = ["sh", "-c", SCRIPT, "caelum"]
+                .into_iter()
+                .chain(arguments.iter().copied());
+            let mut command = access.invocation(args);
             command.stdin(match input {
                 Some(file) => Stdio::from(file),
                 None => Stdio::null(),

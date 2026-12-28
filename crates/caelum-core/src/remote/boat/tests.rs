@@ -2,8 +2,7 @@ use super::*;
 mod checkout;
 mod feed;
 mod transcript;
-use crate::remote::VmProvider;
-use crate::remote::{Prompt, Size};
+use crate::remote::{Plan, Prompt, Size, Source, VmProvider};
 use serde_json::{json, Value};
 use wiremock::{
     matchers::{header, method, path, query_param},
@@ -282,7 +281,6 @@ fn default_prompt(provider: VmProvider, conversation: Option<&str>, text: &str) 
 
 #[tokio::test]
 async fn switching_harnesses_uses_the_exact_machine_conversation_cursor_and_terminal_run() {
-    use crate::remote::harness::Harness;
     use wiremock::matchers::body_json;
     let (server, boat) = fixture().await;
     let target = agent_target();
@@ -426,7 +424,6 @@ async fn switching_harnesses_uses_the_exact_machine_conversation_cursor_and_term
 
 #[tokio::test]
 async fn a_mismatched_receipt_is_uncertain_and_recovery_checks_the_latest_harness_and_prompt() {
-    use crate::remote::harness::Harness;
     use wiremock::matchers::body_json;
     let (server, boat) = fixture().await;
     let target = agent_target();

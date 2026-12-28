@@ -1,18 +1,22 @@
-use super::{diagnostic_text, read_diagnostic};
-use crate::remote::{boat::checkout_quote as quote, Host};
+mod forward;
+
+use super::{diagnostic_text, exec};
+use crate::remote::{shell::quote, Host};
 use crate::{database::WorkspaceDatabase, github::cache::Cache, remote::native::NativeTarget};
 use std::{
     collections::HashMap,
+    fmt::Write,
     future::Future,
     net::{Ipv4Addr, SocketAddr},
     path::{Path, PathBuf},
     process::Stdio,
+    sync::{atomic::AtomicBool, Arc},
     time::Duration,
 };
 use tokio::{
-    io::{AsyncReadExt, AsyncWriteExt},
     process::Command,
     runtime::Handle,
+    sync::{watch, Mutex},
 };
 
 pub(crate) struct Metadata {
@@ -38,31 +42,20 @@ impl Metadata {
     }
 }
 
-enum ForwardMsg {
-    Ensure {
-        remote: SocketAddr,
-        reply: tokio::sync::oneshot::Sender<Result<u16, String>>,
-    },
-    Release {
-        remote: SocketAddr,
-        local: u16,
-    },
-}
-
 /// Operations can only use this authenticated master; OpenSSH must not fall back
 /// to a fresh connection when its control socket disappears.
 pub(crate) struct Access {
     socket: PathBuf,
     host: String,
-    forwards: tokio::sync::mpsc::Sender<ForwardMsg>,
+    forwards: Arc<Mutex<HashMap<SocketAddr, u16>>>,
     pub(crate) root: String,
     pub(crate) io: Handle,
-    pub(crate) metadata: Option<std::sync::Arc<Metadata>>,
-    pub(crate) codex_used: std::sync::atomic::AtomicBool,
-    pub(crate) opencode_used: std::sync::atomic::AtomicBool,
+    pub(crate) metadata: Option<Arc<Metadata>>,
+    pub(crate) codex_used: AtomicBool,
+    pub(crate) opencode_used: AtomicBool,
     pub(crate) runner: bool,
-    pub(crate) live: std::sync::Arc<std::sync::atomic::AtomicBool>,
-    shutdown: tokio::sync::watch::Sender<bool>,
+    pub(crate) live: Arc<AtomicBool>,
+    shutdown: watch::Sender<bool>,
 }
 
 impl Access {
@@ -79,30 +72,18 @@ impl Access {
         Ok(cmd)
     }
     pub(crate) fn new(socket: PathBuf, host: String, root: String) -> Self {
-        let (shutdown, _) = tokio::sync::watch::channel(false);
-        let live = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true));
-        let io = Handle::current();
-        let (forwards, mailbox) = tokio::sync::mpsc::channel(32);
-        io.spawn(run_forwarder(
-            socket.clone(),
-            host.clone(),
-            shutdown.clone(),
-            live.clone(),
-            forwards.clone(),
-            mailbox,
-        ));
         Self {
             socket,
             host,
-            forwards,
+            forwards: Default::default(),
             root,
-            io,
+            io: Handle::current(),
             metadata: None,
             codex_used: Default::default(),
             opencode_used: Default::default(),
             runner: false,
-            live,
-            shutdown,
+            live: Arc::new(AtomicBool::new(true)),
+            shutdown: watch::Sender::new(false),
         }
     }
     pub(in crate::remote::native) fn host_kind(&self) -> Host {
@@ -151,6 +132,16 @@ impl Access {
         duration: Duration,
         operation: impl Future<Output = Result<T, String>>,
     ) -> Result<T, String> {
+        self.until_closed(duration, "Remote file access timed out.", operation)
+            .await
+    }
+
+    async fn until_closed<T>(
+        &self,
+        duration: Duration,
+        timeout_error: &str,
+        operation: impl Future<Output = Result<T, String>>,
+    ) -> Result<T, String> {
         let mut closing = self.shutdown.subscribe();
         if *closing.borrow() {
             return Err("The SSH connection closed.".into());
@@ -158,7 +149,7 @@ impl Access {
         tokio::select! {
             _ = closing.changed() => Err("The SSH connection closed.".into()),
             result = tokio::time::timeout(duration, operation) => {
-                result.unwrap_or_else(|_| Err("Remote file access timed out.".into()))
+                result.unwrap_or_else(|_| Err(timeout_error.into()))
             }
         }
     }
@@ -183,84 +174,35 @@ impl Access {
             return Err("The SSH connection closed.".into());
         }
         let mut child = self
-            .channel(&[])
-            .arg(format!("sh -c {} caelum-vm", quote(script)))
-            .stdin(if input.is_some() {
-                Stdio::piped()
-            } else {
-                Stdio::null()
-            })
-            .spawn()
+            .spawn_script(script, input.is_some())
             .map_err(|e| e.to_string())?;
-        let stdout = child.stdout.take().expect("piped stdout");
-        let stderr = child.stderr.take().expect("piped stderr");
-        let mut closing = self.shutdown.subscribe();
-        if *closing.borrow() {
-            return Err("The SSH connection closed.".into());
-        }
-        tokio::select! {
-            _ = closing.changed() => Err("The SSH connection closed.".into()),
-            result = tokio::time::timeout(Duration::from_secs(35), async {
-                let mut stdin = child.stdin.take();
-                let send = async move {
-                    if let (Some(pipe), Some(bytes)) = (&mut stdin, input) {
-                        pipe.write_all(bytes).await.map_err(|e| e.to_string())?;
-                    }
-                    Ok(())
-                };
-                let read_stdout = async {
-                    let mut data = Vec::new();
-                    stdout
-                        .take(limit as u64 + 1)
-                        .read_to_end(&mut data)
-                        .await
-                        .map_err(|e| e.to_string())?;
-                    if data.len() > limit {
-                        return Err("Remote output exceeds the preview limit.".into());
-                    }
-                    Ok(data)
-                };
-                let result = tokio::try_join!(
-                    send,
-                    read_stdout,
-                    async { read_diagnostic(stderr).await.map_err(|e| e.to_string()) },
-                    async { child.wait().await.map_err(|e| e.to_string()) },
-                );
-                let ((), data, diagnostics, status) = match result {
-                    Ok(output) => output,
-                    Err(error) => {
-                        let _ = child.kill().await;
-                        return Err(error);
-                    }
-                };
-                if !status.code().is_some_and(|c| codes.contains(&c)) {
-                    let detail = diagnostic_text(&diagnostics);
-                    return Err(if detail.is_empty() {
-                        format!("SSH command failed ({status}).")
-                    } else {
-                        format!("SSH command failed ({status}): {detail}")
-                    });
+        self.until_closed(Duration::from_secs(35), "SSH command timed out.", async {
+            let result = exec::collect(
+                &mut child,
+                input,
+                limit,
+                "Remote output exceeds the preview limit.",
+            )
+            .await;
+            let output = match result {
+                Ok(output) => output,
+                Err(error) => {
+                    let _ = child.kill().await;
+                    return Err(error.to_string());
                 }
-                Ok(data)
-            }) => result.map_err(|_| String::from("SSH command timed out."))?
-        }
-    }
-
-    pub(in crate::remote::native) async fn forward(
-        &self,
-        remote: SocketAddr,
-    ) -> Result<u16, String> {
-        if !remote.ip().is_loopback() || remote.port() == 0 {
-            return Err("Expected a VM loopback listener.".into());
-        }
-        let (reply, result) = tokio::sync::oneshot::channel();
-        self.forwards
-            .send(ForwardMsg::Ensure { remote, reply })
-            .await
-            .map_err(|_| "The SSH connection closed.".to_owned())?;
-        result
-            .await
-            .map_err(|_| "The SSH connection closed.".to_owned())?
+            };
+            let status = output.status;
+            if !status.code().is_some_and(|c| codes.contains(&c)) {
+                let detail = diagnostic_text(&output.stderr);
+                return Err(if detail.is_empty() {
+                    format!("SSH command failed ({status}).")
+                } else {
+                    format!("SSH command failed ({status}): {detail}")
+                });
+            }
+            Ok(output.stdout)
+        })
+        .await
     }
 
     pub(crate) fn codex(&self) -> Result<String, String> {
@@ -287,11 +229,14 @@ impl Access {
         timeout: Duration,
         input: Option<&[u8]>,
     ) -> Result<Vec<u8>, String> {
-        let args = args
-            .map(|a| a.to_str().map(quote).ok_or("Invalid gh argument"))
-            .collect::<Result<Vec<_>, _>>()?
-            .join(" ");
-        let script=format!("cd -P {} && unset GH_REPO && PATH=\"$HOME/.local/bin:$HOME/.nix-profile/bin:$HOME/.opencode/bin:$HOME/.npm-global/bin:$HOME/.volta/bin:$HOME/.bun/bin:$HOME/.cargo/bin:$HOME/.local/share/mise/shims:$HOME/.asdf/shims:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:$PATH\" GH_PROMPT_DISABLED=1 GH_SPINNER_DISABLED=1 GH_PAGER=cat GH_NO_UPDATE_NOTIFIER=1 gh {args}",quote(&self.root));
+        let mut script = format!(
+            "cd -P {} && unset GH_REPO && PATH=\"$HOME/.local/bin:$HOME/.nix-profile/bin:$HOME/.opencode/bin:$HOME/.npm-global/bin:$HOME/.volta/bin:$HOME/.bun/bin:$HOME/.cargo/bin:$HOME/.local/share/mise/shims:$HOME/.asdf/shims:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:$PATH\" GH_PROMPT_DISABLED=1 GH_SPINNER_DISABLED=1 GH_PAGER=cat GH_NO_UPDATE_NOTIFIER=1 gh",
+            quote(&self.root)
+        );
+        for arg in args {
+            let arg = arg.to_str().ok_or("Invalid gh argument")?;
+            write!(script, " {}", quote(arg)).expect("write to string");
+        }
         self.io.block_on(async {
             tokio::time::timeout(
                 timeout,
@@ -301,178 +246,4 @@ impl Access {
             .map_err(|_| "GitHub timed out on the VM.")?
         })
     }
-}
-
-async fn run_forwarder(
-    socket: PathBuf,
-    host: String,
-    shutdown: tokio::sync::watch::Sender<bool>,
-    live: std::sync::Arc<std::sync::atomic::AtomicBool>,
-    sender: tokio::sync::mpsc::Sender<ForwardMsg>,
-    mut mailbox: tokio::sync::mpsc::Receiver<ForwardMsg>,
-) {
-    let mut forwards: HashMap<SocketAddr, u16> = HashMap::new();
-    let mut closing = shutdown.subscribe();
-    loop {
-        if *closing.borrow() {
-            break;
-        }
-        tokio::select! {
-            _ = closing.changed() => break,
-            message = mailbox.recv() => match message {
-                Some(ForwardMsg::Release { remote, local }) => {
-                    if forwards.get(&remote) == Some(&local) {
-                        forwards.remove(&remote);
-                    }
-                }
-                Some(ForwardMsg::Ensure { remote, reply }) => {
-                    let result = if let Some(port) = forwards.get(&remote) {
-                        Ok(*port)
-                    } else if forwards.len() >= 8 {
-                        Err("The provider listener has changed repeatedly. Reconnect over SSH.".into())
-                    } else {
-                        match tokio::net::TcpListener::bind(("127.0.0.1", 0))
-                            .await
-                            .and_then(|listener| listener.local_addr().map(|addr| (listener, addr.port())))
-                        {
-                            Ok((listener, local)) => {
-                                forwards.insert(remote, local);
-                                spawn_forward_listener(
-                                    listener,
-                                    remote,
-                                    local,
-                                    socket.clone(),
-                                    host.clone(),
-                                    shutdown.clone(),
-                                    live.clone(),
-                                    sender.clone(),
-                                );
-                                Ok(local)
-                            }
-                            Err(e) => Err(e.to_string()),
-                        }
-                    };
-                    let _ = reply.send(result);
-                }
-                None => break,
-            }
-        }
-    }
-}
-
-#[allow(clippy::too_many_arguments)]
-fn spawn_forward_listener(
-    listener: tokio::net::TcpListener,
-    remote: SocketAddr,
-    local: u16,
-    socket: PathBuf,
-    host: String,
-    shutdown: tokio::sync::watch::Sender<bool>,
-    live: std::sync::Arc<std::sync::atomic::AtomicBool>,
-    forwards: tokio::sync::mpsc::Sender<ForwardMsg>,
-) {
-    tokio::spawn(async move {
-        let mut closing = shutdown.subscribe();
-        let (failed, mut failures) = tokio::sync::mpsc::unbounded_channel();
-        let (retired, _) = tokio::sync::watch::channel(false);
-        loop {
-            if *closing.borrow() {
-                break;
-            }
-            tokio::select! {
-                _ = closing.changed() => break,
-                Some(()) = failures.recv() => break,
-                accepted = listener.accept() => match accepted {
-                    Ok((stream, _)) if live.load(std::sync::atomic::Ordering::Acquire) => {
-                        let socket = socket.clone();
-                        let host = host.clone();
-                        let shutdown = shutdown.clone();
-                        let failed = failed.clone();
-                        let retired = retired.clone();
-                        tokio::spawn(async move {
-                            let mut command = Command::new("ssh");
-                            command
-                                .args(["-F", "/dev/null", "-S"])
-                                .arg(socket)
-                                .args(["-o", "ProxyCommand=false", "-o", "BatchMode=yes", "-T", "-W"])
-                                 .arg(remote.to_string())
-                                .arg("--")
-                                .arg(host)
-                                .stdin(Stdio::piped())
-                                .stdout(Stdio::piped())
-                                .stderr(Stdio::null())
-                                .kill_on_drop(true);
-                            let Ok(mut child) = command.spawn() else {
-                                let _ = failed.send(());
-                                return;
-                            };
-                            let (Some(mut stdin), Some(mut stdout)) =
-                                (child.stdin.take(), child.stdout.take())
-                            else {
-                                return;
-                            };
-                            let (mut reader, mut writer) = tokio::io::split(stream);
-                            let mut closing = shutdown.subscribe();
-                            let mut retiring = retired.subscribe();
-                            if *closing.borrow() || *retiring.borrow() {
-                                let _ = child.kill().await;
-                                return;
-                            }
-                            // A short-lived HTTP connection can exit before its
-                            // last response bytes have been read from ssh -W.
-                            // Drain stdout to EOF before reaping the child.
-                            let copy = async {
-                                let upload = async {
-                                    tokio::io::copy(&mut reader, &mut stdin).await?;
-                                    stdin.shutdown().await
-                                };
-                                let download = tokio::io::copy(&mut stdout, &mut writer);
-                                tokio::pin!(download);
-                                tokio::select! {
-                                    result = &mut download => result,
-                                    result = upload => {
-                                        result?;
-                                        download.await
-                                    }
-                                }
-                            };
-                            tokio::pin!(copy);
-                            tokio::select! {
-                                _ = closing.changed() => {
-                                    let _ = child.kill().await;
-                                },
-                                _ = retiring.changed() => {
-                                    let _ = child.kill().await;
-                                },
-                                status = child.wait() => {
-                                    // ssh -W can exit with the last HTTP response
-                                    // still buffered in stdout. Finish the same copy
-                                    // before closing the local end of the tunnel.
-                                    let _ = tokio::time::timeout(Duration::from_secs(3), &mut copy).await;
-                                    if !matches!(status,Ok(status) if status.success()) {
-                                        let _ = failed.send(());
-                                    }
-                                },
-                                result = &mut copy => {
-                                    if result.is_err() {
-                                        let _ = child.kill().await;
-                                    } else {
-                                        match tokio::time::timeout(Duration::from_secs(3),child.wait()).await {
-                                            Ok(Ok(status)) if status.success()=>{},
-                                            Err(_)=>{let _=child.kill().await;},
-                                            _=>{let _=failed.send(());}
-                                        }
-                                    }
-                                }
-                            }
-                        });
-                    }
-                    Ok(_) => break,
-                    Err(_) => break,
-                }
-            }
-        }
-        retired.send_replace(true);
-        let _ = forwards.send(ForwardMsg::Release { remote, local }).await;
-    });
 }

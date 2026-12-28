@@ -20,7 +20,6 @@ fn run() -> Run {
 
 #[tokio::test]
 async fn interrupt_rejects_negative_and_cross_conversation_receipts() {
-    use crate::remote::harness::Harness;
     for (ok, conversation) in [(false, "chat"), (true, "other")] {
         let (server, boat) = fixture().await;
         Mock::given(method("POST"))

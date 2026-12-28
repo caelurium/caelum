@@ -11,13 +11,12 @@ pub(super) fn append(
         return;
     };
     let streaming = data.get("is_streaming").and_then(Value::as_bool) == Some(true);
-    let key = event.map(|id| format!("{}:response:{id}", run.id));
     let bounded =
         |s: &str| s[..s.floor_char_boundary(s.len().min(Thread::MAX_MESSAGE_BYTES))].to_owned();
     if let Some(s) = content.as_str() {
         if !s.is_empty() {
             lines.push(Line {
-                key,
+                key: event.map(|id| format!("{}:response:{id}", run.id)),
                 partial: streaming,
                 ..Line::new(run.provider.into(), bounded(s))
             });

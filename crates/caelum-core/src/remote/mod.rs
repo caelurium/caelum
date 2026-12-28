@@ -9,6 +9,7 @@ mod lifetime;
 mod models;
 pub mod native;
 mod runtime;
+mod shell;
 mod ssh;
 mod stats;
 mod tools;
@@ -83,7 +84,11 @@ pub struct Machine {
 
 impl Machine {
     pub fn is_ready(&self) -> bool {
-        matches!(self.state.as_str(), "idle" | "ready" | "running")
+        Self::ready_state(&self.state)
+    }
+
+    fn ready_state(state: &str) -> bool {
+        matches!(state, "idle" | "ready" | "running")
     }
 }
 
@@ -92,18 +97,6 @@ pub struct Inventory {
     pub account: String,
     pub account_label: Option<String>,
     pub machines: Vec<Machine>,
-}
-
-trait Machines {
-    async fn inventory(&self) -> Result<Inventory, String>;
-    async fn create(&self, source: &Source, plan: &Plan) -> Result<Machine, String>;
-    async fn power(&self, machine: &MachineId, resume: bool) -> Result<Machine, String>;
-    async fn prepare(
-        &self,
-        target: &Target,
-        base: &str,
-        branch: Option<&str>,
-    ) -> Result<Outcome, String>;
 }
 
 #[derive(Clone, Debug)]

@@ -1,8 +1,5 @@
 use super::{agent_target, fixture};
-use crate::{
-    remote::VmProvider,
-    remote::{harness::Harness, Run, RunStatus, Speaker, Thread, ToolState, TurnEnd},
-};
+use crate::remote::{Run, RunStatus, Speaker, Thread, ToolState, TurnEnd, VmProvider};
 use serde_json::json;
 use wiremock::{
     matchers::{path, query_param},

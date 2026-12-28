@@ -1,21 +1,25 @@
-use super::harness::Harness;
 use super::{
     boat::{api, Boat},
-    credentials, Credential, Host, Inventory, MachineId, Machines, Operation, Outcome,
+    credentials, Credential, Host, Inventory, MachineId, Operation, Outcome, Plan, Source,
 };
-use std::{sync::OnceLock, time::Duration};
+use std::{
+    sync::{Arc, OnceLock},
+    time::Duration,
+};
 use tokio::{
     runtime::{Builder, Runtime},
     sync::{mpsc, oneshot},
 };
 
+type Reply<T> = oneshot::Sender<Result<T, String>>;
+
 enum ConnectionMsg {
-    Connected(oneshot::Sender<Result<Boat, String>>),
+    Connected(Reply<Arc<Boat>>),
     Connect {
         key: Credential,
-        reply: oneshot::Sender<Result<Inventory, String>>,
+        reply: Reply<Inventory>,
     },
-    Disconnect(oneshot::Sender<Result<(), String>>),
+    Disconnect(Reply<()>),
 }
 
 struct BackendRuntime {
@@ -104,7 +108,8 @@ impl Backend {
             let timeout = match op {
                 Operation::Connect(None) => 300,
                 Operation::Prepare(target, _, branch) => {
-                    (if branch.is_some() { 390 } else { 90 }) + (if target.opencode_runner { 240 } else { 0 })
+                    (if branch.is_some() { 390 } else { 90 })
+                        + (if target.opencode_runner { 240 } else { 0 })
                 }
                 Operation::MatchCheckout(_, target, _) if target.opencode_runner => 330,
                 _ => 90,
@@ -112,16 +117,21 @@ impl Backend {
             tokio::select! {
                 biased;
                 _ = closed.wait_for(|v| *v) => Err("Remote connection closed".into()),
-                result = tokio::time::timeout(Duration::from_secs(timeout), self.perform(&backend.connection, op)) =>
+                result = tokio::time::timeout(Duration::from_secs(timeout), backend.perform(op)) =>
                     result.map_err(|_| "Boat did not respond in time".to_owned())?,
             }
         })
     }
+}
 
-    async fn connected(connection: &mpsc::Sender<ConnectionMsg>) -> Result<Boat, String> {
+impl BackendRuntime {
+    async fn request<T>(
+        &self,
+        message: impl FnOnce(Reply<T>) -> ConnectionMsg,
+    ) -> Result<T, String> {
         let (reply, result) = oneshot::channel();
-        connection
-            .send(ConnectionMsg::Connected(reply))
+        self.connection
+            .send(message(reply))
             .await
             .map_err(|_| "Remote connection closed".to_owned())?;
         result
@@ -129,13 +139,21 @@ impl Backend {
             .map_err(|_| "Remote connection closed".to_owned())?
     }
 
-    async fn perform(
-        &self,
-        connection: &mpsc::Sender<ConnectionMsg>,
-        op: &Operation,
-    ) -> Result<Outcome, String> {
+    async fn perform(&self, op: &Operation) -> Result<Outcome, String> {
+        let connected = || self.request(ConnectionMsg::Connected);
         match op {
-            Operation::Templates(target) => Self::connected(connection)
+            Operation::Connect(key) => credentials::authorize(key, async |key| {
+                self.request(|reply| ConnectionMsg::Connect { key, reply })
+                    .await
+            })
+            .await
+            .map(Outcome::Inventory),
+            Operation::Disconnect => self
+                .request(ConnectionMsg::Disconnect)
+                .await
+                .map(|()| Outcome::Disconnected),
+            Operation::Inventory => connected().await?.inventory().await.map(Outcome::Inventory),
+            Operation::Templates(target) => connected()
                 .await?
                 .templates(target)
                 .await
@@ -146,7 +164,7 @@ impl Backend {
                 .map(Outcome::Models)
                 .map_err(api),
             Operation::Delete(key) => {
-                let confirmed = Self::connected(connection).await?.delete(key).await?;
+                let confirmed = connected().await?.delete(key).await?;
                 if let Outcome::Deleted(id) = &confirmed {
                     if let Err(e) =
                         super::native::retire(&crate::application::Store::default_path(), id)
@@ -156,48 +174,39 @@ impl Backend {
                 }
                 Ok(confirmed)
             }
-            Operation::Stats(key) => Self::connected(connection)
-                .await?
-                .stats(key)
-                .await
-                .map(Outcome::Stats),
-            Operation::Git(target, action) => Self::connected(connection)
+            Operation::Stats(key) => connected().await?.stats(key).await.map(Outcome::Stats),
+            Operation::Git(target, action) => connected()
                 .await?
                 .git(target, action)
                 .await
                 .map(Outcome::Review),
-            Operation::Prompt(target, prompt) => match Self::connected(connection).await {
+            Operation::Prompt(target, prompt) => match connected().await {
                 Ok(boat) => boat.send(target, prompt).await,
                 Err(error) => Ok(Outcome::Rejected(error)),
             },
-            Operation::Follow(target, run, cursor) => Self::connected(connection)
+            Operation::Follow(target, run, cursor) => connected()
                 .await?
                 .follow(target, run, cursor.as_deref())
                 .await
                 .map(Outcome::Page),
-            Operation::InspectTool(key, source) => Self::connected(connection)
+            Operation::InspectTool(key, source) => connected()
                 .await?
                 .tool_output(key, source)
                 .await
                 .map(Outcome::ToolOutput),
-            Operation::Interrupt(target, run) => Self::connected(connection)
+            Operation::Interrupt(target, run) => connected()
                 .await?
                 .interrupt(target, run)
                 .await
                 .map(|_| Outcome::Interrupted),
-            Operation::Recover(target, provider, conv, prompt) => Self::connected(connection)
+            Operation::Recover(target, provider, conv, prompt) => connected()
                 .await?
                 .recover(target, *provider, conv.as_deref(), prompt)
                 .await
                 .map(Outcome::Accepted),
-            Operation::Discover(project) => Self::connected(connection)
+            Operation::Discover(project) | Operation::DiscoverHandoff(project) => connected()
                 .await?
-                .discover(project, false)
-                .await
-                .map(Outcome::Source),
-            Operation::DiscoverHandoff(project) => Self::connected(connection)
-                .await?
-                .discover(project, true)
+                .discover(project, matches!(op, Operation::DiscoverHandoff(_)))
                 .await
                 .map(Outcome::Source),
             Operation::MatchCheckout(project, target, publication) => {
@@ -210,74 +219,52 @@ impl Backend {
                 }
                 let (base, boat) = tokio::try_join!(
                     git.destination_base(project, publication.as_ref()),
-                    Self::connected(connection)
+                    connected()
                 )?;
                 let mut target = target.clone();
-                target.required_base = Some(base.clone());
-                boat.prepare(&target, &base.branch, None).await
+                let branch = base.branch.clone();
+                target.required_base = Some(base);
+                boat.prepare(&target, &branch, None).await
             }
-            Operation::Lifetime(key, lifetime) => Self::connected(connection)
+            Operation::Lifetime(key, lifetime) => connected()
                 .await?
                 .lifetime(key, *lifetime)
                 .await
                 .map(Outcome::Lifetime),
             Operation::Create(source, plan) => {
-                let boat = Self::connected(connection).await?;
-                if boat.account != source.account {
-                    return Err("Connect the Boat account selected for this checkout".into());
-                }
-                if source.publish.is_some()
-                    && (source.base != plan.branch || uuid::Uuid::parse_str(&plan.token).is_err())
-                {
-                    return Err("Invalid branch publication plan. Reopen VM setup.".into());
-                }
-                if source.published_tip.is_some() || source.publish.is_some() {
-                    crate::git::GitClient::new()
-                        .ensure_vm_branch(source, &plan.token, crate::github::create_vm_branch)
-                        .await?;
-                }
-                boat.create(source, plan).await.map(Outcome::Machine)
+                connected().await?.publish_and_create(source, plan).await
             }
             Operation::Prepare(target, base, branch) => {
-                Self::connected(connection)
+                connected()
                     .await?
                     .prepare(target, base, branch.as_deref())
                     .await
             }
-            Operation::Power(key, resume) => Self::connected(connection)
+            Operation::Power(key, resume) => connected()
                 .await?
                 .power(key, *resume)
                 .await
                 .map(Outcome::Machine),
-            Operation::Connect(key) => credentials::authorize(key, async |key| {
-                let (reply, result) = oneshot::channel();
-                connection
-                    .send(ConnectionMsg::Connect { key, reply })
-                    .await
-                    .map_err(|_| "Remote connection closed".to_owned())?;
-                result
-                    .await
-                    .map_err(|_| "Remote connection closed".to_owned())?
-            })
-            .await
-            .map(Outcome::Inventory),
-            Operation::Inventory => Self::connected(connection)
-                .await?
-                .inventory()
-                .await
-                .map(Outcome::Inventory),
-            Operation::Disconnect => {
-                let (reply, result) = oneshot::channel();
-                connection
-                    .send(ConnectionMsg::Disconnect(reply))
-                    .await
-                    .map_err(|_| "Remote connection closed".to_owned())?;
-                result
-                    .await
-                    .map_err(|_| "Remote connection closed".to_owned())??;
-                Ok(Outcome::Disconnected)
-            }
         }
+    }
+}
+
+impl Boat {
+    async fn publish_and_create(&self, source: &Source, plan: &Plan) -> Result<Outcome, String> {
+        if self.account != source.account {
+            return Err("Connect the Boat account selected for this checkout".into());
+        }
+        if source.publish.is_some()
+            && (source.base != plan.branch || uuid::Uuid::parse_str(&plan.token).is_err())
+        {
+            return Err("Invalid branch publication plan. Reopen VM setup.".into());
+        }
+        if source.published_tip.is_some() || source.publish.is_some() {
+            crate::git::GitClient::new()
+                .ensure_vm_branch(source, &plan.token, crate::github::create_vm_branch)
+                .await?;
+        }
+        self.create(source, plan).await.map(Outcome::Machine)
     }
 }
 

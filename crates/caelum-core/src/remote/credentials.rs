@@ -1,9 +1,10 @@
 mod oauth;
 use super::{
     boat::{api, Boat},
-    Credential, Machines,
+    Credential,
 };
 use boat_sdk::Client;
+use std::sync::Arc;
 use tokio::sync::Mutex;
 
 const SERVICE: &str = "dev.caelum.desktop.boat";
@@ -21,7 +22,7 @@ async fn read() -> Result<Credential, String> {
 }
 
 pub(super) struct Session {
-    pub boat: Boat,
+    pub boat: Arc<Boat>,
     pub expires: u64,
 }
 
@@ -37,7 +38,7 @@ async fn authenticate(key: &Credential) -> Result<Session, String> {
         None => (Client::new(key.0.trim()), u64::MAX),
     };
     Ok(Session {
-        boat: Boat::authenticate(client.map_err(api)?).await?,
+        boat: Arc::new(Boat::authenticate(client.map_err(api)?).await?),
         expires,
     })
 }

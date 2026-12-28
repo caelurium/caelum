@@ -1,8 +1,7 @@
 use super::{default_prompt, environment, fixture, sandbox};
 use crate::remote::VmProvider;
 use crate::remote::{
-    harness::Harness, GitAction, Host, MachineId, Machines, Outcome, Plan, PublishedBase, Size,
-    Source, Target,
+    GitAction, Host, MachineId, Outcome, Plan, PublishedBase, Size, Source, Target,
 };
 use serde_json::{json, Value};
 use std::{fs, path::Path, process::Command};

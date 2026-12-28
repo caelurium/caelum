@@ -1,11 +1,16 @@
 use super::Access;
-use crate::{files, git, remote::boat::checkout_quote as quote};
+use crate::{
+    files, git,
+    remote::shell::{quote, quote_args},
+};
 use caelum_protocol::{
     GitFileDiff, GitRepositoryStatus, ProjectSearchMatch, ProjectSearchMode, ProjectSearchResults,
 };
+use std::{cmp::Reverse, collections::BinaryHeap};
 
 const CONTENT_SEARCH: &str = r#"import json,os,subprocess,sys
 root,query=sys.argv[1:]
+needle=query.casefold()
 env=os.environ.copy()
 env["GIT_TERMINAL_PROMPT"]="0"
 command=["git","-C",root,"--literal-pathspecs","grep","--untracked","--exclude-standard","-n","-z","-I","-i","-F","-e",query,"--","."]
@@ -30,7 +35,6 @@ while True:
     number=fields[1].decode("ascii","ignore")
     line=fields[2].decode("utf-8","replace")
     folded=line.casefold()
-    needle=query.casefold()
     found=folded.find(needle)
     if found<0:
         continue
@@ -61,11 +65,70 @@ process.communicate()
 print(json.dumps({"matches":matches,"truncated":truncated},ensure_ascii=True))
 "#;
 
+fn file_matches(data: &[u8], query: &str) -> ProjectSearchResults {
+    const LIMIT: usize = 200;
+    let query = query.trim();
+    let mut ranked = BinaryHeap::new();
+    let mut truncated = false;
+    for path in data.split(|b| *b == 0).filter(|p| !p.is_empty()) {
+        let Ok(path) = std::str::from_utf8(path) else {
+            continue;
+        };
+        let Some(score) = files::path_score(path, query) else {
+            continue;
+        };
+        // The worst result is at the top: lowest score, then largest path.
+        let candidate = (Reverse(score), path);
+        if ranked.len() < LIMIT {
+            ranked.push(candidate);
+        } else {
+            truncated = true;
+            let mut worst = ranked.peek_mut().expect("full result set");
+            if candidate < *worst {
+                *worst = candidate;
+            }
+        }
+    }
+    let matches = ranked
+        .into_sorted_vec()
+        .into_iter()
+        .map(|(_, path)| ProjectSearchMatch {
+            path: path.into(),
+            line: None,
+            column: None,
+            preview: None,
+        })
+        .collect();
+    ProjectSearchResults {
+        matches,
+        truncated,
+        skipped: 0,
+    }
+}
+
 impl Access {
     async fn git(&self, args: &[&str], codes: &[i32]) -> Result<Vec<u8>, String> {
+        self.git_output(args, codes, false).await
+    }
+
+    async fn git_output(
+        &self,
+        args: &[&str],
+        codes: &[i32],
+        include_branch: bool,
+    ) -> Result<Vec<u8>, String> {
         let root = quote(&self.root);
-        let args = args.iter().map(|a| quote(a)).collect::<Vec<_>>().join(" ");
-        let script=format!("test \"$(git -C {root} rev-parse --show-toplevel)\" = {root} && GIT_TERMINAL_PROMPT=0 GIT_OPTIONAL_LOCKS=0 LC_ALL=C.UTF-8 git -C {root} --literal-pathspecs {args}");
+        let args = quote_args(args.iter().copied());
+        let branch = if include_branch {
+            format!(
+                "branch=$(git -C {root} branch --show-current) && printf '%s\\n' \"$branch\" && "
+            )
+        } else {
+            String::new()
+        };
+        let script = format!(
+            "test \"$(git -C {root} rev-parse --show-toplevel)\" = {root} && {branch}GIT_TERMINAL_PROMPT=0 GIT_OPTIONAL_LOCKS=0 LC_ALL=C.UTF-8 git -C {root} --literal-pathspecs {args}"
+        );
         self.run(&script, 8 * 1024 * 1024, codes).await
     }
     pub(crate) async fn branch_context(&self) -> Result<git::GitBranchContext, String> {
@@ -77,16 +140,9 @@ impl Access {
         })
     }
     pub(super) async fn status(&self) -> Result<GitRepositoryStatus, String> {
-        let root = quote(&self.root);
-        let args = git::PORCELAIN_STATUS_ARGS
-            .iter()
-            .map(|argument| quote(argument))
-            .collect::<Vec<_>>()
-            .join(" ");
-        let script = format!(
-            "test \"$(git -C {root} rev-parse --show-toplevel)\" = {root} && branch=$(git -C {root} branch --show-current) && printf '%s\\n' \"$branch\" && GIT_TERMINAL_PROMPT=0 GIT_OPTIONAL_LOCKS=0 LC_ALL=C.UTF-8 git -C {root} --literal-pathspecs {args}"
-        );
-        let data = self.run(&script, 8 * 1024 * 1024, &[0]).await?;
+        let data = self
+            .git_output(git::PORCELAIN_STATUS_ARGS, &[0], true)
+            .await?;
         let delimiter = data
             .iter()
             .position(|byte| *byte == b'\n')
@@ -105,7 +161,8 @@ impl Access {
     }
     pub(super) async fn diff(&self, path: &str) -> Result<GitFileDiff, String> {
         files::validate_relative_path(path).map_err(|e| e.to_string())?;
-        let mut args = git::PORCELAIN_STATUS_ARGS.to_vec();
+        let mut args = Vec::with_capacity(git::PORCELAIN_STATUS_ARGS.len() + 2);
+        args.extend_from_slice(git::PORCELAIN_STATUS_ARGS);
         args.extend_from_slice(&["--", path]);
         let changes =
             git::parse_status(&self.git(&args, &[0]).await?).map_err(|e| e.to_string())?;
@@ -114,13 +171,14 @@ impl Access {
             .find(|f| f.path == path)
             .ok_or("Not a changed file on the VM.")?;
         let read = async |extra: &[&str], paths: &[&str], codes: &[i32]| {
-            let mut args = vec!["diff", "--no-ext-diff", "--no-textconv", "--color=never"];
+            let mut args = Vec::with_capacity(5 + extra.len() + paths.len());
+            args.extend_from_slice(&["diff", "--no-ext-diff", "--no-textconv", "--color=never"]);
             args.extend_from_slice(extra);
             args.push("--");
             args.extend_from_slice(paths);
             self.git(&args, codes)
                 .await
-                .map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
+                .map(String::from_utf8_lossy_owned)
         };
         let target = [path];
         let untracked_paths = ["/dev/null", path];
@@ -171,24 +229,7 @@ impl Access {
                         &[0],
                     )
                     .await?;
-                let mut ranked: Vec<_> = data
-                    .split(|b| *b == 0)
-                    .filter(|p| !p.is_empty())
-                    .filter_map(|p| std::str::from_utf8(p).ok())
-                    .filter_map(|p| files::path_score(p, query.trim()).map(|s| (s, p)))
-                    .collect();
-                ranked.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(b.1)));
-                result.truncated = ranked.len() > 200;
-                result.matches = ranked
-                    .into_iter()
-                    .take(200)
-                    .map(|(_, p)| ProjectSearchMatch {
-                        path: p.into(),
-                        line: None,
-                        column: None,
-                        preview: None,
-                    })
-                    .collect();
+                return Ok(file_matches(&data, query));
             }
             ProjectSearchMode::Content if !query.trim().is_empty() => {
                 let root = quote(&self.root);
@@ -217,5 +258,26 @@ impl Access {
             _ => {}
         }
         Ok(result)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn file_search_keeps_late_better_matches_and_breaks_ties_by_path() {
+        let mut data = b"\0\xff\0unrelated\0".to_vec();
+        for n in (0..200).rev() {
+            data.extend_from_slice(format!("src/{n:03}/note.rs\0").as_bytes());
+        }
+        assert!(!file_matches(&data, "note").truncated);
+        data.extend_from_slice(b"note\0");
+        let result = file_matches(&data, " note ");
+        assert!(result.truncated);
+        assert_eq!(result.matches.len(), 200);
+        assert_eq!(result.matches[0].path, "note");
+        assert_eq!(result.matches[1].path, "src/000/note.rs");
+        assert_eq!(result.matches[199].path, "src/198/note.rs");
     }
 }

@@ -3,13 +3,9 @@ use super::{credentials, exec::capped_output, request::SshRequest, start_master,
 use crate::remote::native::runner::VERSION;
 use crate::{
     application::{Provider, Scope, Workspace},
-    remote::{
-        boat::{checkout_quote as quote, Boat},
-        native::checkout_id,
-        MachineId, SshMachine,
-    },
+    remote::{boat::Boat, native::checkout_id, shell::quote, MachineId, SshMachine},
 };
-use std::{process::Stdio, time::Duration};
+use std::{process::Stdio, sync::Arc, time::Duration};
 use tokio::{process::Command, time::timeout};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -159,7 +155,7 @@ impl Target {
                 machine.validate().map_err(|_| Outcome::Unavailable)?;
                 start_master(Login::Personal(machine), "")
                     .await
-                    .map(Connection::Ssh)
+                    .map(|tunnel| Connection::Ssh(Box::new(tunnel)))
                     .map_err(|_| Outcome::Unavailable)
             }
             Destination::Boat(key) => {
@@ -278,8 +274,8 @@ fn outcome(result: Result<String, Outcome>) -> Outcome {
 
 enum Connection {
     Local,
-    Ssh(Tunnel),
-    Boat(Boat, String),
+    Ssh(Box<Tunnel>),
+    Boat(Arc<Boat>, String),
 }
 
 impl Connection {

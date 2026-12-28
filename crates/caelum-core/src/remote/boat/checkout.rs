@@ -1,6 +1,7 @@
 use super::{setup_error::Step, worktree::Worktree, Boat};
 use crate::remote::{
-    checkout::repo_name, valid_branch, Machine, MachineId, Outcome, Plan, Size, Source, Target,
+    checkout::repo_name, native, shell::quote, valid_branch, Machine, MachineId, Outcome, Plan,
+    Size, Source, Target,
 };
 use boat_sdk::{
     environments::models::*,
@@ -35,10 +36,6 @@ fn workspace_environment(e: &SandboxEnvironment) -> bool {
         && !e.pass_sandbox_credentials
         && e.pass_agents_credentials
         && e.selected_repositories.as_ref().is_some_and(Vec::is_empty)
-}
-
-pub(in crate::remote) fn quote(s: &str) -> String {
-    format!("'{}'", s.replace('\'', "'\\''"))
 }
 
 // Boat may have already cloned this branch, even at a newer published commit.
@@ -76,15 +73,11 @@ impl Boat {
         let repository = git.github_origin(project)?;
         let (published_result, environments_result) =
             tokio::join!(git.vm_base(project), self.client.environments(None),);
-        let (published, publish) = match published_result {
-            Ok((base, publish)) => (Some(base), publish),
+        let (branch, published_tip, publish) = match published_result {
+            Ok((base, publish)) => (base.branch, Some(base.tip), publish),
             Err(error) if handoff => return Err(error),
-            Err(_) => (None, None),
+            Err(_) => (git.checkout_branch(project).unwrap_or_default(), None, None),
         };
-        let branch = published
-            .as_ref()
-            .map(|base| base.branch.clone())
-            .unwrap_or_else(|| git.checkout_branch(project).unwrap_or_default());
         let environments = environments_result
             .map_err(|e| Step::ListEnvironments.error(e))?
             .environments;
@@ -106,7 +99,7 @@ impl Boat {
             repository,
             base: branch,
             publish,
-            published_tip: published.map(|base| base.tip),
+            published_tip,
             environment,
         })
     }
@@ -229,7 +222,7 @@ impl Boat {
             })
     }
 
-    pub(super) async fn create_checkout(
+    pub(in crate::remote) async fn create(
         &self,
         source: &Source,
         plan: &Plan,
@@ -288,7 +281,7 @@ impl Boat {
         Ok(sandbox)
     }
 
-    pub(super) async fn prepare_checkout(
+    pub(in crate::remote) async fn prepare(
         &self,
         target: &Target,
         base: &str,
@@ -309,7 +302,7 @@ impl Boat {
         {
             return Ok(Outcome::Waiting(self.machine(sandbox)));
         }
-        if !matches!(sandbox.state.as_str(), "idle" | "ready" | "running") {
+        if !Machine::ready_state(&sandbox.state) {
             return Err(format!("Unsupported Boat machine state: {}", sandbox.state));
         }
         if sandbox.setup_status.as_deref() == Some("failed") {
@@ -335,9 +328,7 @@ impl Boat {
         if branch.is_some_and(|b| !valid_branch(b)) {
             return Err("Invalid checkout branch".into());
         }
-        let worktree = self
-            .worktree(target, branch.map(|_| (target.repository.as_str(), base)))
-            .await?;
+        let worktree = self.worktree(target, branch.map(|_| base)).await?;
         if let Some(branch) = branch.filter(|_| !workspace) {
             worktree.open_planned_branch(target, base, branch).await?;
         }
@@ -357,8 +348,20 @@ impl Boat {
         if branch.is_some_and(|expected| expected != current) {
             return Err("The VM changed branches during setup. Refresh the checkout.".into());
         }
+        let machine = self.machine(sandbox);
+        if target.opencode_runner {
+            native::prepare_runner(
+                self,
+                native::NativeTarget {
+                    machine: machine.key.clone(),
+                    repository: target.repository.clone(),
+                    checkout_root: worktree.root.clone(),
+                },
+            )
+            .await?;
+        }
         Ok(Outcome::Prepared {
-            machine: self.machine(sandbox),
+            machine,
             branch: current.into(),
             root: worktree.root,
         })
@@ -376,7 +379,7 @@ impl Worktree<'_> {
             return Err("Invalid checkout branch".into());
         }
         let start = match &target.required_base {
-            Some(p) if p.branch == base && p.valid() => quote(&p.tip),
+            Some(p) if p.branch == base && p.valid() => quote(&p.tip).to_string(),
             None if branch != base => "FETCH_HEAD".into(),
             _ => return Err("The checkout plan does not match the session branch.".into()),
         };

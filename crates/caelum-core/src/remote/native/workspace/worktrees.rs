@@ -3,7 +3,10 @@
 use super::Access;
 use crate::{
     application::TaskReply,
-    remote::{boat::checkout_quote as quote, valid_root},
+    remote::{
+        shell::{quote, quote_args},
+        valid_root,
+    },
 };
 use caelum_protocol::{GitWorktrees, ProjectInfo};
 use std::collections::BTreeMap;
@@ -49,11 +52,7 @@ printf verified"#,
         if args.iter().any(|arg| arg.contains('\0')) {
             return Err("Invalid Git branch.".into());
         }
-        let args = args
-            .iter()
-            .map(|arg| quote(arg))
-            .collect::<Vec<_>>()
-            .join(" ");
+        let args = quote_args(args.iter().copied());
         let script = format!(
             "set -- {} {args}\n{}\n{}",
             quote(&self.root),

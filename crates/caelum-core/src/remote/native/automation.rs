@@ -2,17 +2,16 @@
 //! keeps the authenticated master and its runtime alive until cleanup.
 
 use super::{ssh, Access, NativeTarget};
-use crate::remote::boat::checkout_quote as quote;
+use crate::remote::shell::quote;
 use base64::{engine::general_purpose::STANDARD, Engine};
 use std::{
     fs,
     io::Write,
     path::{Path, PathBuf},
-    process::Stdio,
     sync::Arc,
     time::Duration,
 };
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::io::AsyncReadExt;
 
 const MAX_TRANSCRIPT_BYTES: usize = 1024 * 1024;
 
@@ -23,7 +22,7 @@ pub(crate) struct Output {
 }
 
 pub(crate) struct AutomationSession {
-    tunnel: ssh::Tunnel,
+    _tunnel: ssh::Tunnel,
     pub access: Arc<Access>,
     runtime: tokio::runtime::Runtime,
     transcript: Option<PathBuf>,
@@ -44,7 +43,7 @@ impl AutomationSession {
             .map_err(|error| format!("Open automation VM: {error}"))?;
         let access = tunnel.access.clone();
         Ok(Self {
-            tunnel,
+            _tunnel: tunnel,
             access,
             runtime,
             transcript: transcript.map(Path::to_path_buf),
@@ -146,16 +145,8 @@ async fn run(
     if !access.live.load(std::sync::atomic::Ordering::Acquire) {
         return Err("The automation VM connection closed.".into());
     }
-    let mut command = access.channel(&[]);
-    command
-        .arg(format!("sh -c {} caelum-vm", quote(script)))
-        .stdin(if input.is_some() {
-            Stdio::piped()
-        } else {
-            Stdio::null()
-        });
-    let mut child = command
-        .spawn()
+    let mut child = access
+        .spawn_script(script, input.is_some())
         .map_err(|error| format!("Start automation VM command: {error}"))?;
     let stdout = child
         .stdout
@@ -165,37 +156,37 @@ async fn run(
         .stderr
         .take()
         .ok_or("Automation VM stderr unavailable.")?;
+    let collect = async {
+        let ((), stdout, stderr) = tokio::try_join!(
+            ssh::exec::send_input(child.stdin.take(), input),
+            ssh::exec::read_capped(
+                stdout,
+                limit,
+                "Automation VM output exceeded the safety limit."
+            ),
+            read_stderr(stderr),
+        )?;
+        let status = child.wait().await?;
+        Ok::<_, std::io::Error>(Output {
+            code: status.code().unwrap_or(-1),
+            stdout,
+            stderr,
+        })
+    };
     let result = tokio::select! {
         _ = async {
             while !crate::automations::cancellation::requested(){
                 tokio::time::sleep(Duration::from_millis(100)).await;
             }
         } => None,
-        result = tokio::time::timeout(timeout, async {
-        let mut stdin = child.stdin.take();
-        let send = async move {
-            if let (Some(pipe), Some(bytes)) = (&mut stdin, input) {
-                pipe.write_all(bytes).await?;
-            }
-            Ok::<_, std::io::Error>(())
-        };
-        let read_stdout = read_limited(stdout, limit, true);
-        let read_stderr = read_limited(stderr, 64 * 1024, false);
-        let ((), stdout, stderr) = tokio::try_join!(send, read_stdout, read_stderr)?;
-        let status = child.wait().await?;
-        Ok::<_, std::io::Error>((status.code().unwrap_or(-1), stdout, stderr))
-    }) => Some(result),
+        result = tokio::time::timeout(timeout, collect) => Some(result),
     };
     let Some(result) = result else {
         let _ = child.kill().await;
         return Err("Automation cancelled.".into());
     };
     match result {
-        Ok(Ok((code, stdout, stderr))) => Ok(Output {
-            code,
-            stdout,
-            stderr,
-        }),
+        Ok(Ok(output)) => Ok(output),
         Ok(Err(error)) => {
             let _ = child.kill().await;
             Err(format!("Automation VM command failed: {error}"))
@@ -207,26 +198,13 @@ async fn run(
     }
 }
 
-async fn read_limited(
-    mut stream: impl tokio::io::AsyncRead + Unpin,
-    limit: usize,
-    required: bool,
-) -> std::io::Result<Vec<u8>> {
+async fn read_stderr(mut stream: impl tokio::io::AsyncRead + Unpin) -> std::io::Result<Vec<u8>> {
     let mut bytes = Vec::new();
     let mut chunk = [0; 8192];
     loop {
         let read = stream.read(&mut chunk).await?;
-        if read == 0 {
+        if read == 0 || bytes.len() + read > 64 * 1024 {
             break;
-        }
-        if bytes.len() + read > limit {
-            return if required {
-                Err(std::io::Error::other(
-                    "Automation VM output exceeded the safety limit.",
-                ))
-            } else {
-                Ok(bytes)
-            };
         }
         bytes.extend_from_slice(&chunk[..read]);
     }
@@ -272,7 +250,6 @@ fn append_bounded(path: &Path, bytes: &[u8], limit: usize) -> std::io::Result<()
 }
 
 pub(crate) fn delete_environment(name: &str) -> Result<(), String> {
-    let name = name.to_owned();
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
@@ -318,13 +295,6 @@ pub(crate) fn diagnostic(stderr: &[u8]) -> String {
         format!("{}…", &text[..text.floor_char_boundary(2_048)])
     } else {
         text
-    }
-}
-
-impl Drop for AutomationSession {
-    fn drop(&mut self) {
-        self.access.close();
-        let _ = &self.tunnel;
     }
 }
 

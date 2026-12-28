@@ -1,21 +1,24 @@
 use super::Boat;
-use crate::remote::{Activity, MachineId, Process, Sample};
+use crate::remote::{Activity, Machine, MachineId, Process, Sample};
 
 impl Boat {
     pub(in crate::remote) async fn stats(&self, key: &MachineId) -> Result<Sample, String> {
         let sandbox = self.inspect(key).await?;
-        let activity = if sandbox.monitoring == Some(false)
-            || !matches!(sandbox.state.as_str(), "ready" | "running" | "idle")
+        let activity = if sandbox.monitoring == Some(false) || !Machine::ready_state(&sandbox.state)
         {
             Activity::Unavailable
         } else if let Ok(list) = self.client.processes(&key.id).await {
             let busiest = list
                 .processes
-                .into_iter()
+                .iter()
                 .filter_map(|p| {
                     let cpu = p.cpu_percent.filter(|n| n.is_finite() && *n >= 0.)?;
                     // Keep only the executable label; command-line arguments can carry tokens.
                     let name = p.command.split_whitespace().next()?.rsplit('/').next()?;
+                    Some((cpu, name, p.memory_mb))
+                })
+                .max_by(|a, b| a.0.total_cmp(&b.0))
+                .map(|(cpu, name, memory)| {
                     let name = if name.len() <= 64
                         && name
                             .bytes()
@@ -25,13 +28,12 @@ impl Boat {
                     } else {
                         "process"
                     };
-                    Some(Process {
+                    Process {
                         name: name.into(),
                         cpu_percent: cpu,
-                        memory_mb: p.memory_mb.filter(|n| n.is_finite() && *n >= 0.),
-                    })
-                })
-                .max_by(|a, b| a.cpu_percent.total_cmp(&b.cpu_percent));
+                        memory_mb: memory.filter(|n| n.is_finite() && *n >= 0.),
+                    }
+                });
             if list.live {
                 Activity::Live(busiest)
             } else {
