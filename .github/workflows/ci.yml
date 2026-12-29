@@ -28,8 +28,9 @@ jobs:
     runs-on: ubuntu-24.04
     outputs:
       docs: ${{ steps.filter.outputs.docs }}
-      macos: ${{ steps.filter.outputs.macos }}
-      package: ${{ steps.filter.outputs.package }}
+      native_desktop: ${{ steps.filter.outputs.native_desktop }}
+      macos_package: ${{ steps.filter.outputs.macos_package }}
+      linux_package: ${{ steps.filter.outputs.linux_package }}
       dev_bundle: ${{ steps.filter.outputs.dev_bundle }}
       previews: ${{ steps.filter.outputs.previews }}
     steps:
@@ -182,7 +183,7 @@ jobs:
   native-desktop:
     name: native-desktop-tests
     needs: changes
-    if: needs.changes.outputs.macos != 'false'
+    if: needs.changes.outputs.native_desktop != 'false'
     runs-on: macos-15
     steps:
       - uses: actions/checkout@v7
@@ -228,7 +229,7 @@ jobs:
   macos-app:
     name: desktop-bundle-build
     needs: changes
-    if: github.event_name != 'pull_request' || (needs.changes.outputs.package == 'true' && needs.changes.outputs.macos != 'false')
+    if: github.event_name != 'pull_request' || needs.changes.outputs.macos_package == 'true'
     runs-on: macos-15
     steps:
       - uses: actions/checkout@v7
@@ -282,7 +283,7 @@ jobs:
     with:
       revision: ${{ inputs.revision || github.sha }}
       release_tag: ${{ inputs.release_tag || '' }}
-      package: ${{ github.event_name != 'pull_request' || needs.changes.outputs.package == 'true' }}
+      package: ${{ github.event_name != 'pull_request' || needs.changes.outputs.linux_package == 'true' }}
   release-package:
     name: release-package
     needs: changes

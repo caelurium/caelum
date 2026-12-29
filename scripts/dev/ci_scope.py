@@ -22,11 +22,21 @@ LINUX_ONLY = {
     "scripts/release/smoke_linux_package.sh",
     "scripts/release/test_linux_appimage.py",
 }
+MACOS_PACKAGE_ONLY = {
+    "scripts/release/macos_libraries.sh",
+    "scripts/release/package_macos_app.sh",
+    "scripts/release/package_macos_assets.sh",
+    "scripts/release/smoke_macos_app.py",
+    "scripts/release/test_smoke_macos_app.py",
+    "scripts/release/test_verify_dmg.py",
+    "scripts/release/verify_dmg.py",
+}
 TOOLING_ONLY = {
     "Makefile", "nova.toml", "flake.nix", "flake.lock",
     ".github/workflows/codeql.yml", ".github/workflows/contribution.yml",
     ".github/workflows/labeler.yml",
 }
+PREVIEW_WORKFLOW = ".github/workflows/previews.yml"
 WORKSPACE_FIXTURE = "docs/design/workspace.json"  # Compiled into the desktop with include_str!
 
 # Always cover common entry points, then add interactions for the affected UI.
@@ -64,13 +74,16 @@ def scope(paths):
         not p.startswith("docs/") and p not in ("README.md", "AGENTS.md", ".github/PULL_REQUEST_TEMPLATE.md")
     )}
     inputs = sources - TOOLING_ONLY
+    shared = inputs - LINUX_ONLY - MACOS_PACKAGE_ONLY
     manifest = any(p.split("/")[-1] in ("Cargo.toml", "Cargo.lock", "rust-toolchain.toml", "build.rs")
-                   for p in inputs)
-    package = not paths or manifest or any(p == "LICENSE" or p.startswith(PACKAGE_INPUTS) for p in inputs)
+                   for p in shared)
+    both_packages = not paths or manifest or any(
+        p == "LICENSE" or p.startswith(PACKAGE_INPUTS) for p in shared - {PREVIEW_WORKFLOW}
+    )
     desktop = [p.removeprefix("apps/desktop/src/") for p in paths if p.startswith("apps/desktop/src/")]
-    preview = manifest or desktop or WORKSPACE_FIXTURE in inputs or any(p.startswith((
+    preview = manifest or desktop or WORKSPACE_FIXTURE in shared or any(p.startswith((
         "apps/desktop/assets/", "apps/desktop/preview/", "scripts/dev/ci_scope.py",
-        ".github/workflows/ci.yml",
+        ".github/workflows/ci.yml", PREVIEW_WORKFLOW,
     )) for p in paths)
     labels = set(SMOKE) if preview else set()
     for area, scenes in SCENES.items():
@@ -78,8 +91,9 @@ def scope(paths):
             labels.update(scenes)
     return {
         "docs": str(bool(paths) and not sources).lower(),
-        "macos": str(not paths or bool(inputs - LINUX_ONLY)).lower(),
-        "package": str(package).lower(),
+        "native_desktop": str(not paths or bool(shared)).lower(),
+        "macos_package": str(both_packages or bool(inputs & MACOS_PACKAGE_ONLY)).lower(),
+        "linux_package": str(both_packages or bool(inputs & LINUX_ONLY)).lower(),
         "dev_bundle": str("scripts/dev/macos_app.py" in paths).lower(),
         "previews": " ".join(sorted(labels)),
     }
