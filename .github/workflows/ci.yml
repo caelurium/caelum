@@ -148,7 +148,7 @@ jobs:
         name: configure-ci-profile
         # Recovery can check out an older tag without the CI profile.
         if: hashFiles('.cargo/ci.toml') != ''
-        run: cat .cargo/ci.toml >> "$CARGO_HOME/config.toml"
+        run: cat .cargo/ci.toml >> .cargo/config.toml
       - name: Install Spock for trace validation tests
         run: |
           bash scripts/dev/install_spock.sh "${{ runner.temp }}/spock-bin"

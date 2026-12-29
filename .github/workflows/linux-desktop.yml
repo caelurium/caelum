@@ -75,7 +75,7 @@ jobs:
       - &ci-profile
         name: configure-ci-profile
         if: hashFiles('.cargo/ci.toml') != ''
-        run: cat .cargo/ci.toml >> "$CARGO_HOME/config.toml"
+        run: cat .cargo/ci.toml >> .cargo/config.toml
       - name: Run Linux desktop interaction tests
         run: dbus-run-session -- cargo test --locked --timings -p caelum-desktop -- --test-threads=4
       - name: Upload Cargo build timings
