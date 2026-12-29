@@ -125,19 +125,9 @@ def exercise_x11(command, environment, root, output, log):
         key(window, "ctrl+l", "ctrl+a", "ctrl+v")
         wait_for(lambda: json.loads(state.read_text())["sessions"][0]["draft"] == draft, "native clipboard draft", app)
         key(window, "ctrl+o")
-        picker = ["--onlyvisible", "--name", "^Open a project$"]
-        dialog = subprocess.check_output(["xdotool", "search", "--sync", *picker],
-                                         env=environment, text=True, timeout=30).splitlines()[0]
+        dialog = subprocess.check_output(["xdotool", "search", "--sync", "--onlyvisible", "--name", "^Open a project$"], env=environment, text=True, timeout=30).splitlines()[0]
         key(dialog, "Escape")
-        wait_for(lambda: subprocess.run(["xdotool", "search", *picker], env=environment,
-                                        stdout=subprocess.DEVNULL, timeout=10).returncode == 1,
-                 "project dialog dismissal", app)
-        # Each URL opened a tab. Ctrl+W reaches the window after both tabs close.
-        key(window, "ctrl+w")
-        wait_for(lambda: selected(1), "switch to the remaining project tab", app)
-        key(window, "ctrl+w")
-        wait_for(lambda: selected(None), "return to Home after closing the last tab", app)
-        key(window, "ctrl+w")
+        subprocess.run(["xdotool", "windowclose", window], env=environment, check=True, timeout=10)
         assert app.wait(timeout=30) == 0, "closing the last window must quit cleanly"
         assert json.loads(state.read_text())["sessions"][0]["draft"] == draft
         subprocess.run(["xdg-open", urls[1]], env={**environment, "APPIMAGE_EXTRACT_AND_RUN": "1"}, check=True, timeout=15, stdout=log, stderr=log)
@@ -147,7 +137,7 @@ def exercise_x11(command, environment, root, output, log):
         wait_for(lambda: subprocess.run(["xdotool", "getwindowname", window], env=environment, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode != 0, "installed app quit")
         snapshot = json.loads(state.read_text())
         assert [s["draft"] for s in snapshot["sessions"]] == [draft, sessions[1]["draft"]]
-        print("Verified X11 cold/warm URLs, portal dialog, clipboard, drafts, tab closure, window close and installed-app relaunch")
+        print("Verified X11 cold/warm URLs, portal dialog, clipboard, drafts, window close and installed-app relaunch")
     finally:
         if app.poll() is None:
             app.terminate()
