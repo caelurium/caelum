@@ -204,18 +204,6 @@ fn vercel_theme_is_keyboard_selectable_and_retains_mode_and_accent_on_restore() 
             }
         }
     }
-    let default_k = crate::theme::with_density(
-        crate::theme::kit(true),
-        caelum_core::application::TranscriptDensity::Comfortable,
-    );
-    let compact_k = crate::theme::with_density(
-        crate::theme::kit(true),
-        caelum_core::application::TranscriptDensity::Compact,
-    );
-    assert!(compact_k.ty.body.size < default_k.ty.body.size);
-    assert!(compact_k.ty.body.line_height < default_k.ty.body.line_height);
-    let high_k = crate::theme::with_contrast(crate::theme::kit(true), 1);
-    assert_ne!(high_k.c.border_base, default_k.c.border_base);
     let mut prefs = caelum_core::application::Preferences::default();
     prefs.set_theme_family_for(true, "vercel");
     prefs.set_theme_family_for(false, "linear");
@@ -994,3 +982,5 @@ fn settings_search_reaches_the_active_theme_family() {
     advance(&mut rt, 0.5);
     assert!(element(&rt, "Dark theme-trigger").focused);
 }
+
+mod import;

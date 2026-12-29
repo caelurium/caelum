@@ -2,6 +2,53 @@ use super::*;
 use crate::live::{live, live_mut};
 use caelum_core::application::{Command, Task};
 
+fn select_task_worktrees(rt: &mut Runtime<Workspace>) {
+    for path in ["/projects/caelum-task-0", "/projects/caelum-task-1"] {
+        let key = crate::code_view::source_key(path, "select-worktree");
+        reveal(rt, &key);
+        click(rt, &key);
+    }
+}
+
+fn removed_paths(rt: &mut Runtime<Workspace>) -> Vec<String> {
+    let mut removed: Vec<_> = live_mut(&mut rt.state)
+        .app
+        .commands()
+        .into_iter()
+        .filter_map(|(_, command)| match command {
+            Command::Task(Task::RemoveWorktree {
+                path,
+                discard: None,
+                ..
+            }) => Some(path),
+            _ => None,
+        })
+        .collect();
+    removed.sort();
+    removed
+}
+
+#[test]
+fn project_picker_new_worktree_uses_the_conversation_provider() {
+    use caelum_core::application::Provider;
+
+    let mut rt = design_runtime("sidebar-worktrees-projects", (800., 620.));
+    rt.update(|s, _| {
+        let l = live_mut(s);
+        l.app.sessions[0].scope.provider = Provider::OpenCode;
+        l.panels.launch_provider = Provider::Codex;
+    });
+    click(&mut rt, "open-launcher");
+    click(&mut rt, "picker-manage");
+    click(
+        &mut rt,
+        &crate::code_view::source_key("/projects/caelum", "launch-worktree"),
+    );
+    let l = live(&rt.state);
+    assert!(l.panels.worktree().is_some());
+    assert_eq!(l.checkouts.provider, Provider::OpenCode);
+}
+
 #[test]
 fn bulk_delete_only_submits_selected_managed_paths_after_confirmation() {
     let mut rt = design_runtime("sidebar-worktrees-many", (800., 620.));
@@ -12,11 +59,7 @@ fn bulk_delete_only_submits_selected_managed_paths_after_confirmation() {
     click(&mut rt, "worktrees-select-all");
     assert!(!element(&rt, "worktrees-delete").focusable);
     click(&mut rt, "worktrees-clear");
-    for path in ["/projects/caelum-task-0", "/projects/caelum-task-1"] {
-        let key = crate::code_view::source_key(path, "select-worktree");
-        reveal(&mut rt, &key);
-        click(&mut rt, &key);
-    }
+    select_task_worktrees(&mut rt);
     reveal(&mut rt, "worktrees-delete");
     assert!(element(&rt, "worktrees-delete").focusable);
     click(&mut rt, "worktrees-delete");
@@ -27,26 +70,8 @@ fn bulk_delete_only_submits_selected_managed_paths_after_confirmation() {
             .any(|(_, c)| matches!(c, Command::Task(Task::RemoveWorktree { .. })))
     );
     click(&mut rt, "worktrees-delete");
-    let mut removed: Vec<_> = rt
-        .state
-        .live
-        .as_mut()
-        .unwrap()
-        .app
-        .commands()
-        .into_iter()
-        .filter_map(|(_, command)| match command {
-            Command::Task(Task::RemoveWorktree {
-                path,
-                discard: None,
-                ..
-            }) => Some(path),
-            _ => None,
-        })
-        .collect();
-    removed.sort();
     assert_eq!(
-        removed,
+        removed_paths(&mut rt),
         ["/projects/caelum-task-0", "/projects/caelum-task-1"]
     );
 }
@@ -57,36 +82,14 @@ fn overview_worktrees_supports_bulk_select_and_delete() {
     overview_shortcut(&mut rt);
     click(&mut rt, "overview-tab-worktrees");
     advance(&mut rt, 0.2);
-    for path in ["/projects/caelum-task-0", "/projects/caelum-task-1"] {
-        let key = crate::code_view::source_key(path, "select-worktree");
-        reveal(&mut rt, &key);
-        click(&mut rt, &key);
-    }
+    select_task_worktrees(&mut rt);
     let delete = crate::code_view::source_key("/projects/caelum", "worktrees-delete");
     reveal(&mut rt, &delete);
     assert!(element(&rt, &delete).focusable);
     click(&mut rt, &delete);
     click(&mut rt, &delete);
-    let mut removed: Vec<_> = rt
-        .state
-        .live
-        .as_mut()
-        .unwrap()
-        .app
-        .commands()
-        .into_iter()
-        .filter_map(|(_, command)| match command {
-            Command::Task(Task::RemoveWorktree {
-                path,
-                discard: None,
-                ..
-            }) => Some(path),
-            _ => None,
-        })
-        .collect();
-    removed.sort();
     assert_eq!(
-        removed,
+        removed_paths(&mut rt),
         ["/projects/caelum-task-0", "/projects/caelum-task-1"]
     );
 }
@@ -98,27 +101,18 @@ fn composer_quick_create_retargets_draft_without_opening_worktree_form() {
     let project = live(&rt.state).app.sessions[0].scope.project.clone();
     rt.update(|s, _| {
         let l = live_mut(s);
-        l.app
-            .services
-            .checkouts
-            .entry(project.clone())
-            .or_default()
-            .worktrees = Some(
-            serde_json::from_value(serde_json::json!({
+        install_worktrees(
+            l,
+            &project,
+            &["main"],
+            Some("work/session-1"),
+            serde_json::json!([{
+                "path": project,
                 "project": {"name": "Project", "path": project},
-                "storageDirectory": "/worktrees",
-                "branches": ["main"],
-                "defaultBase": "main",
-                "suggestedBranch": "work/session-1",
-                "worktrees": [{
-                    "path": project,
-                    "project": {"name": "Project", "path": project},
-                    "branch": "main",
-                    "main": true,
-                    "available": true
-                }]
-            }))
-            .unwrap(),
+                "branch": "main",
+                "main": true,
+                "available": true
+            }]),
         );
         let provider = l.app.sessions[0].scope.provider;
         l.app.new_thread(
@@ -135,19 +129,7 @@ fn composer_quick_create_retargets_draft_without_opening_worktree_form() {
     click(&mut rt, "composer-branch");
     click(&mut rt, "checkout-quick-new");
     assert!(live(&rt.state).panels.overlay().is_none());
-    let req = live_mut(&mut rt.state)
-        .app
-        .commands()
-        .into_iter()
-        .find_map(|(r, c)| match c {
-            Command::Task(Task::CreateWorktree { base, branch, .. })
-                if base == "main" && branch == "work/session-1" =>
-            {
-                Some(r)
-            }
-            _ => None,
-        })
-        .unwrap();
+    let req = create_worktree_request(live_mut(&mut rt.state), "work/session-1");
     rt.update(|s, _| {
         live_mut(s).apply(Event::Completed(
             req,

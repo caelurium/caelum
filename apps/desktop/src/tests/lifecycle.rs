@@ -1,6 +1,47 @@
 use super::*;
 
 #[test]
+fn projects_folder_dialog_uses_the_project_default_instead_of_the_launcher_choice() {
+    use crate::live::{live, live_mut};
+    use caelum_core::application::{Command, Event, Provider, Reply};
+
+    let mut rt = design_runtime("sidebar-worktrees-projects", (800., 620.));
+    rt.update(|s, _| {
+        let l = live_mut(s);
+        l.app
+            .set_installed_providers(vec![Provider::Codex, Provider::OpenCode]);
+        l.app.preferences.default_provider = Provider::OpenCode;
+        l.panels.launch_provider = Provider::Codex;
+    });
+    click(&mut rt, "open-launcher");
+    click(&mut rt, "picker-manage");
+    click(&mut rt, "launch-open-folder");
+    rt.resolve_file_dialog(Some("/chosen".into())).unwrap();
+    advance(&mut rt, 0.2);
+    rt.update(|s, _| {
+        let l = live_mut(s);
+        assert!(l.panels.palette().is_none());
+        let (id, _) = l
+            .app
+            .commands()
+            .into_iter()
+            .find(|(_, c)| matches!(c, Command::Open(path) if path == "/chosen"))
+            .unwrap();
+        l.apply(Event::Completed(
+            id,
+            Ok(Reply::Project(caelum_protocol::ProjectInfo {
+                name: "Chosen".into(),
+                path: "/chosen".into(),
+            })),
+        ));
+    });
+    let app = &live(&rt.state).app;
+    let scope = &app.sessions[app.selected.unwrap()].scope;
+    assert_eq!(scope.project, "/chosen");
+    assert_eq!(scope.provider, Provider::OpenCode);
+}
+
+#[test]
 fn an_export_dialog_cannot_write_a_later_workspace_preview() {
     let mut rt = design_runtime("about", (800., 620.));
     let temp = tempfile::tempdir().unwrap();
@@ -161,18 +202,11 @@ fn closing_projects_preserves_drafts_and_keeps_navigation_usable() {
 fn desktop_shutdown_saves_the_latest_editor_and_releases_the_workspace_lock() {
     use caelum_core::application::{Provider, Scope, Store, Workspace as Application};
     use std::{
-        fs,
         sync::{Arc, mpsc},
-        time::{Duration, SystemTime, UNIX_EPOCH},
+        time::Duration,
     };
-    let directory = std::env::temp_dir().join(format!(
-        "caelum-desktop-shutdown-{}-{}",
-        std::process::id(),
-        SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap()
-            .as_nanos()
-    ));
+    let temp = tempfile::tempdir().unwrap();
+    let directory = temp.path().join("shutdown");
     let store = Store(directory.join("workspace.json"));
     let mut app = Application::default();
     app.new_session(Scope {
@@ -214,7 +248,7 @@ fn desktop_shutdown_saves_the_latest_editor_and_releases_the_workspace_lock() {
         "latest edit before quit"
     );
     assert!(store.lock().is_ok());
-    fs::remove_dir_all(directory).unwrap();
+    temp.close().unwrap();
 }
 
 #[test]
@@ -295,23 +329,13 @@ fn project_links_wait_for_restore_and_keep_drafts_when_the_app_is_running() {
 #[test]
 fn project_url_wakes_an_idle_app_to_process_the_open_request() {
     use caelum_core::application::Store;
-    use std::{
-        fs,
-        sync::{
-            Arc,
-            atomic::{AtomicUsize, Ordering},
-        },
-        time::{SystemTime, UNIX_EPOCH},
+    use std::sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
     };
 
-    let directory = std::env::temp_dir().join(format!(
-        "caelum-project-url-wake-{}-{}",
-        std::process::id(),
-        SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap()
-            .as_nanos()
-    ));
+    let temp = tempfile::tempdir().unwrap();
+    let directory = temp.path().join("project-url");
     let wake_count = Arc::new(AtomicUsize::new(0));
     let mut state = Workspace::live(None);
     state
@@ -331,5 +355,5 @@ fn project_url_wakes_an_idle_app_to_process_the_open_request() {
 
     assert!(wake_count.load(Ordering::SeqCst) > before);
     drop(state);
-    fs::remove_dir_all(directory).unwrap();
+    temp.close().unwrap();
 }

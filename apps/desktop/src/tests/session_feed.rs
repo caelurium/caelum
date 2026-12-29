@@ -591,15 +591,7 @@ fn feed_filters_and_scope_keep_session_identity_drafts_and_saved_preferences() {
             SessionScope::AllProjects
         );
         click(&mut rt, "search-sessions");
-        fill(&mut rt, "session-search", "no result");
-        assert!(
-            rt.elements()
-                .iter()
-                .any(|e| e.text.as_deref() == Some("No matching sessions"))
-        );
-        key(&mut rt, Key::Escape, Mods::default());
-        advance(&mut rt, 0.2);
-        assert!(rt.find("live-session-0").is_some());
+        assert_escape_restores_session_zero(&mut rt);
         choose_workspace_action(&mut rt, "Settings…");
         rt.update(|_, tx| tx.scroll_into_view("session-scope-current"));
         advance(&mut rt, 0.4);

@@ -473,18 +473,7 @@ fn new_thread_ignores_configured_defaults_and_uses_the_displayed_conversation() 
 }
 
 fn inspector_runtime(size: (f32, f32)) -> Runtime<Workspace> {
-    let app = spec();
-    let mut rt = Runtime::new(
-        crate::evaluation::design(),
-        app.view,
-        size,
-        Env::new(true, 1.0),
-    );
-    rt.poll = app.poll;
-    rt.on_key = app.on_key;
-    rt.set_font_families(app.families.0, app.families.1);
-    advance(&mut rt, 0.5);
-    rt
+    mount(crate::evaluation::design(), size, 1.0, 0.5)
 }
 
 #[test]

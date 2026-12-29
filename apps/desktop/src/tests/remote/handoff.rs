@@ -108,6 +108,20 @@ fn handoff(rt: &mut Runtime<Workspace>) {
     click(rt, "continue-on-vm");
 }
 
+fn complete_existing_prepare(rt: &mut Runtime<Workspace>) {
+    rt.update(|s, _| {
+        let l = live_mut(s);
+        let cmds = l.app.commands();
+        let [(req, Command::Remote(Operation::Prepare(_, _, None)))] = cmds.as_slice() else {
+            panic!("{cmds:?}")
+        };
+        l.apply(Event::Completed(
+            *req,
+            Ok(Reply::Remote(prepared_vm("feat/existing"))),
+        ));
+    });
+}
+
 #[test]
 fn new_draft_round_trips_through_a_prepared_vm_in_the_same_editor() {
     let mut rt = live_runtime_size((800., 620.));
@@ -121,17 +135,7 @@ fn new_draft_round_trips_through_a_prepared_vm_in_the_same_editor() {
     prepare(&mut rt, "/project", false);
     click(&mut rt, "attach-vm-vm-fixture");
     confirm(&mut rt);
-    rt.update(|s, _| {
-        let l = live_mut(s);
-        let cmds = l.app.commands();
-        let [(req, Command::Remote(Operation::Prepare(_, _, None)))] = cmds.as_slice() else {
-            panic!("{cmds:?}")
-        };
-        l.apply(Event::Completed(
-            *req,
-            Ok(Reply::Remote(prepared_vm("feat/existing"))),
-        ));
-    });
+    complete_existing_prepare(&mut rt);
     advance(&mut rt, 0.2);
     let l = live(&rt.state);
     assert_eq!(l.app.selected, Some(index));
@@ -187,18 +191,8 @@ fn composer_handoff_can_be_cancelled_then_continued_on_a_vm_without_sending() {
     assert!(attach.visible[3] >= attach.rect[3] - 1., "{attach:?}");
     click(&mut rt, "attach-vm-vm-fixture");
     confirm(&mut rt);
-    rt.update(|s, _| {
-        let l = live_mut(s);
-        assert!(l.managed_thread());
-        let cmds = l.app.commands();
-        let [(req, Command::Remote(Operation::Prepare(_, _, None)))] = cmds.as_slice() else {
-            panic!("{cmds:?}")
-        };
-        l.apply(Event::Completed(
-            *req,
-            Ok(Reply::Remote(prepared_vm("feat/existing"))),
-        ));
-    });
+    assert!(live(&rt.state).managed_thread());
+    complete_existing_prepare(&mut rt);
     advance(&mut rt, 0.2);
     let l = live(&rt.state);
     let i = l.app.selected.unwrap();
@@ -619,17 +613,7 @@ fn back_to_a_remembered_boat_link_opens_the_inline_native_conversation() {
     prepare(&mut rt, "/project", true);
     click(&mut rt, "attach-vm-vm-fixture");
     confirm(&mut rt);
-    rt.update(|s, _| {
-        let l = live_mut(s);
-        let cmds = l.app.commands();
-        let [(req, Command::Remote(Operation::Prepare(_, _, None)))] = cmds.as_slice() else {
-            panic!("{cmds:?}")
-        };
-        l.apply(Event::Completed(
-            *req,
-            Ok(Reply::Remote(prepared_vm("feat/existing"))),
-        ));
-    });
+    complete_existing_prepare(&mut rt);
     advance(&mut rt, 0.5);
 
     let l = live(&rt.state);

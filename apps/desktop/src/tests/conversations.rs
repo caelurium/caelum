@@ -647,18 +647,19 @@ fn overview_keeps_two_lines_and_exposes_the_complete_approval_on_truncation() {
     assert!((element(&rt, "overview-session-0").rect[3] - row.rect[3]).abs() <= 1.);
 }
 
+fn delta(id: &str, text: &str) -> Event {
+    Event::Codex(caelum_protocol::CodexEvent {
+        project_path: "/projects/rune".into(),
+        method: "item/agentMessage/delta".into(),
+        params: serde_json::json!({"threadId":"fixture-3","itemId":id,"delta":text}),
+        request_id: None,
+    })
+}
+
 #[test]
 fn overview_streams_visible_excerpts_and_keeps_filtered_updates_for_when_the_row_returns() {
     let mut rt = design_runtime("conversation-overview", (1280.0, 1000.0));
     let card = "overview-session-3";
-    let delta = |id: &str, text: &str| {
-        Event::Codex(caelum_protocol::CodexEvent {
-            project_path: "/projects/rune".into(),
-            method: "item/agentMessage/delta".into(),
-            params: serde_json::json!({"threadId":"fixture-3","itemId":id,"delta":text}),
-            request_id: None,
-        })
-    };
     rt.update(|s, _| assert!(live_mut(s).apply_events([delta("step", "Checking the editor")])));
     advance(&mut rt, 0.1);
     rt.update(|s, _| assert!(live_mut(s).apply_events([delta("step", " after sleep.")])));

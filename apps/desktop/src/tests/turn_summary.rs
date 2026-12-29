@@ -102,12 +102,7 @@ fn one_file_stays_as_a_direct_row_without_a_redundant_header() {
 #[test]
 fn turn_summary_is_absent_without_recorded_edits_or_checks() {
     let rt = design_runtime("messages", (1280.0, 900.0));
-    assert!(rt.elements().into_iter().all(|element| {
-        element
-            .key
-            .as_deref()
-            .is_none_or(|key| !key.starts_with("turn-summary-"))
-    }));
+    assert_no_key_prefix(&rt, "turn-summary-");
 }
 
 #[test]

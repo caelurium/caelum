@@ -1,19 +1,10 @@
+use super::ssh::assert_no_boat_work as assert_no_boat_lookup;
 use super::*;
 use crate::{
     live::{live, live_mut},
     panels::Screen,
 };
 use caelum_core::remote::{Host, Inventory, Job, Lifetime, Machine, MachineId, Monitor, Picker};
-
-fn assert_no_boat_lookup(rt: &mut Runtime<Workspace>) {
-    assert!(
-        live_mut(&mut rt.state)
-            .app
-            .commands()
-            .iter()
-            .all(|(_, command)| !matches!(command, Command::Remote(_)))
-    );
-}
 
 #[test]
 fn project_action_offers_saved_hosts_before_any_boat_lookup() {

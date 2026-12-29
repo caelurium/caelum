@@ -80,15 +80,7 @@ fn context_menus_keep_background_session_ownership_and_keyboard_focus() {
     advance(&mut rt, 0.3);
     secondary(&mut rt, "live-session-1");
     choose_context(&mut rt, "Refresh session");
-    let l = rt.state.live.as_mut().unwrap();
-    let commands = l.app.commands();
-    assert!(commands.iter().any(|(_, c)| matches!(c, caelum_core::application::Command::Resume(key) if key.id == "background")));
-    assert!(
-        !commands
-            .iter()
-            .any(|(_, c)| matches!(c, caelum_core::application::Command::RegenerateTitle(_)))
-    );
-    assert_eq!(l.app.selected, Some(0));
+    assert_background_refresh(&mut rt);
 }
 
 #[test]

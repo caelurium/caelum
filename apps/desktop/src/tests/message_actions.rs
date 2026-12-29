@@ -118,12 +118,7 @@ fn steering_label_is_only_shown_for_a_real_mid_turn_follow_up() {
     );
 
     let normal = design_runtime("messages", (1280.0, 900.0));
-    assert!(normal.elements().into_iter().all(|element| {
-        element
-            .key
-            .as_deref()
-            .is_none_or(|key| !key.starts_with("steering-"))
-    }));
+    assert_no_key_prefix(&normal, "steering-");
 }
 
 #[test]
