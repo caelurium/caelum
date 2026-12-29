@@ -153,16 +153,11 @@ pub(super) fn popup(s: &Workspace, k: &Kit, draft: &Draft, layers: &mut Vec<El>)
     } else {
         (room - 62.).clamp(46., 276.)
     };
+    let query = menu.query.text.trim();
     let mut sections: Vec<(Option<&'static str>, Vec<Item>)> = match kind {
         Kind::Project => vec![(None, targets::projects(s, draft))],
-        Kind::SaveGroup => vec![(
-            None,
-            super::projects::save_group(s, draft, menu.query.text.trim()),
-        )],
-        Kind::Projects => vec![(
-            None,
-            super::projects::items(s, draft, menu.query.text.trim()),
-        )],
+        Kind::SaveGroup => vec![(None, super::projects::save_group(s, draft, query))],
+        Kind::Projects => vec![(None, super::projects::items(s, draft, query))],
         Kind::Branch => {
             let (worktrees, branches) = targets::worktrees_and_branches(s, draft);
             let show_headers = !worktrees.is_empty() && !branches.is_empty();
@@ -208,22 +203,22 @@ pub(super) fn popup(s: &Workspace, k: &Kit, draft: &Draft, layers: &mut Vec<El>)
             || !menu.query.text.is_empty()
             || kind == Kind::SaveGroup
             || (kind == Kind::Projects && !live(s).app.preferences.project_groups.is_empty()));
-    let query = menu.query.text.trim().to_lowercase();
     if !query.is_empty() && kind != Kind::SaveGroup {
-        let matches = |item: &Item| {
-            let text = format!("{} {}", item.name, item.detail).to_lowercase();
-            query.split_whitespace().all(|word| text.contains(word))
-        };
+        let query = query.to_lowercase();
         for (_, items) in &mut sections {
-            items.retain(matches);
+            items.retain(|item| ui::picker::matches_terms(&query, &[&item.name, &item.detail]));
         }
         sections.retain(|(_, items)| !items.is_empty());
     }
     let mut items = Vec::new();
-    let mut ranges = Vec::new();
+    let mut ranges = Vec::with_capacity(sections.len());
     for (heading, group) in sections {
         let start = items.len();
-        items.extend(group);
+        if start == 0 {
+            items = group;
+        } else {
+            items.extend(group);
+        }
         ranges.push((heading, start..items.len()));
     }
     // Follow the key across late Git refreshes. Never activate a replacement at the old index.

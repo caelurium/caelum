@@ -8,7 +8,7 @@ use crate::{
 use caelum_core::application::{Entry, EntryKind, HistoryAction};
 use chrono::{DateTime, Datelike, Local, NaiveDate};
 use regex::Regex;
-use rune::{Color, El, Icon, Span, col, el, icon, row, text, text_input};
+use rune::{Color, El, Icon, Span, col, el, icon, row, text};
 use rune_kit::{IconButtonVariant, Kit, glyphs};
 use std::rc::Rc;
 
@@ -79,16 +79,7 @@ pub(super) fn search(b: &Browser, count: usize, loading: bool, creating: bool, k
                 .a11y_hidden(),
         )
         .child(
-            text_input(&b.search, k.ty.ui)
-                .single_line()
-                .label(label)
-                .placeholder(format!("{label}…"), k.c.text_muted)
-                .color(k.c.text_base)
-                .selection_color(k.selection())
-                .min_w(0.)
-                .grow(1.)
-                .h(30.)
-                .py(5.)
+            ui::picker::input(&b.search, label, &format!("{label}…"), k)
                 .edit_menu_changed(
                     "timeline-search",
                     |s| Some(&mut live_mut(s).commands.turns.as_mut()?.search),
@@ -118,9 +109,10 @@ pub(super) fn list(
 ) -> El {
     let index = b.index;
     let route = l.panels.route_id();
-    let active = rows
-        .iter()
-        .position(|t| Some(&t.key) == b.selected.as_ref());
+    let active = b
+        .selected
+        .as_ref()
+        .and_then(|key| rows.iter().position(|t| &t.key == key));
     let filtered = b.bookmarks;
     let today = local_time(l.feed.displayed_at()).map(|at| at.date_naive());
     let k = k.clone();

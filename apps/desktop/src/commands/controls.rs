@@ -21,7 +21,7 @@ pub(super) fn dispatch(
         LocalCommand::Rename => {
             if args.is_empty() {
                 super::rename::heading(s, index, tx)
-            } else if let Some(owner) = owner(s, index) {
+            } else if let Some(owner) = owner(&mut live_mut(s).app.sessions[index]) {
                 live_mut(s).app.rename_session(index, &owner, args)
             } else {
                 false
@@ -48,8 +48,7 @@ pub(super) fn dispatch(
     true
 }
 
-fn owner(s: &mut Workspace, index: usize) -> Option<SessionKey> {
-    let session = &mut live_mut(s).app.sessions[index];
+pub(super) fn owner(session: &mut caelum_core::application::Session) -> Option<SessionKey> {
     let key = session.key();
     if key.is_none() {
         session.error = Some("Send a message first to create a provider session.".into());
@@ -72,7 +71,7 @@ pub(crate) fn history(
 }
 
 pub(crate) fn export(s: &mut Workspace, index: usize, format: ExportFormat, tx: &mut Tx) -> bool {
-    let Some(owner) = owner(s, index) else {
+    let Some(owner) = owner(&mut live_mut(s).app.sessions[index]) else {
         return false;
     };
     tx.save_file(

@@ -8,12 +8,13 @@ use caelum_core::application::{Attachment, CodexPermissions, Provider};
 use rune::{FileDialogOptions, Tx};
 
 impl Draft {
-    fn editable(&self, l: &Live) -> bool {
+    pub(crate) fn editable(&self, l: &Live) -> bool {
         match self {
-            Self::Session(i) => {
-                let s = &l.app.sessions[*i];
-                !s.archived() && !s.archiving() && !s.forgotten()
-            }
+            Self::Session(i) => l
+                .app
+                .sessions
+                .get(*i)
+                .is_some_and(|s| !s.archived() && !s.archiving() && !s.forgotten()),
             Self::Home(_) => l.app.home_project_available(),
             Self::Boat(..) => crate::remote::has_draft(l),
         }
@@ -71,12 +72,8 @@ fn attach(s: &mut Workspace, tx: &mut Tx, draft: &Draft) {
                 },
                 move |s: &mut Workspace, result, _| {
                     let l = live_mut(s);
-                    if !l.app.sessions.get(i).is_some_and(|s| {
-                        s.scope.project == project
-                            && !s.forgotten()
-                            && !s.archived()
-                            && !s.archiving()
-                    }) {
+                    if !Draft::Session(i).editable(l) || l.app.sessions[i].scope.project != project
+                    {
                         return;
                     }
                     match result {
@@ -109,10 +106,9 @@ pub(in crate::composer) fn edit(
         return;
     };
     change(editor);
-    let text = editor.text.clone();
     match draft {
-        Draft::Home(_) => l.app.home.draft.text = text,
-        Draft::Session(i) => l.app.sessions[*i].sync_draft_text(&text),
+        Draft::Home(_) => l.app.home.draft.text.clone_from(&l.home.editor.text),
+        Draft::Session(i) => l.app.sessions[*i].sync_draft_text(&l.drafts[*i].text),
         Draft::Boat(_, thread) => crate::remote::draft_changed(l, thread),
     }
     l.focus();
@@ -155,11 +151,10 @@ pub(super) fn items(s: &Workspace, draft: &Draft, kind: Kind) -> Vec<Item> {
                 Draft::Home(_) => l.app.home_options().permissions.unwrap_or_default(),
                 Draft::Boat(..) => return vec![],
             };
-            let owner = draft.clone();
             CodexPermissions::ALL
                 .into_iter()
                 .map(|p| {
-                    let owner = owner.clone();
+                    let owner = draft.clone();
                     let blocked = p == CodexPermissions::FullAccess
                         && !super::projects::bindings(l, draft).is_empty();
                     Item::new(
@@ -184,6 +179,7 @@ pub(super) fn items(s: &Workspace, draft: &Draft, kind: Kind) -> Vec<Item> {
         _ => {
             let mut items = vec![];
             let editable = draft.editable(l);
+            let has_project = editable && draft.project(l).is_some();
             {
                 let owner = draft.clone();
                 items.push(
@@ -193,7 +189,7 @@ pub(super) fn items(s: &Workspace, draft: &Draft, kind: Kind) -> Vec<Item> {
                         "Add a snapshot from this checkout",
                         move |s, tx| attach(s, tx, &owner),
                     )
-                    .enabled(editable && draft.project(l).is_some()),
+                    .enabled(has_project),
                 );
             }
             if super::projects::supported(l, draft) {
@@ -220,7 +216,7 @@ pub(super) fn items(s: &Workspace, draft: &Draft, kind: Kind) -> Vec<Item> {
                     "Use a saved prompt",
                     |s, _| open(s, Kind::Templates),
                 )
-                .enabled(editable && draft.project(l).is_some()),
+                .enabled(has_project),
             );
             if matches!(draft, Draft::Session(_) | Draft::Home(_))
                 && draft.provider(l) == Provider::Codex

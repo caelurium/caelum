@@ -4,6 +4,8 @@ use caelum_core::{
     application::{Options, Provider, Scope},
     remote::VmProvider,
 };
+use caelum_protocol::{ModelServiceTier, ProviderModelChoice};
+use std::borrow::Cow;
 
 #[derive(Clone, PartialEq, Eq)]
 pub(super) enum Owner {
@@ -57,11 +59,7 @@ impl Owner {
     pub(super) fn editable(&self, l: &Live) -> bool {
         match self {
             Self::Home(..) => l.app.home_project_available(),
-            Self::Session(i, _) => l
-                .app
-                .sessions
-                .get(*i)
-                .is_some_and(|s| !s.archived() && !s.forgotten() && !s.archiving()),
+            Self::Session(i, _) => Draft::Session(*i).editable(l),
             Self::Boat { checkout, .. } => l.app.can_switch_vm_thread(checkout),
             Self::Defaults(_) | Self::Focus(_) | Self::Subagent(..) => true,
         }
@@ -77,6 +75,26 @@ impl Owner {
             Self::Boat {
                 checkout, provider, ..
             } => Source::Boat(checkout.clone(), *provider),
+        }
+    }
+
+    pub(super) fn owns(&self, source: &Source) -> bool {
+        match (self, source) {
+            (
+                Self::Boat {
+                    checkout, provider, ..
+                },
+                Source::Boat(id, p),
+            ) => checkout == id && provider == p,
+            (
+                Self::Home(s, _)
+                | Self::Session(_, s)
+                | Self::Defaults(s)
+                | Self::Focus(s)
+                | Self::Subagent(s, _),
+                Source::Native(scope),
+            ) => s == scope,
+            _ => false,
         }
     }
 
@@ -101,28 +119,48 @@ impl Owner {
                 .collect(),
             Self::Defaults(_) | Self::Focus(_) | Self::Subagent(..) => vec![],
         };
-        let current = self.source();
-        if !tabs.contains(&current) {
-            tabs.push(current);
+        if !tabs.iter().any(|tab| self.owns(tab)) {
+            tabs.push(self.source());
         }
         tabs
     }
 
+    fn can_switch(&self, l: &Live) -> bool {
+        match self {
+            Self::Session(i, _) => l.app.can_switch_provider(*i),
+            Self::Defaults(_) | Self::Focus(_) | Self::Subagent(..) => false,
+            _ => true,
+        }
+    }
+
+    pub(super) fn tab_states(&self, l: &Live) -> impl Iterator<Item = (Source, bool)> {
+        let tabs = self.tabs(l);
+        let switch = tabs.len() > 1 && self.can_switch(l);
+        tabs.into_iter().map(move |tab| {
+            let enabled = switch || self.owns(&tab);
+            (tab, enabled)
+        })
+    }
+
     pub(super) fn can_browse(&self, l: &Live, source: &Source) -> bool {
-        self.source() == *source
-            || (self.tabs(l).contains(source)
-                && match self {
-                    Self::Session(i, _) => l.app.can_switch_provider(*i),
-                    Self::Defaults(_) | Self::Focus(_) | Self::Subagent(..) => false,
-                    _ => true,
-                })
+        self.owns(source) || (self.tabs(l).contains(source) && self.can_switch(l))
     }
 
     pub(super) fn options(&self, l: &Live) -> Options {
-        match self {
+        self.read_options(l).into_owned()
+    }
+
+    pub(super) fn read_options<'a>(&self, l: &'a Live) -> Cow<'a, Options> {
+        Cow::Owned(match self {
             Self::Home(..) => l.app.home_options(),
-            Self::Session(i, _) => l.app.sessions[*i].options.clone(),
-            Self::Defaults(scope) => l.app.provider_options(scope).cloned().unwrap_or_default(),
+            Self::Session(i, _) => return Cow::Borrowed(&l.app.sessions[*i].options),
+            Self::Defaults(scope) => {
+                return l
+                    .app
+                    .provider_options(scope)
+                    .map(Cow::Borrowed)
+                    .unwrap_or_default();
+            }
             Self::Focus(scope) => Options {
                 model: l.app.focus_model(scope).map(str::to_owned),
                 ..Default::default()
@@ -146,7 +184,7 @@ impl Owner {
                     ..Default::default()
                 }
             }
-        }
+        })
     }
 
     pub(super) fn defaults_saved(&self, l: &Live) -> bool {
@@ -168,7 +206,7 @@ impl Owner {
         self.active(l)
             && l.models
                 .browsing()
-                .is_some_and(|(owner, tab)| owner == self && *tab == self.source())
+                .is_some_and(|(owner, tab)| owner == self && self.owns(tab))
     }
 
     pub(super) fn save_defaults(&self, l: &mut Live) {
@@ -199,20 +237,25 @@ impl Owner {
         l.models.query.focused = true;
     }
 
-    pub(super) fn fast_mode<'a>(
-        &self,
-        l: &'a Live,
-    ) -> Option<(&'a caelum_protocol::ModelServiceTier, bool)> {
-        let (Self::Home(scope, _) | Self::Session(_, scope)) = self else {
-            return None;
-        };
-        if scope.provider != Provider::Codex {
+    pub(super) fn supports_fast_mode(&self) -> bool {
+        matches!(self, Self::Home(scope, _) | Self::Session(_, scope)
+            if scope.provider == Provider::Codex)
+    }
+
+    pub(super) fn fast_mode<'a>(&self, l: &'a Live) -> Option<(&'a ModelServiceTier, bool)> {
+        if !self.supports_fast_mode() {
             return None;
         }
-        let options = self.options(l);
-        let model = self
-            .source()
-            .model(&l.app, options.model.as_deref().unwrap_or_default())?;
+        let options = self.read_options(l);
+        let (_, source) = l.models.browsing()?;
+        let model = source.model(&l.app, options.model.as_deref().unwrap_or_default())?;
+        Self::fast_tier(model, &options)
+    }
+
+    pub(super) fn fast_tier<'a>(
+        model: &'a ProviderModelChoice,
+        options: &Options,
+    ) -> Option<(&'a ModelServiceTier, bool)> {
         let fast = model.service_tiers.iter().find(|tier| tier.is_fast())?;
         let tier = options
             .service_tier
@@ -274,7 +317,7 @@ impl Owner {
         if !self.active(l) || !self.can_browse(l, source) {
             return false;
         }
-        if self.source() == *source {
+        if self.owns(source) {
             return true;
         }
         match (self, source) {
@@ -303,7 +346,7 @@ impl Owner {
             return false;
         }
         let model = (!id.is_empty()).then(|| id.to_owned());
-        if !self.settings() && self.source() == *source && self.options(l).model == model {
+        if !self.settings() && self.owns(source) && self.read_options(l).model == model {
             // Confirming the highlighted model must not reset its effort.
             return true;
         }

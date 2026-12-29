@@ -11,7 +11,11 @@ use crate::{
     panels::Screen,
     ui,
 };
-use caelum_core::{application::Provider, remote::Checkout, templates::Target};
+use caelum_core::{
+    application::{Provider, Task},
+    remote::Checkout,
+    templates::Target,
+};
 use rune::{El, Icon, TextEdit, Tx, col, icon, row, text};
 use rune_kit::Kit;
 
@@ -169,7 +173,7 @@ fn open(s: &mut Workspace, kind: Kind) {
         && let Some(project) = draft.project(l)
         && crate::remote::native::project_ready(l, project)
     {
-        l.app.task(caelum_core::application::Task::Worktrees {
+        l.app.task(Task::Worktrees {
             project: project.into(),
             directory: String::new(),
         });
@@ -335,6 +339,13 @@ fn target_button(l: &Live, kind: Kind, glyph: &'static Icon, value: &str, k: &Ki
         .on_press(move |s: &mut Workspace| open(s, kind))
 }
 
+fn switch_task(project: &str) -> Task {
+    Task::SwitchBranch {
+        project: project.into(),
+        branch: String::new(),
+    }
+}
+
 fn target_chip(l: &Live, draft: &Draft, k: &Kit) -> Option<El> {
     if let Some(pending) = &l.remote.ssh_switch {
         let label = format!("Opening {}…", pending.name());
@@ -346,35 +357,31 @@ fn target_chip(l: &Live, draft: &Draft, k: &Kit) -> Option<El> {
         );
     }
     let checkout = draft.checkout(l);
-    let switching = draft.project(l).is_some_and(|project| {
-        l.app
-            .services
-            .busy(&caelum_core::application::Task::SwitchBranch {
-                project: project.into(),
-                branch: String::new(),
-            })
-    });
+    let path = draft.project(l);
+    let switching = path.is_some_and(|project| l.app.services.busy(&switch_task(project)));
+    let remote_label;
     let value = if switching {
-        "Switching…".to_owned()
+        "Switching…"
     } else if let Some(remote) = checkout {
         let kind = if remote.ssh_machine_id().is_some() {
             "SSH"
         } else {
             "VM"
         };
-        format!("{kind} · {}", remote.title())
+        remote_label = format!("{kind} · {}", remote.title());
+        &remote_label
     } else {
-        "Local".to_owned()
+        "Local"
     };
     let glyph = if checkout.is_some() {
         &ui::SERVER
     } else {
         &ui::COMPUTER
     };
-    let target = target_button(l, Kind::Target, glyph, &value, k);
+    let target = target_button(l, Kind::Target, glyph, value, k);
     let count = projects::bindings(l, draft).len();
     let project = || {
-        draft.project(l).map_or("No project", |path| {
+        path.map_or("No project", |path| {
             crate::checkouts::project_name(&l.app, l.app.session_group(path))
         })
     };
@@ -389,7 +396,7 @@ fn target_chip(l: &Live, draft: &Draft, k: &Kit) -> Option<El> {
         .help("Manage session projects and saved groups")
     };
     if draft.launching(l) {
-        let branch = draft.project(l).map(|_| {
+        let branch = path.map(|_| {
             let name = targets::branch(l, draft).unwrap_or("Branch");
             target_button(l, Kind::Branch, &ui::BRANCH, name, k)
         });
@@ -419,7 +426,7 @@ fn target_chip(l: &Live, draft: &Draft, k: &Kit) -> Option<El> {
             }
         }
         Draft::Boat(..) => crate::checkouts::vm_location(&l.app, checkout?),
-        Draft::Home(_) => value,
+        Draft::Home(_) => value.to_owned(),
     };
     if let Some(branch) = targets::branch(l, draft) {
         context.push_str(" · ");
@@ -506,12 +513,7 @@ pub(crate) fn dock(
     };
     let branch_error = draft
         .project(l)
-        .map(|project| caelum_core::application::Task::SwitchBranch {
-            project: project.into(),
-            branch: String::new(),
-        })
-        .as_ref()
-        .and_then(|task| l.app.services.error(task));
+        .and_then(|project| l.app.services.error(&switch_task(project)));
     menu::popup(s, k, &draft, layers);
     let stack = col()
         .w_full()

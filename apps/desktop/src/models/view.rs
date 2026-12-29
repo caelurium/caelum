@@ -10,7 +10,7 @@ use crate::{
 };
 use rune::{Color, El, Icon, ScrollSpec, col, el, icon, row, text};
 use rune_kit::{ButtonVariant, Kit, ScrollBar, Switch};
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, rc::Rc};
 
 const ROW_HEIGHT: f32 = 32.0;
 const GROUP_HEIGHT: f32 = 22.0;
@@ -69,7 +69,7 @@ fn filters(s: &Workspace, items: &[Model], settings: bool, k: &Kit) -> Option<El
         .iter()
         .filter(|_| connections.len() > 1 || matches!(active, Filter::Connection(_)))
     {
-        let selected = *active == Filter::Connection((*id).into());
+        let selected = matches!(active, Filter::Connection(current) if current == *id);
         let target = (*id).to_owned();
         rail = rail.child(
             ui::inline_choice(name, selected, k.ty.small, k)
@@ -145,9 +145,8 @@ fn tabs(s: &Workspace, owner: &Owner, source: &Source, k: &Kit) -> El {
             .help("Favourite models")
             .on_press(|s: &mut Workspace, tx: &mut rune::Tx| filter(s, Filter::Favorites, tx)),
         );
-    for tab in owner.tabs(l) {
+    for (tab, enabled) in owner.tab_states(l) {
         let selected = !favorites && &tab == source;
-        let enabled = owner.can_browse(l, &tab);
         rail = rail.child(
             rail_item(super::pill::glyph(&tab), tab.name(), selected, k)
                 .key(format!("model-tab-{}", tab.id()))
@@ -175,19 +174,23 @@ fn tabs(s: &Workspace, owner: &Owner, source: &Source, k: &Kit) -> El {
 }
 
 struct Results {
+    items: Rc<Vec<Model>>,
     selected: Option<usize>,
     default_name: Option<String>,
     shortcuts: Vec<usize>,
     favorites: bool,
 }
 
-fn model_row(s: &Workspace, m: &Model, i: usize, results: &Results, k: &Kit) -> El {
+fn model_row(s: &Workspace, i: usize, results: &Results, k: &Kit) -> El {
+    let m = &results.items[i];
     let source = &m.source;
     let selected = Some(i) == results.selected && m.available;
+    let qualified;
     let key = if results.favorites {
-        format!("{}-{}", source.id(), m.id)
+        qualified = format!("{}-{}", source.id(), m.id);
+        &qualified
     } else {
-        m.id.clone()
+        &m.id
     };
     let mark = if m.id.is_empty() {
         icon(&ui::CHOICE, 16.0).color(k.c.text_muted).a11y_hidden()
@@ -202,14 +205,14 @@ fn model_row(s: &Workspace, m: &Model, i: usize, results: &Results, k: &Kit) -> 
     let connection = if m.id.is_empty() {
         results.default_name.as_deref()
     } else if results.favorites {
-        route = if !m.available {
-            source.name().to_owned()
+        Some(if !m.available {
+            source.name()
         } else if m.connection.starts_with(source.name()) {
-            m.connection.clone()
+            &m.connection
         } else {
-            format!("{} · {}", source.name(), m.connection)
-        };
-        Some(route.as_str())
+            route = format!("{} · {}", source.name(), m.connection);
+            &route
+        })
     } else if !m.available {
         Some(if m.current {
             "Current model"
@@ -219,21 +222,27 @@ fn model_row(s: &Workspace, m: &Model, i: usize, results: &Results, k: &Kit) -> 
     } else {
         Some(m.connection.as_str())
     };
-    let details = [
+    let context = m.context();
+    let parts = [
         source.name(),
-        m.company.as_str(),
+        m.company(),
         &m.connection,
-        &m.context,
+        &context,
         if m.effort_count > 0 { "Thinking" } else { "" },
     ];
-    let mut details: Vec<_> = details
-        .into_iter()
-        .filter(|part| !part.is_empty())
-        .collect();
-    details.dedup();
-    let details = details.join(" · ");
+    let mut details = String::with_capacity(parts.iter().map(|s| s.len() + 4).sum());
+    let mut previous = "";
+    for part in parts {
+        if !part.is_empty() && part != previous {
+            if !details.is_empty() {
+                details.push_str(" · ");
+            }
+            details.push_str(part);
+            previous = part;
+        }
+    }
     let shortcut = results.shortcuts.iter().position(|&row| row == i);
-    let (tab, id) = m.key();
+    let pick = results.items.clone();
     let choice = k
         .interactive(
             row()
@@ -297,7 +306,7 @@ fn model_row(s: &Workspace, m: &Model, i: usize, results: &Results, k: &Kit) -> 
         .focus_selected(selected)
         .focus_ring(1.5, 0.0, k.c.border_focus)
         .opacity(if m.available { 1.0 } else { 0.55 })
-        .on_press(move |s: &mut Workspace| choose(s, &tab, &id));
+        .on_press(move |s: &mut Workspace| choose(s, &pick[i].source, &pick[i].id));
     let choice = if matches!(source, Source::Boat(..)) {
         choice.key(if m.id.is_empty() {
             "vm-model-default".into()
@@ -308,9 +317,9 @@ fn model_row(s: &Workspace, m: &Model, i: usize, results: &Results, k: &Kit) -> 
         choice.key(format!("model-item-{key}"))
     };
     let choice = if m.available {
-        let highlight = m.key();
+        let highlight = results.items.clone();
         choice.on_hover(move |s: &mut Workspace| {
-            live_mut(s).models.selected = Some(highlight.clone());
+            live_mut(s).models.selected = Some(highlight[i].key());
         })
     } else {
         choice
@@ -323,7 +332,7 @@ fn model_row(s: &Workspace, m: &Model, i: usize, results: &Results, k: &Kit) -> 
         .hover_group()
         .child(choice);
     if !m.id.is_empty() && (m.available || m.favorite) {
-        let (tab, id) = m.key();
+        let star = results.items.clone();
         let favorite_key = format!("model-favorite-{key}");
         let visible = m.favorite || selected || live(s).focus_key.as_deref() == Some(&favorite_key);
         entry = entry.child(
@@ -335,7 +344,7 @@ fn model_row(s: &Workspace, m: &Model, i: usize, results: &Results, k: &Kit) -> 
                     "Favourite model"
                 },
             )
-            .on_press(move |s: &mut Workspace| favorite(s, &tab, &id))
+            .on_press(move |s: &mut Workspace| favorite(s, &star[i].source, &star[i].id))
             .build(k)
             .key(favorite_key)
             .press_on_return()
@@ -425,11 +434,12 @@ fn view(s: &Workspace, k: &Kit, owner: &Owner, source: &Source) -> (El, f32, f32
         default_name,
         shortcuts: l.models.shortcuts(&items).collect(),
         favorites,
+        items: Rc::new(items),
     };
     let reasoning = results
         .selected
         .filter(|_| !settings)
-        .and_then(|i| effort::panel(l, owner, &items[i], k));
+        .and_then(|i| effort::panel(l, owner, &results.items[i], k));
     let kit = k.clone();
     let rows = col()
         .key("model-list")
@@ -441,9 +451,9 @@ fn view(s: &Workspace, k: &Kit, owner: &Owner, source: &Source) -> (El, f32, f32
             ROW_HEIGHT,
             |_: &Workspace, i| format!("option{i}").into(),
             move |s: &Workspace, i| {
-                let m = &items[i];
-                let entry = model_row(s, m, i, &results, &kit);
-                if heading(&items, i) {
+                let entry = model_row(s, i, &results, &kit);
+                if heading(&results.items, i) {
+                    let m = &results.items[i];
                     col()
                         .w_full()
                         .child(
@@ -532,7 +542,7 @@ fn view(s: &Workspace, k: &Kit, owner: &Owner, source: &Source) -> (El, f32, f32
         )
         .child(rune::el().grow(1.));
     if current_name.is_some()
-        && owner.source() == *source
+        && owner.owns(source)
         && let Some((tier, enabled)) = owner.fast_mode(l)
     {
         let owner = owner.clone();
@@ -556,12 +566,12 @@ fn view(s: &Workspace, k: &Kit, owner: &Owner, source: &Source) -> (El, f32, f32
                 .help_when_truncated(location),
         );
     }
-    if matches!(owner, Owner::Session(..))
+    if let Owner::Session(_, scope) = owner
         && let Some(name) = current_name
     {
         let help = format!(
             "{} · {name}\nUse these model settings for new sessions",
-            owner.source().name()
+            scope.provider.name()
         );
         footer = footer.child(if owner.defaults_saved(l) {
             row()

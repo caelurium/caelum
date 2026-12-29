@@ -55,8 +55,7 @@ pub(crate) fn from_row(s: &mut Workspace, index: usize, source: Place, tx: &mut 
 fn begin(s: &mut Workspace, index: usize, place: Place, return_focus: String, tx: &mut Tx) -> bool {
     let l = live_mut(s);
     let session = &mut l.app.sessions[index];
-    let Some(owner) = session.key() else {
-        session.error = Some("Send a message first to create a provider session.".into());
+    let Some(owner) = super::controls::owner(session) else {
         return false;
     };
     let mut title = TextEdit::new(&session.title);

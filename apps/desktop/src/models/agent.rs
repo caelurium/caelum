@@ -67,10 +67,10 @@ pub(crate) fn cycle(s: &mut Workspace) -> bool {
     if agents.len() < 2 {
         return false;
     }
-    let current = owner.options(l).agent;
+    let options = owner.read_options(l);
     let next = agents
         .iter()
-        .position(|a| Some(&a.id) == current.as_ref())
+        .position(|a| Some(&a.id) == options.agent.as_ref())
         .map_or(0, |i| (i + 1) % agents.len());
     let id = agents[next].id.clone();
     owner.set_agent(l, Some(&id));
@@ -89,14 +89,17 @@ fn open(s: &mut Workspace) {
 
 pub(crate) fn trigger(s: &Workspace, k: &Kit) -> Option<El> {
     let l = live(s);
-    let owner = Owner::composer(l).filter(|o| o.has_agents(l))?;
+    let owner = Owner::composer(l)?;
     let agents = owner.agents(l);
-    let current = owner.options(l).agent;
-    let value = current.as_deref().map_or("Default", |id| {
+    if agents.len() < 2 {
+        return None;
+    }
+    let options = owner.read_options(l);
+    let value = options.agent.as_deref().map_or("Default", |id| {
         agents
             .iter()
             .find(|a| a.id == id)
-            .map_or(agent_option_label(id), choice_label)
+            .map_or_else(|| agent_option_label(id), choice_label)
     });
     let expanded = matches!(l.models.menu, Some(Menu::Agent(_)));
     Some(
@@ -157,31 +160,22 @@ pub(super) fn overlay(s: &Workspace, k: &Kit, layers: &mut Vec<El>, owner: &Owne
         .focus_return(owner.editor_key());
     let agents = owner.agents(l);
     let has_default = agents.iter().any(is_default_agent);
-    let choices: Rc<[(Option<String>, String, bool)]> = if has_default {
-        agents
-            .iter()
-            .map(|a| {
-                (
-                    Some(a.id.clone()),
-                    choice_label(a).to_owned(),
-                    is_default_agent(a),
-                )
-            })
-            .collect()
-    } else {
-        std::iter::once((None, "Default".to_owned(), true))
-            .chain(
-                agents
-                    .iter()
-                    .map(|a| (Some(a.id.clone()), choice_label(a).to_owned(), false)),
+    let choices: Rc<[_]> = (!has_default)
+        .then(|| (None, "Default".to_owned(), true))
+        .into_iter()
+        .chain(agents.iter().map(|a| {
+            (
+                Some(a.id.clone()),
+                choice_label(a).to_owned(),
+                is_default_agent(a),
             )
-            .collect()
-    };
+        }))
+        .collect();
     let count = choices.len();
     let keys = choices.clone();
     let kit = k.clone();
     let target = owner.clone();
-    let current = owner.options(l).agent;
+    let current = owner.read_options(l).agent.clone();
     let rows = col()
         .w_full()
         .growth(rune::GrowthSpec::default())

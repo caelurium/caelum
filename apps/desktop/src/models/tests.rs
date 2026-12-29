@@ -80,6 +80,30 @@ fn filters_combine_company_connection_and_tokenized_search() {
 }
 
 #[test]
+fn model_search_keeps_unicode_order_and_context_labels() {
+    let mut s = catalogue();
+    let l = live_mut(&mut s);
+    let scope = &l.app.sessions[0].scope;
+    let choices = l.app.choices.get_mut(scope).unwrap();
+    choices.models = serde_json::from_value(json!([
+        {"id":"z", "name":"Éclair", "contextWindow":1500000, "efforts":[]},
+        {"id":"b", "name":"ÉCOLE", "contextWindow":1000000, "efforts":[]},
+        {"id":"a", "name":"école", "contextWindow":1000000, "efforts":[]}
+    ]))
+    .unwrap();
+    l.models.query.replace_text("  ÉC  CONTEXT ");
+    let items = matches(&s);
+    assert_eq!(
+        items.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(),
+        ["z", "a", "b"]
+    );
+    assert_eq!(items[0].context(), "1.5M context");
+    assert_eq!(items[1].context(), "1M context");
+    live_mut(&mut s).models.query.replace_text("1.5m ÉC");
+    assert_eq!(matches(&s).len(), 1);
+}
+
+#[test]
 fn favorites_are_scoped_and_missing_models_remain_removable() {
     let mut s = catalogue();
     live_mut(&mut s)
@@ -136,6 +160,7 @@ fn families_use_their_company_even_through_other_connections() {
         ("devstral", Brand::Mistral),
         ("kimi-k2", Brand::Moonshot),
         ("o3", Brand::OpenAi),
+        ("O4-mini", Brand::OpenAi),
         ("grok-4", Brand::Xai),
         ("glm-5", Brand::Zai),
     ] {
@@ -150,6 +175,8 @@ fn families_use_their_company_even_through_other_connections() {
         Some(Brand::OpenAi)
     );
     assert_eq!(Brand::model("custom", "Custom", "local"), None);
+    assert_eq!(Brand::model("o10", "custom", "LOCAL"), None);
+    assert_eq!(Brand::model("o3alpha", "Gém", "CoDeX"), Some(Brand::OpenAi));
 }
 
 #[test]

@@ -26,7 +26,7 @@ pub(crate) fn pill(s: &Workspace, k: &Kit, context: Option<El>) -> El {
         return context.unwrap_or_else(el);
     };
     let source = owner.source();
-    let options = owner.options(l);
+    let options = owner.read_options(l);
     let id = options.model.as_deref().or(source.default_model(&l.app));
     let model = id.and_then(|id| source.model(&l.app, id));
     let name =
@@ -51,7 +51,10 @@ pub(crate) fn pill(s: &Workspace, k: &Kit, context: Option<El>) -> El {
     let enabled = owner.editable(l);
     let expanded = l.models.browsing().is_some();
     let effort = effort::display(model, options.effort.as_deref());
-    let fast = owner.fast_mode(l).is_some_and(|(_, enabled)| enabled);
+    let fast = owner.supports_fast_mode()
+        && model
+            .and_then(|model| Owner::fast_tier(model, &options))
+            .is_some_and(|(_, enabled)| enabled);
     let detail = match (effort, fast) {
         (Some(level), true) => Some(format!("{level} · Fast").into()),
         (None, true) => Some("Fast".into()),

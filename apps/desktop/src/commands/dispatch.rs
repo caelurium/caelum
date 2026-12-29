@@ -5,6 +5,7 @@ use crate::{
     panels::{self, Screen},
 };
 use caelum_core::application::commands::{COMMANDS, LocalCommand};
+use caelum_protocol::ProviderChoice;
 use rune::Tx;
 
 pub fn dispatch(s: &mut Workspace, tx: &mut Tx) -> bool {
@@ -19,10 +20,12 @@ pub fn dispatch(s: &mut Workspace, tx: &mut Tx) -> bool {
         let Some(draft) = l.composer.threads.get_mut(&thread) else {
             return false;
         };
-        let name = draft.text.text.trim().strip_prefix('/');
+        let Some(name) = draft.text.text.trim().strip_prefix('/') else {
+            return false;
+        };
         let Some(&(_, _, command)) = COMMANDS
             .iter()
-            .find(|(n, _, c)| name == Some(*n) && c.workspace_command())
+            .find(|(n, _, c)| name == *n && c.workspace_command())
         else {
             return false;
         };
@@ -30,15 +33,16 @@ pub fn dispatch(s: &mut Workspace, tx: &mut Tx) -> bool {
         crate::remote::draft_changed(l, &thread);
         return workspace_command(s, command);
     }
-    let Some(index) = crate::split::composer_target(live(s)) else {
+    let l = live(s);
+    let Some(index) = crate::split::composer_target(l) else {
         return false;
     };
-    if !live(s).app.sessions[index].scope.provider_available() {
+    let scope = &l.app.sessions[index].scope;
+    if !scope.provider_available() {
         return false;
     }
-    let input = live(s).drafts[index].text.clone();
-    let command = match LocalCommand::parse(&input, live(s).app.sessions[index].scope.provider) {
-        Ok(Some(command)) => command,
+    let (command, args) = match LocalCommand::parse(&l.drafts[index].text, scope.provider) {
+        Ok(Some((command, args))) => (command, args.to_owned()),
         Ok(None) => {
             crate::completion::sync_templates(live_mut(s));
             return false;
@@ -48,8 +52,7 @@ pub fn dispatch(s: &mut Workspace, tx: &mut Tx) -> bool {
             return true;
         }
     };
-    let (command, args) = command;
-    if super::controls::dispatch(s, tx, index, command, args) {
+    if super::controls::dispatch(s, tx, index, command, &args) {
         return true;
     }
     let l = live_mut(s);
@@ -92,19 +95,20 @@ pub fn dispatch(s: &mut Workspace, tx: &mut Tx) -> bool {
         | LocalCommand::Rename
         | LocalCommand::Rewind => unreachable!("conversation control dispatched above"),
         LocalCommand::Sessions => super::sessions::open_history(s, index, tx),
-        LocalCommand::Variants => open_variants(s, index),
-        LocalCommand::Effort => {
-            if args.is_empty() {
-                open_variants(s, index);
+        LocalCommand::Effort if !args.is_empty() => set_effort(s, index, &args),
+        LocalCommand::Variants | LocalCommand::Effort => {
+            if efforts(s, index).is_empty() {
+                live_mut(s).app.sessions[index].error =
+                    Some("No model effort variants are available for the selected model.".into());
             } else {
-                set_effort(s, index, args);
+                crate::models::open(s, None);
             }
         }
         LocalCommand::Timeline | LocalCommand::Checkpoints => {
             unreachable!("history navigation dispatched above")
         }
         LocalCommand::Usage => super::open_session_usage(s, index),
-        LocalCommand::SideQuestion => super::open_side(s, index, args, tx),
+        LocalCommand::SideQuestion => super::open_side(s, index, &args, tx),
         other => return workspace_command(s, other),
     }
     true
@@ -122,87 +126,49 @@ fn workspace_command(s: &mut Workspace, command: LocalCommand) -> bool {
     true
 }
 
-fn open_variants(s: &mut Workspace, index: usize) {
-    let session = &live(s).app.sessions[index];
-    let choices = live(s).app.choices.get(&session.scope);
-    let model_id = session
+fn efforts(s: &Workspace, index: usize) -> &[ProviderChoice] {
+    let app = &live(s).app;
+    let session = &app.sessions[index];
+    let Some(choices) = app.choices.get(&session.scope) else {
+        return &[];
+    };
+    let id = session
         .options
         .model
         .as_ref()
-        .or_else(|| choices.and_then(|choices| choices.default_model.as_ref()));
-    let has_variants = choices
-        .and_then(|choices| {
-            choices
-                .models
-                .iter()
-                .find(|model| Some(&model.id) == model_id)
-        })
-        .is_some_and(|model| !model.efforts.is_empty());
-    if has_variants {
-        crate::models::open(s, None);
-    } else {
-        live_mut(s).app.sessions[index].error =
-            Some("No model effort variants are available for the selected model.".into());
-    }
+        .or(choices.default_model.as_ref());
+    choices
+        .models
+        .iter()
+        .find(|m| Some(&m.id) == id)
+        .map_or(&[], |m| &m.efforts)
 }
 
 fn set_effort(s: &mut Workspace, index: usize, value: &str) {
-    let scope = live(s).app.sessions[index].scope.clone();
-    let choices = live(s).app.choices.get(&scope);
-    let model_id = live(s).app.sessions[index]
-        .options
-        .model
-        .clone()
-        .or_else(|| choices.and_then(|choices| choices.default_model.clone()));
-    let reset = matches!(
-        value.to_ascii_lowercase().as_str(),
-        "default" | "model default"
-    );
-
-    let effort = if reset {
-        Some(None)
-    } else {
-        choices
-            .and_then(|choices| {
-                choices
-                    .models
-                    .iter()
-                    .find(|model| Some(&model.id) == model_id.as_ref())
-            })
-            .and_then(|model| {
-                model
-                    .efforts
-                    .iter()
-                    .find(|effort| {
-                        effort.id.eq_ignore_ascii_case(value)
-                            || effort.name.eq_ignore_ascii_case(value)
-                    })
-                    .map(|effort| Some(effort.id.clone()))
-            })
-    };
-
-    if let Some(effort) = effort {
-        live_mut(s).app.set_effort(index, effort);
+    if value.eq_ignore_ascii_case("default") || value.eq_ignore_ascii_case("model default") {
+        live_mut(s).app.set_effort(index, None);
+        return;
+    }
+    let choices = efforts(s, index);
+    if let Some(effort) = choices
+        .iter()
+        .find(|e| e.id.eq_ignore_ascii_case(value) || e.name.eq_ignore_ascii_case(value))
+    {
+        let id = effort.id.clone();
+        live_mut(s).app.set_effort(index, Some(id));
         return;
     }
 
     let available = choices
-        .and_then(|choices| {
-            choices
-                .models
-                .iter()
-                .find(|model| Some(&model.id) == model_id.as_ref())
-        })
-        .map(|model| {
-            model
-                .efforts
-                .iter()
-                .map(|effort| effort.id.as_str())
-                .collect::<Vec<_>>()
-                .join(", ")
-        })
-        .filter(|values| !values.is_empty())
-        .unwrap_or_else(|| "none".into());
+        .iter()
+        .map(|e| e.id.as_str())
+        .collect::<Vec<_>>()
+        .join(", ");
+    let available = if available.is_empty() {
+        "none"
+    } else {
+        &available
+    };
     live_mut(s).app.sessions[index].error = Some(format!(
         "Unknown effort ‘{value}’. Available efforts: {available}. Use /effort default to reset."
     ));

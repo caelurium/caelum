@@ -63,16 +63,12 @@ impl Browser {
         }
     }
 
-    fn restore_paths(&self, diff: &CheckpointDiff) -> Vec<String> {
-        diff.paths
-            .iter()
-            .filter(|path| {
-                self.turn
-                    .as_ref()
-                    .is_none_or(|turn| turn.edits.iter().any(|edit| &edit.path == *path))
-            })
-            .cloned()
-            .collect()
+    fn restore_paths<'a>(&self, diff: &'a CheckpointDiff) -> impl Iterator<Item = &'a String> {
+        diff.paths.iter().filter(|path| {
+            self.turn
+                .as_ref()
+                .is_none_or(|turn| turn.edits.iter().any(|edit| &edit.path == *path))
+        })
     }
 
     fn diff<'a>(&self, l: &'a Live, cp: &TurnCheckpoint) -> Option<&'a CheckpointDiff> {
@@ -101,10 +97,7 @@ impl Browser {
             return None;
         }
         self.diff(l, cp).filter(|diff| {
-            !diff.paths.is_empty()
-                && !diff.working_tree.is_empty()
-                && !self.restore_paths(diff).is_empty()
-                && self.turn.as_ref().is_none_or(|turn| !turn.edits.is_empty())
+            !diff.working_tree.is_empty() && self.restore_paths(diff).next().is_some()
         })
     }
 }
@@ -290,7 +283,7 @@ pub(crate) fn view(s: &Workspace, k: &Kit) -> El {
     } else if loading {
         "Computing diff…".into()
     } else if let Some(diff) = diff {
-        let selected = browser.restore_paths(diff).len();
+        let selected = browser.restore_paths(diff).count();
         let kept = diff.paths.len().saturating_sub(selected);
         match (selected, kept) {
             (0, 0) => "Working tree matches checkpoint".into(),
@@ -453,14 +446,6 @@ fn prepare_restore(s: &mut Workspace, cp: &TurnCheckpoint) {
     let Some(diff) = browser.restorable(l, cp) else {
         return;
     };
-    let paths = browser.restore_paths(diff);
-    if paths.is_empty() {
-        return;
-    }
-    let edits = browser.turn.as_ref().map(|turn| turn.edits.clone());
-    if edits.as_ref().is_some_and(Vec::is_empty) {
-        return;
-    }
     let Some(route) = l.panels.route_id() else {
         return;
     };
@@ -468,8 +453,8 @@ fn prepare_restore(s: &mut Workspace, cp: &TurnCheckpoint) {
         route,
         checkpoint: cp.clone(),
         working_tree: diff.working_tree.clone(),
-        paths,
-        edits,
+        paths: browser.restore_paths(diff).cloned().collect(),
+        edits: browser.turn.as_ref().map(|turn| turn.edits.clone()),
     };
     l.commands.checkpoints.as_mut().unwrap().restore = Some(confirm);
     l.panels.set_overlay(Some(Screen::RestoreCheckpoint));

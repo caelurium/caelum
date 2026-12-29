@@ -39,7 +39,7 @@ struct Reasoning<'a> {
 fn reasoning<'a>(l: &'a Live, owner: &Owner, row: &'a Model) -> Option<Reasoning<'a>> {
     let current = row
         .current
-        .then(|| owner.options(l).effort)
+        .then(|| owner.read_options(l).effort.clone())
         .flatten()
         .filter(|id| !id.is_empty());
     let Some(model) = row.source.model(&l.app, &row.id) else {
@@ -104,7 +104,7 @@ fn apply(s: &mut Workspace, source: &Source, id: &str, level: Option<&str>) {
         return;
     };
     let current =
-        owner.source() == *source && owner.options(l).model.as_deref().unwrap_or_default() == id;
+        owner.owns(source) && owner.read_options(l).model.as_deref().unwrap_or_default() == id;
     // Validate the level before changing providers. A refresh may have retired it.
     if level.is_some_and(|v| {
         !source

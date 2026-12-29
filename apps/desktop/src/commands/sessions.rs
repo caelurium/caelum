@@ -52,7 +52,7 @@ impl Filter {
                 .app
                 .sessions
                 .iter()
-                .any(|s| s.key().as_ref() == Some(&key))
+                .any(|s| s.scope == key.scope && s.remote_id.as_ref() == Some(&key.id))
         {
             return None;
         }
@@ -70,74 +70,94 @@ impl Filter {
 
     pub fn rows(&self, l: &Live) -> Vec<FeedSession> {
         let query = self.search.text.trim().to_lowercase();
-        let local = l.app.sessions.iter().enumerate().filter(|(_, s)| {
-            !s.forgotten()
-                && match &self.source {
-                    Source::History(scope) => {
-                        s.remote_id.is_some()
-                            && s.scope.provider == scope.provider
-                            && if scope.provider == Provider::OpenCode {
-                                s.scope == *scope
-                            } else {
-                                l.app.group_path(&s.scope.project)
-                                    == l.app.group_path(&scope.project)
-                            }
+        self.matching_rows(l, &query).collect()
+    }
+
+    fn matching_rows<'a>(
+        &'a self,
+        l: &'a Live,
+        query: &'a str,
+    ) -> impl Iterator<Item = FeedSession> + 'a {
+        let machine = match &self.source {
+            Source::Machine(id) => l.app.remote.saved.checkouts.get(id).map(|c| (id, c)),
+            Source::History(_) => None,
+        };
+        let group = match &self.source {
+            Source::History(scope) if scope.provider != Provider::OpenCode => {
+                Some(l.app.group_path(&scope.project))
+            }
+            _ => None,
+        };
+        let mut local = l
+            .app
+            .sessions
+            .iter()
+            .enumerate()
+            .filter(move |(_, s)| {
+                !s.forgotten()
+                    && match &self.source {
+                        Source::History(scope) => {
+                            s.remote_id.is_some()
+                                && s.scope.provider == scope.provider
+                                && match group {
+                                    Some(path) => l.app.group_path(&s.scope.project) == path,
+                                    None => s.scope == *scope,
+                                }
+                        }
+                        Source::Machine(id) => {
+                            machine.is_some()
+                                && caelum_core::remote::native::checkout_id(&s.scope.project)
+                                    == Some(id.as_str())
+                        }
                     }
-                    Source::Machine(id) => {
-                        caelum_core::remote::native::checkout_id(&s.scope.project)
-                            == Some(id.as_str())
-                    }
-                }
+            })
+            .peekable();
+        let boat = machine.filter(|(_, c)| c.ssh_machine_id().is_none());
+        let has_local = boat.is_some() && local.peek().is_some();
+        let remote = boat.into_iter().flat_map(move |(id, c)| {
+            std::iter::once(&c.thread)
+                .chain(&c.other_threads)
+                .filter(move |t| !(has_local && t.local_id.is_none() && t.is_blank()))
+                .filter(move |t| {
+                    ui::picker::matches_terms(
+                        query,
+                        &[
+                            t.title(),
+                            t.provider.name(),
+                            c.title(),
+                            &c.source.repository,
+                            c.branch().unwrap_or(""),
+                        ],
+                    )
+                })
+                .map(move |t| {
+                    FeedSession::Vm(VmLink {
+                        checkout: id.clone(),
+                        thread: t.editor_key(id).to_owned(),
+                    })
+                })
         });
-        let has_local = local.clone().next().is_some();
-        let local = local
-            .filter(|(_, session)| {
-                l.app.session_matches(session, &query)
-                    || session
-                        .remote_id
-                        .as_deref()
-                        .is_some_and(|id| id.to_lowercase().contains(&query))
+        // OpenCode puts working sessions first. Partition before text matching so
+        // finding the initial cursor can stop at the first openable result.
+        let working_first =
+            matches!(&self.source, Source::History(scope) if scope.provider == Provider::OpenCode);
+        let working = working_first.then(|| local.clone().filter(|(_, s)| s.working()));
+        let local = working
+            .into_iter()
+            .flatten()
+            .chain(local.filter(move |(_, s)| !working_first || !s.working()))
+            .filter(move |(_, session)| {
+                l.app.session_matches(session, query)
+                    || session.remote_id.as_deref().is_some_and(|id| {
+                        if id.is_ascii() && !id.bytes().any(|b| b.is_ascii_uppercase()) {
+                            id.contains(query)
+                        } else {
+                            id.to_lowercase().contains(query)
+                        }
+                    })
             })
             .map(|(i, _)| FeedSession::Local(i));
-        let Source::Machine(id) = &self.source else {
-            let mut rows: Vec<_> = local.collect();
-            if matches!(&self.source, Source::History(scope) if scope.provider == Provider::OpenCode)
-            {
-                rows.sort_by_key(
-                    |row| !matches!(row, FeedSession::Local(i) if l.app.sessions[*i].working()),
-                );
-            }
-            return rows;
-        };
-        let Some(c) = l.app.remote.saved.checkouts.get(id) else {
-            return vec![];
-        };
-        if c.ssh_machine_id().is_some() {
-            return local.collect();
-        }
-        std::iter::once(&c.thread)
-            .chain(&c.other_threads)
-            .filter(|t| !(has_local && t.local_id.is_none() && t.is_blank()))
-            .filter(|t| {
-                ui::picker::matches_terms(
-                    &query,
-                    &[
-                        t.title(),
-                        t.provider.name(),
-                        c.title(),
-                        &c.source.repository,
-                        c.branch().unwrap_or(""),
-                    ],
-                )
-            })
-            .map(|t| {
-                FeedSession::Vm(VmLink {
-                    checkout: id.clone(),
-                    thread: t.editor_key(id).to_owned(),
-                })
-            })
-            .chain(local)
-            .collect()
+        remote.chain(local)
     }
 
     pub fn can_switch(&self, l: &Live) -> bool {
@@ -158,17 +178,8 @@ impl Filter {
     pub fn notice<'a>(&self, l: &'a Live) -> Option<&'a str> {
         match &self.source {
             Source::History(scope) => l.app.notices.get(scope).map(String::as_str),
-            Source::Machine(id) => {
-                let personal = l
-                    .app
-                    .remote
-                    .saved
-                    .checkouts
-                    .get(id)
-                    .is_some_and(|c| c.ssh_machine_id().is_some());
-                (!personal && !l.app.can_switch_vm_thread(id))
-                    .then_some("Finish the current VM operation before switching conversations.")
-            }
+            Source::Machine(_) => (!self.can_switch(l))
+                .then_some("Finish the current VM operation before switching conversations."),
         }
     }
 
@@ -186,14 +197,8 @@ impl Filter {
                     .key("refresh-provider-history"),
             ),
             Source::Machine(id) => {
-                let personal = l
-                    .app
-                    .remote
-                    .saved
-                    .checkouts
-                    .get(id)
-                    .is_some_and(|c| c.ssh_machine_id().is_some());
-                let action = if personal {
+                let checkout = l.app.remote.saved.checkouts.get(id);
+                let action = if checkout.is_some_and(|c| c.ssh_machine_id().is_some()) {
                     quiet_button(&crate::PLUS, "New session")
                         .disabled(!l.app.can_open_vm_session(id))
                         .on_press(new_native_session)
@@ -206,16 +211,7 @@ impl Filter {
                         .build(k)
                         .key("new-vm-session")
                 };
-                (
-                    l.app
-                        .remote
-                        .saved
-                        .checkouts
-                        .get(id)
-                        .map_or("VM", |c| c.title())
-                        .to_owned(),
-                    action,
-                )
+                (checkout.map_or("VM", |c| c.title()).to_owned(), action)
             }
         };
         SidebarHeader::new(label)
@@ -278,7 +274,8 @@ pub(crate) fn search_changed(s: &mut Workspace, tx: &mut Tx) {
     let cursor = if filter.search.text.trim().is_empty() || !filter.can_switch(l) {
         None
     } else {
-        filter.rows(l).into_iter().find(|r| r.can_open(&l.app))
+        let query = filter.search.text.trim().to_lowercase();
+        filter.matching_rows(l, &query).find(|r| r.can_open(&l.app))
     };
     live_mut(s).commands.sessions.as_mut().unwrap().cursor = cursor;
     tx.scroll_to_instant("scoped-sidebar-scroll", 0., 0.);
@@ -407,7 +404,7 @@ pub(crate) fn search_result(
     ev: &KeyEvent,
     tx: &Tx,
 ) -> Option<usize> {
-    let current = rows.iter().position(|row| Some(row) == cursor);
+    let current = cursor.and_then(|cursor| rows.iter().position(|row| row == cursor));
     let enabled = |&i: &usize| rows[i].can_open(&l.app);
     match ev.key {
         Key::Enter if tx.key_repeat() => None,
@@ -464,4 +461,35 @@ pub fn key(s: &mut Workspace, ev: &KeyEvent, tx: &mut Tx) -> bool {
         }
     }
     true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn history_cursor_follows_working_first_order_and_case_insensitive_ids() {
+        let mut s = Workspace::live(None);
+        let scope = Scope {
+            project: "/history".into(),
+            provider: Provider::OpenCode,
+        };
+        let l = live_mut(&mut s);
+        for (id, working) in [("ses_Ab1", false), ("ses_ab2", true), ("ses_AB3", true)] {
+            let index = l.app.new_session(scope.clone());
+            let session = &mut l.app.sessions[index];
+            session.remote_id = Some(id.into());
+            session.conversation.set_working(working);
+        }
+        let mut tx = Tx::default();
+        open(&mut s, Source::History(scope), &mut tx);
+        let filter = live_mut(&mut s).commands.sessions.as_mut().unwrap();
+        filter.search.replace_text(" ses_ab ");
+        search_changed(&mut s, &mut tx);
+        let l = live(&s);
+        let filter = l.commands.sessions.as_ref().unwrap();
+        assert_eq!(filter.cursor, Some(FeedSession::Local(1)));
+        assert_eq!(filter.rows(l), [1, 2, 0].map(FeedSession::Local));
+        assert!(filter.exact_target(l).is_none());
+    }
 }

@@ -19,8 +19,15 @@ pub(super) enum Brand {
 }
 
 impl Brand {
-    pub(super) fn provider(id: &str) -> Option<Self> {
-        Some(match id.to_ascii_lowercase().as_str() {
+    fn provider(id: &str) -> Option<Self> {
+        let lower;
+        let id = if id.bytes().any(|b| b.is_ascii_uppercase()) {
+            lower = id.to_ascii_lowercase();
+            lower.as_str()
+        } else {
+            id
+        };
+        Some(match id {
             "alibaba" | "alibaba-cn" | "qwen" => Self::Alibaba,
             "anthropic" => Self::Anthropic,
             "deepseek" => Self::DeepSeek,
@@ -39,42 +46,40 @@ impl Brand {
 
     pub(super) fn model(id: &str, name: &str, connection: &str) -> Option<Self> {
         for value in [id.rsplit('/').next().unwrap_or(id), name] {
-            let value = value.to_ascii_lowercase();
-            let brand = if value.starts_with("claude") {
-                Some(Self::Anthropic)
-            } else if value.starts_with("gpt-")
-                || value.starts_with("chatgpt-")
-                || ["o1", "o3", "o4"]
-                    .iter()
-                    .any(|prefix| value == *prefix || value.starts_with(&format!("{prefix}-")))
-            {
-                Some(Self::OpenAi)
-            } else if value.starts_with("gemini") || value.starts_with("gemma") {
-                Some(Self::Google)
-            } else if value.starts_with("deepseek") {
-                Some(Self::DeepSeek)
-            } else if value.starts_with("kimi") || value.starts_with("moonshot") {
-                Some(Self::Moonshot)
-            } else if value.starts_with("minimax") {
-                Some(Self::MiniMax)
-            } else if value.starts_with("glm") {
-                Some(Self::Zai)
-            } else if value.starts_with("qwen") || value.starts_with("qwq") {
-                Some(Self::Alibaba)
-            } else if value.starts_with("llama") {
-                Some(Self::Meta)
-            } else if ["mistral", "mixtral", "devstral", "codestral", "magistral"]
-                .iter()
-                .any(|p| value.starts_with(p))
-            {
-                Some(Self::Mistral)
-            } else if value.starts_with("grok") {
-                Some(Self::Xai)
-            } else {
-                None
+            let starts = |prefix: &str| {
+                value
+                    .get(..prefix.len())
+                    .is_some_and(|head| head.eq_ignore_ascii_case(prefix))
             };
-            if brand.is_some() {
-                return brand;
+            if starts("claude") {
+                return Some(Self::Anthropic);
+            } else if starts("gpt-")
+                || starts("chatgpt-")
+                || (["o1", "o3", "o4"].into_iter().any(starts)
+                    && matches!(value.as_bytes().get(2), None | Some(b'-')))
+            {
+                return Some(Self::OpenAi);
+            } else if starts("gemini") || starts("gemma") {
+                return Some(Self::Google);
+            } else if starts("deepseek") {
+                return Some(Self::DeepSeek);
+            } else if starts("kimi") || starts("moonshot") {
+                return Some(Self::Moonshot);
+            } else if starts("minimax") {
+                return Some(Self::MiniMax);
+            } else if starts("glm") {
+                return Some(Self::Zai);
+            } else if starts("qwen") || starts("qwq") {
+                return Some(Self::Alibaba);
+            } else if starts("llama") {
+                return Some(Self::Meta);
+            } else if ["mistral", "mixtral", "devstral", "codestral", "magistral"]
+                .into_iter()
+                .any(starts)
+            {
+                return Some(Self::Mistral);
+            } else if starts("grok") {
+                return Some(Self::Xai);
             }
         }
         Self::provider(connection)
