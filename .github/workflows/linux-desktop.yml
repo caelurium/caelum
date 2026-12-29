@@ -80,6 +80,9 @@ jobs:
         with:
           shared-key: linux-desktop-${{ matrix.arch }}-appimage
           save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: configure-pr-package
+        if: github.event_name == 'pull_request'
+        run: cat .cargo/pr-package.toml >> .cargo/config.toml
       - name: Package and audit AppImage
         env:
           TARGET: ${{ matrix.arch }}-unknown-linux-gnu
