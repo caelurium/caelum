@@ -7,7 +7,7 @@ TEST_SESSION ?= $(if $(filter Linux,$(HOST)),dbus-run-session --,)
 
 SPOCK ?= spock
 
-.PHONY: help dev app build cli cli-run format lint structure test specs check previews
+.PHONY: help dev app build cli cli-run format lint structure test test-scripts test-rust specs check previews
 help:
 	@printf '%s\n' \
 	  'Caelum native development:' \
@@ -15,6 +15,7 @@ help:
 	  '  make app               Build the native desktop package' \
 	  '  make cli               Build the standalone CLI' \
 	  '  make cli-run PROJECT=. Open a project in the installed app' \
+	  '  make test-scripts      Run Python tooling and preview tests' \
 	  '  make previews          Capture native reference screens' \
 	  '  make check-preview     Run checks and build the preview executable' \
 	  '  make specs             Run Spock formal specs' \
@@ -47,16 +48,18 @@ lint:
 structure:
 	python3 scripts/structure/run.py --root . --base HEAD --config .github/rust-structure.json $(STRUCTURE_ARGS)
 	python3 scripts/structure/checks.py --root .
-test:
-	$(TEST_SESSION) cargo test --locked $(PACKAGES) -- --test-threads=4
+test: test-scripts test-rust
+test-scripts:
 	python3 -m unittest discover -s scripts/structure -p 'test_*.py'
 	python3 -m unittest discover -s scripts/release -p 'test_*.py'
 	python3 -m unittest discover -s scripts/profile -p 'test_*.py'
 	python3 -m unittest discover -s scripts/dev -p 'test_*.py'
 	python3 -m unittest discover -s apps/desktop/preview -p 'test_*.py'
+test-rust:
+	$(TEST_SESSION) cargo test --locked $(PACKAGES) -- --test-threads=4
 specs:
 	$(SPOCK) test specs/
-check: structure format lint test
+check: structure format test-scripts lint test-rust
 previews:
 	python3 apps/desktop/preview/capture.py $(PREVIEW_ARGS)
 
