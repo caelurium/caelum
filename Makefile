@@ -7,7 +7,7 @@ TEST_SESSION ?= $(if $(filter Linux,$(HOST)),dbus-run-session --,)
 
 SPOCK ?= spock
 
-.PHONY: help dev app build cli cli-run format lint structure test specs check check-preview previews
+.PHONY: help dev app build cli cli-run format lint structure test specs check previews
 help:
 	@printf '%s\n' \
 	  'Caelum native development:' \
@@ -57,8 +57,10 @@ test:
 specs:
 	$(SPOCK) test specs/
 check: structure format lint test
+previews:
+	python3 apps/desktop/preview/capture.py $(PREVIEW_ARGS)
+
+.PHONY: check-preview
 check-preview: export CARGO_TARGET_DIR := target
 check-preview: check
 	cargo build --locked -p caelum-desktop
-previews:
-	python3 apps/desktop/preview/capture.py $(PREVIEW_ARGS)
