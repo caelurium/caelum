@@ -771,7 +771,6 @@ mod tests {
         let content = read_text_file(&project, "boundary.txt").unwrap();
         assert!(content.truncated);
         assert_eq!(content.content.len(), MAX_TEXT_FILE_BYTES - 1);
-        assert!(content.content.is_char_boundary(content.content.len()));
     }
 
     #[test]

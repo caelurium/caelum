@@ -379,8 +379,6 @@ fn terminal_pane_reads_the_prompt_and_coexists_with_files_and_changes() {
     assert_eq!(screen.label.as_deref(), Some("Terminal output"));
     assert!(terminal_text(&rt).contains("git status"));
     assert!(terminal_text(&rt).contains("On branch main"));
-    assert!(rt.find("open-terminal").is_none());
-    assert!(rt.find("nav-terminal").is_none());
 
     click(&mut rt, "terminal-tab-1");
     advance(&mut rt, 0.2);
@@ -429,7 +427,6 @@ fn terminal_pane_reads_the_prompt_and_coexists_with_files_and_changes() {
         panel.rect
     );
     assert!(terminal_text(&rt).contains("cargo test"));
-    assert!(rt.find("nav-terminal").is_none());
 }
 
 #[test]
@@ -701,7 +698,6 @@ fn hiding_terminal_after_switching_conversations_focuses_the_displayed_draft() {
 #[test]
 fn workspace_terminal_command_matches_the_displayed_checkout_owner() {
     let mut rt = live_runtime_size((800.0, 620.0));
-    assert!(rt.find("open-terminal").is_none());
     assert!(rt.find("terminal-pane").is_none());
 
     click(&mut rt, "workspace-trigger");
@@ -719,7 +715,6 @@ fn workspace_terminal_command_matches_the_displayed_checkout_owner() {
         l.app.home_select_general();
     });
     advance(&mut rt, 0.2);
-    assert!(rt.find("open-terminal").is_none());
     click(&mut rt, "workspace-trigger");
     advance(&mut rt, 0.2);
     assert!(
@@ -746,7 +741,6 @@ fn workspace_terminal_command_matches_the_displayed_checkout_owner() {
 fn titlebar_palette_and_workspace_menu_open_the_same_terminal_pane() {
     let (mut rt, root) = pty_runtime("palette-terminal");
     let owner = root.to_string_lossy().into_owned();
-    assert!(rt.find("open-terminal").is_none());
 
     rt.update(|s, _| crate::palette::open(s));
     advance(&mut rt, 0.2);

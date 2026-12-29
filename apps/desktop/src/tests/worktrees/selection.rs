@@ -173,7 +173,7 @@ fn composer_quick_create_retargets_draft_without_opening_worktree_form() {
 
 #[test]
 fn default_worktree_uses_session_title_as_display_name() {
-    let mut rt = live_runtime_size((800., 620.));
+    let mut app = caelum_core::application::Workspace::default();
     let tree: caelum_protocol::GitWorktree = serde_json::from_value(serde_json::json!({
         "path": "/worktrees/work-session-18",
         "project": {"path": "/worktrees/work-session-18", "name": "work-session-18"},
@@ -182,22 +182,19 @@ fn default_worktree_uses_session_title_as_display_name() {
         "available": true
     }))
     .unwrap();
-    rt.update(|s, _| {
-        let app = &mut live_mut(s).app;
-        let idx = app.new_session(caelum_core::application::Scope {
-            project: "/worktrees/work-session-18".into(),
-            provider: caelum_core::application::Provider::OpenCode,
-        });
-        app.sessions[idx].title = "Fix worktree switching".into();
+    let idx = app.new_session(caelum_core::application::Scope {
+        project: tree.path.clone(),
+        provider: caelum_core::application::Provider::OpenCode,
     });
+    app.sessions[idx].title = "Fix worktree switching".into();
     assert_eq!(
-        crate::checkouts::display_name(&live(&rt.state).app, &tree),
+        crate::checkouts::display_name(&app, &tree),
         "Fix worktree switching"
     );
     let mut renamed = tree;
     renamed.label = Some("Custom label".into());
     assert_eq!(
-        crate::checkouts::display_name(&live(&rt.state).app, &renamed),
+        crate::checkouts::display_name(&app, &renamed),
         "Custom label"
     );
 }

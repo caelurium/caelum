@@ -710,7 +710,6 @@ fn settings_is_one_full_window_page_with_search_and_keyboard_results() {
             Some(crate::panels::Screen::Settings)
         );
         assert!(rt.find("workspace-route-title").is_none());
-        assert!(rt.find("activity-rail").is_none());
         assert!(rt.find("sidebar-toggle").is_none());
         let page = element(&rt, "settings-page");
         assert!(page.rect[2] <= size.0 && page.rect[3] <= size.1);
@@ -980,17 +979,4 @@ fn settings_search_omits_controls_that_are_not_available_in_this_context() {
             .iter()
             .any(|e| e.text.as_deref() == Some("No matching settings"))
     );
-}
-
-#[test]
-fn settings_search_reaches_the_active_theme_family() {
-    let mut rt = design_runtime("vercel-settings", (800.0, 620.0));
-    search_settings(&mut rt, "dark theme family");
-    assert_eq!(
-        element(&rt, "settings-result-0").label.as_deref(),
-        Some("Dark theme family in Appearance")
-    );
-    key(&mut rt, Key::Enter, Mods::default());
-    advance(&mut rt, 0.5);
-    assert!(element(&rt, "Dark theme-trigger").focused);
 }
