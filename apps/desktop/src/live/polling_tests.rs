@@ -39,6 +39,63 @@ fn cleanup_deadline_survives_motion_and_a_sleep_past_the_due_date() {
     assert_eq!(rt.next_wake(), Some(week));
 }
 
+#[test]
+fn auto_resume_wake_tracks_visibility_and_cancellation() {
+    use caelum_core::application::{AutoResumeReason, QueueState, QueuedPrompt, WaitingResume};
+    use std::time::{Duration, UNIX_EPOCH};
+
+    let base_ms = 1_800_000_000_000_u64;
+    let deadline = base_ms + 10_500;
+    let mut state = Workspace::live(None);
+    {
+        let l = live_mut(&mut state);
+        let index = l.app.new_session(Scope {
+            project: "/evaluation".into(),
+            provider: Provider::Codex,
+        });
+        let session = &mut l.app.sessions[index];
+        session.remote_id = Some("thread-auto-resume".into());
+        session.queue.push(QueuedPrompt {
+            skills: Vec::new(),
+            provider_command: false,
+            text: "Continue after rate limit".into(),
+            options: Default::default(),
+        });
+        session.queue_state = QueueState::Waiting(WaitingResume {
+            attempt: 1,
+            reason: AutoResumeReason::RateLimited {
+                reset_at_ms: Some(deadline),
+            },
+            resume_at_ms: deadline,
+            retries: 0,
+            detail: "HTTP 429 Too Many Requests".into(),
+        });
+        l.app.select(index);
+        l.sync_editors();
+    }
+    let mut rt = rune::Runtime::new(
+        state,
+        |_, _| rune::col(),
+        (800., 620.),
+        rune::Env::default(),
+    );
+    rt.set_wall_time(UNIX_EPOCH + Duration::from_millis(base_ms));
+    rt.poll =
+        Some(|s, _, tx| crate::panels::poll_auto_resume(live_mut(s), tx.unix_ms() as u64, tx));
+    rt.frame(0.);
+    assert_eq!(rt.next_wake(), Some(Duration::from_secs(1)));
+    for _ in 0..64 {
+        rt.frame(1. / 64.);
+    }
+    assert_eq!(rt.next_wake(), Some(Duration::from_secs(1)));
+    live_mut(&mut rt.state).panels.screen = crate::panels::Screen::Overview;
+    rt.frame(0.);
+    assert_eq!(rt.next_wake(), Some(Duration::from_millis(9_500)));
+    assert!(live_mut(&mut rt.state).app.cancel_auto_resume(0));
+    rt.frame(0.);
+    assert_eq!(rt.next_wake(), None);
+}
+
 fn settle_store(live: &mut Live) {
     for (id, command) in live.app.commands() {
         if matches!(command, Command::Save(..)) {
