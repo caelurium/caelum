@@ -53,29 +53,7 @@ pub(super) fn apply_history_usage(conversation: &mut Conversation, data: &[Value
 
 fn apply_usage_value(conversation: &mut Conversation, data: &Value) {
     if let Some(used) = data["used"].as_u64() {
-        let cached_input = data["cachedInputTokens"]
-            .as_u64()
-            .or(data["cachedReadTokens"].as_u64());
-        let cache_write = data["cachedWriteTokens"].as_u64();
-        let input = data["inputTokens"].as_u64().map(|n| {
-            n.saturating_sub(cached_input.unwrap_or(0))
-                .saturating_sub(cache_write.unwrap_or(0))
-        });
-        let reasoning = data["reasoningOutputTokens"]
-            .as_u64()
-            .or(data["thoughtTokens"].as_u64());
-        let output = data["outputTokens"]
-            .as_u64()
-            .map(|n| n.saturating_sub(reasoning.unwrap_or(0)));
-        conversation.used_tokens = Some(used);
-        conversation.token_usage = Some(super::TokenUsage {
-            total: used,
-            input,
-            cached_input,
-            cache_write,
-            output,
-            reasoning,
-        });
+        conversation.set_usage(data, used, data["cachedWriteTokens"].as_u64());
     }
     if let Some(size) = data["size"].as_u64().filter(|n| *n > 0) {
         conversation.context_window = Some(size);
@@ -115,9 +93,22 @@ pub(super) fn apply_event(conversation: &mut Conversation, method: &str, data: &
             }
         }
         "user_message_chunk" => {
-            let text = crate::antigravity::protocol::chunk_text(data);
+            let mut text = crate::antigravity::protocol::chunk_text(data);
             if text.is_empty() {
                 return;
+            }
+            // ACP echoes the serialized text block, not local attachment markup.
+            // A separate context block may follow it, even in the same chunk.
+            if let Some(pending) = conversation.entries.last_mut().filter(|e| e.optimistic()) {
+                let echo = crate::antigravity::protocol::prompt_text(&pending.text, |_, _| {});
+                pending.stream.push_str(&text);
+                if echo.starts_with(&pending.stream) {
+                    return;
+                }
+                text = std::mem::take(&mut pending.stream);
+                if text.starts_with(&echo) {
+                    text.drain(..echo.len());
+                }
             }
             let id = active_stream_id(conversation, EntryKind::User, "acp-live-user");
             conversation.delta(id, EntryKind::User, &text, false);

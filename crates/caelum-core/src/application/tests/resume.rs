@@ -210,6 +210,76 @@ fn event(method: &str, mut data: serde_json::Value) -> Event {
     })
 }
 
+fn plan_page(title: &str) -> Box<SessionHistoryPage> {
+    let mut page = history(false);
+    page.data.push(json!({
+        "id":format!("msg_{title}"), "type":"assistant",
+        "content":[{"id":format!("tool_{title}"), "type":"tool", "name":"todowrite",
+            "state":{"status":"completed", "input":{"todos":[{"content":title}]}}}]
+    }));
+    page
+}
+
+#[test]
+fn first_page_restores_tasks_unless_a_live_plan_already_arrived() {
+    for live in [false, true] {
+        let mut workspace = Workspace::default();
+        let (index, request, summary) = begin(&mut workspace);
+        if live {
+            workspace.apply(event("todo.updated", json!({"todos":[{"content":"Live"}]})));
+        }
+        workspace.apply(Event::Completed(
+            request,
+            Ok(Reply::Resumed(summary, plan_page("Saved"))),
+        ));
+        let tasks = &workspace.sessions[index].conversation.tasks;
+        assert_eq!(
+            tasks.active_step().unwrap().title,
+            if live { "Live" } else { "Saved" }
+        );
+    }
+}
+
+#[test]
+fn only_plan_updates_supersede_an_in_flight_task_refresh() {
+    for live in [false, true] {
+        let mut workspace = Workspace::default();
+        let (index, request, summary) = begin(&mut workspace);
+        workspace.apply(Event::Completed(
+            request,
+            Ok(Reply::Resumed(summary.clone(), plan_page("Original"))),
+        ));
+        workspace.commands();
+        workspace.refresh(index);
+        let refresh = workspace.commands().pop().unwrap().0;
+        if live {
+            workspace.apply(event("todo.updated", json!({"todos":[{"content":"Live"}]})));
+        }
+        workspace.apply(event(
+            "session.text.delta",
+            json!({"assistantMessageID":"answer","delta":"Working"}),
+        ));
+        workspace.apply(Event::Completed(refresh, Ok(Reply::Session(summary))));
+        let (fetch, command) = workspace.commands().pop().unwrap();
+        assert!(matches!(command, Command::History(_, None)));
+        workspace.apply(Event::Completed(
+            fetch,
+            Ok(Reply::History(*plan_page("Updated"))),
+        ));
+        workspace.apply(event(
+            "message.updated",
+            json!({
+                "message":{"id":"note","type":"assistant","content":[{"type":"text","text":"Done"}]}
+            }),
+        ));
+        let tasks = &workspace.sessions[index].conversation.tasks;
+        assert_eq!(
+            tasks.active_step().unwrap().title,
+            if live { "Live" } else { "Updated" }
+        );
+    }
+}
+
 #[test]
 fn bundled_resume_is_ready_without_a_history_command_and_recovers_inbox_before_queueing() {
     let mut workspace = Workspace::default();
