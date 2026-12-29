@@ -25,6 +25,10 @@ thiserror = "2"
 opt-level = 1
 debug = 0
 
+# Rebuild the desktop test harness quickly while keeping Rune and core optimized.
+[profile.test.package.caelum-desktop]
+opt-level = 0
+
 [profile.release]
 lto = "thin"
 codegen-units = 1

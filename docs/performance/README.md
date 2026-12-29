@@ -100,7 +100,7 @@ Rune's headless replay omits `App::on_frame_drawn`. To include Caelum's presente
 observation in CPU measurements, run the opt-in profile alone:
 
 ```sh
-nix develop -c cargo test --locked -p caelum-desktop session_hover_switch_profile \
+nix develop -c cargo test --locked --profile dev -p caelum-desktop session_hover_switch_profile \
   -- --ignored --nocapture --test-threads=1
 ```
 
