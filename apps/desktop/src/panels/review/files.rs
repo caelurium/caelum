@@ -76,22 +76,42 @@ pub(super) fn search(view: &ReviewView, k: &Kit) -> El {
 fn changed(s: &mut Workspace, tx: &mut Tx) {
     let l = live_mut(s);
     let view = &mut l.panels.review_view;
-    view.cursor = l.panels.review.as_ref().and_then(|target| {
-        let review = l.app.services.reviews.get(target)?;
-        let query = view.search.text.trim();
-        if query.is_empty() {
-            return None;
+    let query = view.search.text.trim();
+    if query.is_empty() {
+        view.cursor = None;
+        if let Some(path) = &view.file {
+            tx.scroll_center_in_instant(SCROLL, format!("review-file-{path}"));
+            return;
         }
-        let first = matching(review, query).next()?;
-        Some(review.files()[first].path.clone())
-    });
-    if view.search.text.trim().is_empty()
-        && let Some(path) = &view.file
-    {
-        tx.scroll_center_in_instant(SCROLL, format!("review-file-{path}"));
     } else {
-        tx.scroll_to_instant(SCROLL, 0., 0.);
+        view.cursor = l.panels.review.as_ref().and_then(|target| {
+            let review = l.app.services.reviews.get(target)?;
+            let first = matching(review, query).next()?;
+            Some(review.files()[first].path.clone())
+        });
     }
+    tx.scroll_to_instant(SCROLL, 0., 0.);
+}
+
+// Stop at the highlighted path and its neighbor. A refresh may have removed
+// the highlight: arrow keys restart at the first match, but Enter must not.
+fn destination<'a>(review: &'a Review, view: &ReviewView, key: &Key) -> Option<&'a str> {
+    let mut paths = matching(review, &view.search.text).map(|i| review.files()[i].path.as_str());
+    let selected = view.highlighted_file();
+    let mut first = None;
+    let mut previous = None;
+    while let Some(path) = paths.next() {
+        first.get_or_insert(path);
+        if Some(path) == selected {
+            return Some(match key {
+                Key::Up => previous.unwrap_or(path),
+                Key::Down => paths.next().unwrap_or(path),
+                _ => path,
+            });
+        }
+        previous = Some(path);
+    }
+    first.filter(|_| *key != Key::Enter)
 }
 
 fn key(s: &mut Workspace, ev: &KeyEvent, tx: &mut Tx) -> bool {
@@ -121,28 +141,16 @@ fn key(s: &mut Workspace, ev: &KeyEvent, tx: &mut Tx) -> bool {
     else {
         return true;
     };
-    let rows: Vec<_> = matching(review, &view.search.text).collect();
-    if rows.is_empty() {
+    let Some(path) = destination(review, view, &ev.key).map(str::to_owned) else {
         return true;
-    }
-    let path = |i: usize| &review.files()[rows[i]].path;
-    let current = (0..rows.len()).find(|&i| Some(path(i).as_str()) == view.highlighted_file());
+    };
     if ev.key == Key::Enter {
-        if !tx.key_repeat()
-            && let Some(i) = current
-        {
-            let path = path(i).clone();
+        if !tx.key_repeat() {
             select(s, &path, tx);
         }
     } else {
-        let next = match (&ev.key, current) {
-            (Key::Down, Some(i)) => (i + 1).min(rows.len() - 1),
-            (Key::Up, Some(i)) => i.saturating_sub(1),
-            _ => 0,
-        };
-        tx.scroll_center_in_instant(SCROLL, format!("review-file-{}", path(next)));
-        let next_path = path(next).clone();
-        live_mut(s).panels.review_view.cursor = Some(next_path);
+        tx.scroll_center_in_instant(SCROLL, format!("review-file-{path}"));
+        live_mut(s).panels.review_view.cursor = Some(path);
     }
     true
 }

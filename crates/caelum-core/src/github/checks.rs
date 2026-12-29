@@ -1,21 +1,27 @@
-use super::*;
+use super::{gh_executable, github_command, validate_head, Gh, GitHubError, PullRequestUrl};
 use caelum_protocol::GitHubCheckLogs;
 use reqwest::Url;
+use std::{path::Path, time::Duration};
 
 const MAX_LOG_BYTES: usize = 48 * 1024;
 
 pub fn parse_actions_run(details_url: &str) -> Option<(u64, Option<u64>)> {
     let parsed = Url::parse(details_url).ok()?;
-    let segments: Vec<_> = parsed.path_segments()?.collect();
-    let runs_pos = segments
-        .windows(2)
-        .position(|pair| pair == ["actions", "runs"])?;
-    let run_id = segments.get(runs_pos + 2)?.parse::<u64>().ok()?;
-    let job_id = segments.get(runs_pos + 3..).and_then(|tail| {
-        tail.windows(2)
-            .find(|pair| matches!(pair[0], "job" | "jobs"))
-            .and_then(|pair| pair[1].parse::<u64>().ok())
-    });
+    actions_run(&parsed)
+}
+
+fn actions_run(parsed: &Url) -> Option<(u64, Option<u64>)> {
+    let mut segments = parsed.path_segments()?.peekable();
+    loop {
+        segments.find(|&part| part == "actions")?;
+        if segments.next_if_eq(&"runs").is_some() {
+            break;
+        }
+    }
+    let run_id = segments.next()?.parse().ok()?;
+    let job_id = segments
+        .find(|&part| matches!(part, "job" | "jobs"))
+        .and_then(|_| segments.next()?.parse().ok());
     Some((run_id, job_id))
 }
 
@@ -27,7 +33,7 @@ pub fn pull_request_check_logs(
     details_url: &str,
 ) -> Result<GitHubCheckLogs, GitHubError> {
     check_logs(
-        &gh_executable(),
+        gh_executable(),
         project_path.as_ref(),
         url,
         head_oid,
@@ -44,24 +50,28 @@ pub(super) fn check_logs(
     check_name: &str,
     details_url: &str,
 ) -> Result<GitHubCheckLogs, GitHubError> {
-    let pr = pull_request_url(url)?;
+    let pr = PullRequestUrl::parse(url)?;
     validate_head(head_oid)?;
     let parsed_details = Url::parse(details_url).map_err(|_| GitHubError::InvalidUrl)?;
-    if parsed_details.host_str() != pr.host_str() {
+    if parsed_details.host_str() != Some(pr.host()) {
         return Err(GitHubError::Command(
             "Check details URL does not match the pull request host.".into(),
         ));
     }
-    let (run_id, job_id) = parse_actions_run(details_url).ok_or_else(|| {
+    let (run_id, job_id) = actions_run(&parsed_details).ok_or_else(|| {
         GitHubError::Command(
             "Failure logs are only available for GitHub Actions workflow runs.".into(),
         )
     })?;
-    let segments: Vec<_> = pr.path_segments().ok_or(GitHubError::InvalidUrl)?.collect();
-    let repo = format!("{}/{}", segments[0], segments[1]);
     let project = executable.project(project_path)?;
     let mut command = github_command(executable, project.path());
-    command.args(["run", "view", &run_id.to_string(), "--repo", &repo]);
+    command.args([
+        "run",
+        "view",
+        &run_id.to_string(),
+        "--repo",
+        pr.repository(),
+    ]);
     if let Some(job) = job_id {
         command.args(["--job", &job.to_string()]);
     }
@@ -106,6 +116,10 @@ mod tests {
         assert_eq!(
             parse_actions_run("https://github.com/caelurium/caelum/actions/runs/42"),
             Some((42, None))
+        );
+        assert_eq!(
+            parse_actions_run("https://git.example.com/team/actions/actions/runs/42/jobs/7#step:2"),
+            Some((42, Some(7)))
         );
         assert_eq!(parse_actions_run("https://ci.example.com/build/99"), None);
     }

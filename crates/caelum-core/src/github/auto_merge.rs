@@ -1,6 +1,8 @@
-use super::*;
-use caelum_protocol::GitHubAutoMergeResult;
+use super::{gh_executable, validate_head, Gh, GitHubError, PullRequestUrl};
+use caelum_protocol::{GitHubAutoMergeResult, GitHubMergeMethod};
+use serde::Deserialize;
 use serde_json::Value;
+use std::{path::Path, process::Command, time::Duration};
 
 /// `Some(method)` enables auto-merge; `None` disables it.
 pub fn set_pull_request_auto_merge(
@@ -10,7 +12,7 @@ pub fn set_pull_request_auto_merge(
     method: Option<GitHubMergeMethod>,
 ) -> Result<GitHubAutoMergeResult, GitHubError> {
     set_auto_merge(
-        &gh_executable(),
+        gh_executable(),
         project_path.as_ref(),
         url,
         head_oid,
@@ -25,39 +27,22 @@ pub(super) fn set_auto_merge(
     head_oid: &str,
     method: Option<GitHubMergeMethod>,
 ) -> Result<GitHubAutoMergeResult, GitHubError> {
-    let parsed = pull_request_url(url)?;
+    let target = PullRequestUrl::parse(url)?;
     validate_head(head_oid)?;
-    let segments: Vec<_> = parsed
-        .path_segments()
-        .ok_or(GitHubError::InvalidUrl)?
-        .collect();
     let project = executable.project(project_path)?;
     let command = || {
-        let mut command = github_command(executable, project.path());
-        command.args(["api", "--hostname", parsed.host_str().unwrap(), "graphql"]);
+        let mut command = target.api(executable, project.path());
+        command.arg("graphql");
         command
     };
     let mut lookup = command();
+    target.graphql_args(&mut lookup);
     lookup.args([
-        "-f", &format!("owner={}", segments[0]),
-        "-f", &format!("repo={}", segments[1]),
-        "-F", &format!("number={}", segments[3]),
         "-f", "query=query($owner: String!, $repo: String!, $number: Int!) { repository(owner: $owner, name: $repo) { pullRequest(number: $number) { id url headRefOid state isDraft } } }",
     ]);
     let response = graphql(executable, lookup)?;
     let pr = &response["data"]["repository"]["pullRequest"];
-    let canonical_url = identity::check(
-        executable,
-        project.path(),
-        url,
-        pr["url"].as_str(),
-        Duration::from_secs(10),
-    )?;
-    if pr["headRefOid"].as_str() != Some(head_oid) {
-        return Err(GitHubError::Command(
-            "The pull request head changed. Refresh the pull request and try again.".into(),
-        ));
-    }
+    let canonical_url = target.check_graphql_head(executable, project.path(), pr, head_oid)?;
     if pr["state"] != "OPEN" || (method.is_some() && pr["isDraft"] != false) {
         return Err(GitHubError::Command(
             "Auto-merge requires an open pull request ready for review.".into(),
@@ -102,7 +87,7 @@ pub(super) fn set_auto_merge(
             "GitHub did not confirm the auto-merge change. Refresh the pull request.".into(),
         ));
     }
-    let result: GitHubAutoMergeResult = serde_json::from_value(pr.clone())?;
+    let result = GitHubAutoMergeResult::deserialize(pr)?;
     if result.state != "MERGED"
         && (result.state != "OPEN"
             || result

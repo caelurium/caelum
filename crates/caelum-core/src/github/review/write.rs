@@ -1,7 +1,5 @@
-use super::{check_base, check_target, COMMENT_FIELDS};
-use crate::github::{
-    gh_executable, github_command, pull_request_url, validate_head, Gh, GitHubError,
-};
+use super::{check_base, check_revision, COMMENT_FIELDS};
+use crate::github::{gh_executable, validate_head, Gh, GitHubError, PullRequestUrl};
 use caelum_protocol::{GitHubReviewWrite, GitHubReviewWriteResult};
 use serde_json::{json, Value};
 use std::{path::Path, time::Duration};
@@ -15,14 +13,7 @@ pub(crate) fn write_review(
     base: &str,
     action: &GitHubReviewWrite,
 ) -> Result<GitHubReviewWriteResult, GitHubError> {
-    run(
-        &gh_executable(),
-        Path::new(project),
-        url,
-        head,
-        base,
-        action,
-    )
+    run(gh_executable(), Path::new(project), url, head, base, action)
 }
 
 pub(in crate::github) fn run(
@@ -35,16 +26,11 @@ pub(in crate::github) fn run(
 ) -> Result<GitHubReviewWriteResult, GitHubError> {
     validate_head(head)?;
     validate_head(base)?;
-    let parsed = pull_request_url(url)?;
+    let target = PullRequestUrl::parse(url)?;
     let project = gh.project(project)?;
     let project = project.path();
-    let api = || {
-        let mut cmd = github_command(gh, project);
-        cmd.args(["api", "--hostname", parsed.host_str().unwrap()]);
-        cmd
-    };
     let graphql = |query: &str, variables: Value| -> Result<Value, GitHubError> {
-        let mut cmd = api();
+        let mut cmd = target.api(gh, project);
         cmd.args(["graphql", "--input", "-"]);
         let payload = json!({ "query": query, "variables": variables });
         let response: Value = serde_json::from_slice(&gh.json_input(cmd, &payload, TIMEOUT)?)?;
@@ -65,23 +51,17 @@ pub(in crate::github) fn run(
                     "The review is missing a summary or a valid inline comment.".into(),
                 ));
             }
-            let parts: Vec<_> = parsed.path_segments().unwrap().collect();
-            let endpoint = format!("repos/{}/{}/pulls/{}", parts[0], parts[1], parts[3]);
-            let mut lookup = api();
-            lookup.args(["--method", "GET", &endpoint]);
-            let pr: Value = serde_json::from_slice(&gh.output(lookup, TIMEOUT)?)?;
-            check_target(gh, project, &pr, url, head, true)?;
-            check_base(&pr["base"]["sha"], base)?;
-            if pr["state"] != "open" {
+            let pr = check_revision(gh, project, &target, head, base, TIMEOUT)?;
+            if pr.state.as_deref() != Some("open") {
                 return Err(GitHubError::Command(
                     "This pull request is no longer open.".into(),
                 ));
             }
-            let mut cmd = api();
+            let mut cmd = target.api(gh, project);
             cmd.args([
                 "--method",
                 "POST",
-                &format!("{endpoint}/reviews"),
+                &format!("{}/reviews", target.endpoint()),
                 "--input",
                 "-",
             ]);
@@ -98,8 +78,8 @@ pub(in crate::github) fn run(
         json!({"id": thread_id}),
     )?;
     let pr = &node["data"]["node"]["pullRequest"];
-    check_target(gh, project, pr, url, head, false)?;
-    check_base(&pr["baseRefOid"], base)?;
+    target.check_graphql_head(gh, project, pr, head)?;
+    check_base(pr["baseRefOid"].as_str(), base)?;
     if pr["state"] != "OPEN" {
         return Err(GitHubError::Command(
             "This pull request is no longer open.".into(),
@@ -107,9 +87,12 @@ pub(in crate::github) fn run(
     }
     match action {
         GitHubReviewWrite::Reply { body, .. } => {
-            let result = graphql(&format!("mutation($id: ID!, $body: String!) {{ addPullRequestReviewThreadReply(input: {{ pullRequestReviewThreadId: $id, body: $body }}) {{ comment {{ {COMMENT_FIELDS} }} }} }}"), json!({"id":thread_id, "body":body}))?;
+            let mut result = graphql(&format!("mutation($id: ID!, $body: String!) {{ addPullRequestReviewThreadReply(input: {{ pullRequestReviewThreadId: $id, body: $body }}) {{ comment {{ {COMMENT_FIELDS} }} }} }}"), json!({"id":thread_id, "body":body}))?;
             Ok(GitHubReviewWriteResult::Replied(serde_json::from_value(
-                result["data"]["addPullRequestReviewThreadReply"]["comment"].clone(),
+                result
+                    .pointer_mut("/data/addPullRequestReviewThreadReply/comment")
+                    .map(Value::take)
+                    .unwrap_or_default(),
             )?))
         }
         GitHubReviewWrite::SetResolved { resolved, .. } => {

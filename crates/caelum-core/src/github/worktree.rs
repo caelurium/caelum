@@ -5,6 +5,7 @@ use serde::Deserialize;
 use super::{gh_executable, github_command, validate_head, Gh, GitHubError};
 
 const TIMEOUT: Duration = Duration::from_secs(10);
+const FIELDS: &str = "number,state,headRefName,headRefOid,isCrossRepository";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum WorktreePullRequestState {
@@ -64,56 +65,20 @@ pub(crate) enum MergedPullRequestCheck {
 pub(crate) fn repo_pull_request_states(
     project_path: &Path,
 ) -> Result<Vec<WorktreePullRequest>, GitHubError> {
-    repo_pull_request_states_with(&gh_executable(), project_path)
+    repo_pull_request_states_with(gh_executable(), project_path)
 }
 
-pub(super) fn repo_pull_request_states_with(
-    executable: &(impl Gh + ?Sized),
+pub(crate) fn repo_pull_request_states_with(
+    executable: &Path,
     project_path: &Path,
 ) -> Result<Vec<WorktreePullRequest>, GitHubError> {
     let project = executable.project(project_path)?;
     let mut command = github_command(executable, project.path());
-    command.args([
-        "pr",
-        "list",
-        "--state=all",
-        "--limit=200",
-        "--json",
-        "number,state,headRefName,headRefOid,isCrossRepository",
-    ]);
+    command.args(["pr", "list", "--state=all", "--limit=200", "--json", FIELDS]);
     let output = executable.output(command, TIMEOUT)?;
     let requests: Vec<RawPullRequest> = serde_json::from_slice(&output)?;
     Ok(requests
         .into_iter()
-        .filter_map(RawPullRequest::into_worktree)
-        .collect())
-}
-
-/// Recent pull requests for this repository's branch, newest first. Cross-repository
-/// fork heads are excluded so a same-named branch can never supply a merge state.
-#[cfg(test)]
-pub(super) fn pull_request_states_with(
-    executable: &(impl Gh + ?Sized),
-    project_path: &Path,
-    branch: &str,
-) -> Result<Vec<WorktreePullRequest>, GitHubError> {
-    if branch.is_empty() {
-        return Ok(Vec::new());
-    }
-    let project = executable.project(project_path)?;
-    let mut command = github_command(executable, project.path());
-    command
-        .args(["pr", "list", "--state=all", "--limit=100"])
-        .arg(format!("--head={branch}"))
-        .args([
-            "--json",
-            "number,state,headRefName,headRefOid,isCrossRepository",
-        ]);
-    let output = executable.output(command, TIMEOUT)?;
-    let requests: Vec<RawPullRequest> = serde_json::from_slice(&output)?;
-    Ok(requests
-        .into_iter()
-        .filter(|request| request.head_ref_name == branch)
         .filter_map(RawPullRequest::into_worktree)
         .collect())
 }
@@ -128,11 +93,11 @@ pub(crate) fn verify_merged_pull_request(
     branch: &str,
     head_oid: &str,
 ) -> Result<MergedPullRequestCheck, GitHubError> {
-    verify_merged_pull_request_with(&gh_executable(), project_path, number, branch, head_oid)
+    verify_merged_pull_request_with(gh_executable(), project_path, number, branch, head_oid)
 }
 
-pub(super) fn verify_merged_pull_request_with(
-    executable: &(impl Gh + ?Sized),
+pub(crate) fn verify_merged_pull_request_with(
+    executable: &Path,
     project_path: &Path,
     number: u64,
     branch: &str,
@@ -146,10 +111,11 @@ pub(super) fn verify_merged_pull_request_with(
     validate_head(head_oid)?;
     let project = executable.project(project_path)?;
     let mut command = github_command(executable, project.path());
-    command.arg("pr").arg("view").arg(number.to_string()).args([
-        "--json",
-        "number,state,headRefName,headRefOid,isCrossRepository",
-    ]);
+    command
+        .arg("pr")
+        .arg("view")
+        .arg(number.to_string())
+        .args(["--json", FIELDS]);
     let output = executable.output(command, TIMEOUT)?;
     let request: RawPullRequest = serde_json::from_slice(&output)?;
     let Some(request) = request.into_worktree() else {
@@ -210,10 +176,6 @@ esac
             Self(path)
         }
 
-        fn states(&self, branch: &str) -> Result<Vec<WorktreePullRequest>, GitHubError> {
-            pull_request_states_with(&self.0.join("gh"), &self.0, branch)
-        }
-
         fn verify(
             &self,
             number: u64,
@@ -259,19 +221,32 @@ esac
             ]),
             json!({}),
         );
-        let states = fixture.states("feature/one").unwrap();
+        let states = repo_pull_request_states_with(&fixture.0.join("gh"), &fixture.0).unwrap();
         assert_eq!(
             states,
-            [WorktreePullRequest {
-                number: 1,
-                state: WorktreePullRequestState::Merged,
-                head_ref_name: "feature/one".into(),
-                head_oid: head,
-            }]
+            [
+                WorktreePullRequest {
+                    number: 1,
+                    state: WorktreePullRequestState::Merged,
+                    head_ref_name: "feature/one".into(),
+                    head_oid: head.clone(),
+                },
+                WorktreePullRequest {
+                    number: 3,
+                    state: WorktreePullRequestState::Open,
+                    head_ref_name: "feature/two".into(),
+                    head_oid: head.clone(),
+                },
+                WorktreePullRequest {
+                    number: 4,
+                    state: WorktreePullRequestState::Closed,
+                    head_ref_name: "other".into(),
+                    head_oid: head,
+                }
+            ]
         );
-        assert_eq!(fixture.states("").unwrap(), []);
         let arguments = fs::read_to_string(fixture.0.join("arguments")).unwrap();
-        assert!(arguments.contains("--state=all\n--limit=100\n--head=feature/one\n"));
+        assert!(arguments.contains("--state=all\n--limit=200\n--json\n"));
         assert!(arguments.contains("isCrossRepository"));
     }
 

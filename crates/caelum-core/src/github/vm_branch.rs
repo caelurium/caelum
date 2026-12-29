@@ -4,7 +4,7 @@ use std::{path::Path, time::Duration};
 
 pub(crate) fn create_vm_branch(source: &Source, tip: &str) -> Result<(), String> {
     let gh = gh_executable();
-    let mut command = github_command(&gh, Path::new(&source.project));
+    let mut command = github_command(gh, Path::new(&source.project));
     command.args([
         "api",
         "--hostname",

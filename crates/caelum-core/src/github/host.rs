@@ -1,7 +1,18 @@
-use super::*;
+use super::{
+    auto_merge, cache, checks,
+    command::checked_output,
+    pull_request::{merge_request, query_details, query_pull_request, update_branch_request},
+    review, GitHubError,
+};
 use crate::{
     application::{Task, TaskReply},
+    projects::{Project, ProjectError},
     remote::native::Access,
+};
+use std::{
+    path::{Path, PathBuf},
+    process::Command,
+    time::Duration,
 };
 
 /// The same head-pinned API requests run `gh` in the checkout that owns them.
@@ -11,7 +22,7 @@ pub(super) trait Gh {
         Project::open(path)
     }
     fn output(&self, cmd: Command, timeout: Duration) -> Result<Vec<u8>, GitHubError> {
-        checked_output(cmd, timeout, None).map(|o| o.stdout)
+        checked_output(cmd, timeout, None)
     }
     fn output_tail(
         &self,
@@ -19,8 +30,7 @@ pub(super) trait Gh {
         timeout: Duration,
         limit: usize,
     ) -> Result<(Vec<u8>, bool), GitHubError> {
-        let out = checked_output(cmd, timeout, Some(limit + 1))?;
-        Ok(log_tail(out.stdout, limit))
+        checked_output(cmd, timeout, Some(limit + 1)).map(|bytes| log_tail(bytes, limit))
     }
     fn json_input(
         &self,
@@ -146,7 +156,7 @@ impl Access {
                 cursor,
                 thread,
                 ..
-            } => review::feedback(
+            } => review::feedback::query(
                 self,
                 root,
                 url,

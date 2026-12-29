@@ -12,7 +12,7 @@ pub(crate) fn turn_pull_request(
 ) -> Option<u64> {
     let gh = gh_executable();
     let project = gh.project(path).ok()?;
-    let mut command = github_command(&gh, project.path());
+    let mut command = github_command(gh, project.path());
     command
         .args(["pr", "list", "--state=all", "--limit=10"])
         .arg(format!("--head={branch}"))

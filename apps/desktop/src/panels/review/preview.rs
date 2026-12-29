@@ -11,12 +11,21 @@ use rune_kit::{
     Kit, ScrollBar,
     diff::{DiffLabel, DiffState},
 };
+use std::hash::{DefaultHasher, Hash, Hasher};
 
 #[derive(Default)]
 pub(crate) struct ReviewPreview {
     owner: Option<(String, String)>,
     revision: u64,
+    patch_hash: u64,
     diff: DiffState,
+}
+
+// Only the inputs to code_view::review_files affect the parsed patch.
+fn patch_hash(file: &GitHubPullRequestFile) -> u64 {
+    let mut hash = DefaultHasher::new();
+    (&file.path, &file.patch, &file.previous_path, &file.status).hash(&mut hash);
+    hash.finish()
 }
 
 impl ReviewPreview {
@@ -25,6 +34,7 @@ impl ReviewPreview {
     }
 
     fn select(&mut self, file: &GitHubPullRequestFile) {
+        self.patch_hash = patch_hash(file);
         self.diff
             .set_files(code_view::review_files(std::slice::from_ref(file)));
     }
@@ -37,11 +47,11 @@ impl ReviewPreview {
         if same && self.revision == app.services.revision {
             return false;
         }
-        let owner = (project.to_owned(), url.to_owned());
-        let Some(review) = app
-            .services
-            .reviews
-            .get(&owner)
+        let new_owner = (!same).then(|| (project.to_owned(), url.to_owned()));
+        let Some(review) = new_owner
+            .as_ref()
+            .or(self.owner.as_ref())
+            .and_then(|owner| app.services.reviews.get(owner))
             .filter(|r| r.files_loaded())
         else {
             return false;
@@ -52,16 +62,23 @@ impl ReviewPreview {
             .filter(|_| same)
             .and_then(|path| files.iter().find(|f| f.path == path))
         {
-            code_view::replace_files(
-                &mut self.diff,
-                code_view::review_files(std::slice::from_ref(file)),
-            );
+            // A comment, a check or another file page also bumps the service revision.
+            let hash = patch_hash(file);
+            if self.patch_hash != hash {
+                code_view::replace_files(
+                    &mut self.diff,
+                    code_view::review_files(std::slice::from_ref(file)),
+                );
+                self.patch_hash = hash;
+            }
         } else if let Some(file) = files.first() {
             self.select(file);
         } else {
             self.diff = Default::default();
         }
-        self.owner = Some(owner);
+        if new_owner.is_some() {
+            self.owner = new_owner;
+        }
         self.revision = app.services.revision;
         true
     }
@@ -170,4 +187,36 @@ pub(crate) fn view(
         .child(nav)
         .children(super::more_files(s, k, project, url, review))
         .child(diff.grow(1.).min_h(0.))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::rc::Rc;
+
+    #[test]
+    fn feedback_refresh_reuses_the_selected_patch_but_file_changes_replace_it() {
+        let mut state = crate::evaluation::design();
+        crate::evaluation::scene(&mut state, "review");
+        let l = live_mut(&mut state);
+        let key = l.panels.review.as_ref().unwrap();
+        let mut preview = ReviewPreview::default();
+        preview.sync(&l.app, &key.0, &key.1);
+        preview.select(&l.app.services.reviews[key].files()[1]);
+        let patch = preview.diff.shared_files();
+        l.app.services.reviews.get_mut(key).unwrap().threads.clear();
+        l.app.services.revision += 1;
+        preview.sync(&l.app, &key.0, &key.1);
+        assert!(Rc::ptr_eq(&patch, &preview.diff.shared_files()));
+
+        let review = l.app.services.reviews.get_mut(key).unwrap();
+        let mut files = review.files().to_vec();
+        files[1].patch = None;
+        files.swap(0, 1);
+        crate::evaluation::seed_review_files(review, files, None);
+        l.app.services.revision += 1;
+        preview.sync(&l.app, &key.0, &key.1);
+        assert_eq!(preview.path(), Some(patch[0].path()));
+        assert!(preview.diff.files()[0].binary);
+    }
 }

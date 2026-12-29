@@ -96,6 +96,28 @@ fn restarted_cache_restores_contiguous_pages_and_never_mixes_revisions_or_reposi
 }
 
 #[test]
+fn restoring_v1_pages_stops_before_a_corrupt_continuation() {
+    let fixture = Fixture::new();
+    let cache = fixture.cache();
+    cache.save_details(&details(), timestamp());
+    let db = cache.open(false).unwrap();
+    for (i, next) in [(1, Some(2)), (2, Some(4)), (3, None)] {
+        db.execute(
+            "INSERT INTO entries VALUES (?1, ?2, 0, ?3)",
+            params![
+                json!([URL, HEAD, BASE, i]).to_string(),
+                timestamp(),
+                serde_json::to_vec(&page(i, next)).unwrap()
+            ],
+        )
+        .unwrap();
+    }
+    assert_eq!(cache.load(URL).unwrap().files, Some(page(1, Some(2))));
+    assert!(cache.page(URL, HEAD, BASE, 2).is_none());
+    assert_eq!(cache.page(URL, HEAD, BASE, 3), Some(page(3, None)));
+}
+
+#[test]
 fn older_requests_cannot_replace_newer_details_and_expired_entries_miss() {
     let fixture = Fixture::new();
     let now = timestamp();

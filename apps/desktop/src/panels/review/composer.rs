@@ -1,9 +1,11 @@
 use super::authoring::{Editor, Field, LINE_EDITOR, Owner, close};
 use crate::live::{live, live_mut};
+use crate::panels::Target;
 use crate::{
     Workspace, quiet_button,
     ui::{self, Button},
 };
+use caelum_core::application::Review;
 use caelum_protocol::{
     GitHubDiffSide, GitHubPendingReviewComment, GitHubReviewEvent, GitHubReviewWrite,
 };
@@ -12,10 +14,10 @@ use rune_kit::{ButtonVariant, Kit, ScrollBar, diff, glyphs};
 
 pub(super) const TRIGGER: &str = "review-composer-toggle";
 
-pub(super) fn trigger(s: &Workspace, k: &Kit) -> Option<El> {
+pub(super) fn trigger(s: &Workspace, k: &Kit, target: &Target, review: &Review) -> Option<El> {
     let l = live(s);
-    let owner = Owner::current(l)?;
-    let count = l.app.services.reviews[&owner.key].draft.comments.len();
+    let owner = Owner::for_review(target, review)?;
+    let count = review.draft.comments.len();
     let open = Editor::active(s).is_some_and(|e| e.field == Field::Summary);
     Some(
         Button::new(if count == 0 || open {

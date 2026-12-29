@@ -1,12 +1,12 @@
-use caelum_core::application::Task;
+use caelum_core::application::{Review, Task};
 use caelum_protocol::GitHubPullRequestDetails;
 use rune::{El, col, icon, row, text};
 use rune_kit::Kit;
 
 use crate::{
     Workspace,
-    live::{live, live_mut},
-    panels::Screen,
+    live::{Live, live, live_mut},
+    panels::{Screen, Target},
     quiet_button, ui,
 };
 
@@ -16,16 +16,24 @@ pub(crate) fn repository_number(url: &str) -> Option<(&str, &str)> {
     path.split_once("/pull/")
 }
 
+fn current(l: &Live) -> Option<(&Target, &Review)> {
+    l.app
+        .services
+        .reviews
+        .get_key_value(l.panels.review.as_ref()?)
+}
+
 pub(crate) fn navigation(s: &Workspace, k: &Kit) -> El {
+    navigation_row(s, k, current(live(s)))
+}
+
+fn navigation_row(s: &Workspace, k: &Kit, current: Option<(&Target, &Review)>) -> El {
     let l = live(s);
-    let target = l.panels.review.as_ref();
-    let details = target
-        .and_then(|key| l.app.services.reviews.get(key))
-        .and_then(|review| review.details());
+    let details = current.and_then(|(_, review)| review.details());
     let full = l.panels.screen == Screen::Review;
     let restore_split = l.review_in_split();
     let mut navigation = row().w_full().center_y().gap(6.0);
-    if let Some((project, url)) = target {
+    if let Some((project, url)) = &l.panels.review {
         let (repository, number) = repository_number(url).unwrap_or(("Pull request", ""));
         navigation = navigation
             .child(
@@ -56,7 +64,9 @@ pub(crate) fn navigation(s: &Workspace, k: &Kit) -> El {
         let project = project.clone();
         let url = url.clone();
         navigation = navigation
-            .children(super::composer::trigger(s, k))
+            .children(
+                current.and_then(|(target, review)| super::composer::trigger(s, k, target, review)),
+            )
             .child(
                 quiet_button(&ui::EXTERNAL, "Open pull request on GitHub")
                     .on_press(move |_: &mut Workspace, tx: &mut rune::Tx| {
@@ -86,16 +96,16 @@ pub(crate) fn navigation(s: &Workspace, k: &Kit) -> El {
 
 pub(super) fn view(s: &Workspace, k: &Kit) -> El {
     let l = live(s);
-    let target = l.panels.review.as_ref();
-    let details = target
-        .and_then(|key| l.app.services.reviews.get(key))
-        .and_then(|review| review.details());
+    let current = current(l);
     let mut header = col()
         .key("review-header")
         .w_full()
         .gap(6.0)
-        .children((!l.dedicated_workspace()).then(|| navigation(s, k)));
-    let Some(details) = details else {
+        .children((!l.dedicated_workspace()).then(|| navigation_row(s, k, current)));
+    let Some((target, review)) = current else {
+        return header;
+    };
+    let Some(details) = review.details() else {
         return header;
     };
     let author = details
@@ -177,27 +187,20 @@ pub(super) fn view(s: &Workspace, k: &Kit) -> El {
                             ui::metadata(format!("−{}", details.deletions), k).color(k.c.danger.fg),
                         ),
                 )
-                .children(target.and_then(|key| {
-                    l.app
-                        .services
-                        .reviews
-                        .get(key)
-                        .filter(|review| review.cached())
-                        .map(|_| {
-                            let loading = l.app.services.busy(&Task::Details {
-                                project: key.0.clone(),
-                                url: key.1.clone(),
-                            });
-                            ui::caption(
-                                if loading {
-                                    "Cached · refreshing"
-                                } else {
-                                    "Cached"
-                                },
-                                k,
-                            )
-                            .key("review-cached")
-                        })
+                .children(review.cached().then(|| {
+                    let loading = l.app.services.busy(&Task::Details {
+                        project: target.0.clone(),
+                        url: target.1.clone(),
+                    });
+                    ui::caption(
+                        if loading {
+                            "Cached · refreshing"
+                        } else {
+                            "Cached"
+                        },
+                        k,
+                    )
+                    .key("review-cached")
                 })),
         )
         .child(ui::divider(k))

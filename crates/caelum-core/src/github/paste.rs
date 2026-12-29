@@ -87,12 +87,12 @@ impl Link {
     pub(crate) fn fetch(&self, root: &Path, access: Option<&Access>) -> Result<Attachment, String> {
         let result = match access {
             Some(vm) => self.query(vm, root),
-            None => self.query(&gh_executable(), root),
+            None => self.query(gh_executable(), root),
         };
         result.map_err(|e| e.to_string())
     }
 
-    fn query(&self, gh: &impl Gh, root: &Path) -> Result<Attachment, GitHubError> {
+    fn query(&self, gh: &(impl Gh + ?Sized), root: &Path) -> Result<Attachment, GitHubError> {
         let project = gh.project(root)?;
         let root = project.path();
         let repo = format!("github.com/{}", self.repo);
@@ -193,7 +193,7 @@ fn discussion(data: &Value) -> (String, bool) {
 }
 
 fn workflow(
-    gh: &impl Gh,
+    gh: &(impl Gh + ?Sized),
     root: &Path,
     repo: &str,
     run: u64,

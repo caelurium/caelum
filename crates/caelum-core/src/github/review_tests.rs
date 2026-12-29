@@ -1,7 +1,11 @@
 use super::*;
 use caelum_protocol::GitHubFeedbackKind;
 use serde_json::{json, Value};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::{
+    env, fs,
+    path::PathBuf,
+    sync::atomic::{AtomicU64, Ordering},
+};
 
 const URL: &str = "https://git.example.com/upstream/repo/pull/44";
 const HEAD: &str = "abcdefabcdefabcdefabcdefabcdefabcdefabcd";
@@ -33,7 +37,7 @@ impl Fixture {
         cursor: Option<&str>,
         thread: Option<&str>,
     ) -> Result<caelum_protocol::GitHubPullRequestFeedback, GitHubError> {
-        feedback(&self.0.join("gh"), &self.0, URL, HEAD, kind, cursor, thread)
+        feedback::query(&self.0.join("gh"), &self.0, URL, HEAD, kind, cursor, thread)
     }
     fn files(&self, page: u32) -> Result<caelum_protocol::GitHubPullRequestFiles, GitHubError> {
         files(&self.0.join("gh"), &self.0, URL, HEAD, BASE, page)
@@ -176,7 +180,7 @@ fn review_threads_preserve_context_resolution_and_reply_pagination() {
                 "id":"thread", "path":"src/a.ts", "line":null, "originalLine":9, "startLine":7,
                 "diffSide":"LEFT", "isResolved":true, "isOutdated":true,
                 "context": {"nodes":[{"diffHunk":"@@ -7,3 +7,2 @@\n-removed"}]},
-                "comments": connection(json!([comment("first")]), Some("reply-cursor"))
+                "comments": connection(json!([comment("first"), comment("reply")]), Some("reply-cursor"))
             }]),
             Some("thread-cursor"),
         ),
@@ -201,6 +205,8 @@ fn review_threads_preserve_context_resolution_and_reply_pagination() {
         .as_deref()
         .unwrap()
         .contains("removed"));
+    assert_eq!(thread.comments[1].id, "reply");
+    assert_eq!(thread.comments[1].diff_hunk, None);
     let args = fs::read_to_string(fixture.0.join("arguments")).unwrap();
     assert!(args.contains("owner=upstream\n-f\nrepo=repo\n-F\nnumber=44"));
     assert!(args.contains("cursor=literal'$(touch unexpected)"));

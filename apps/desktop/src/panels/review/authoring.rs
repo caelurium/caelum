@@ -37,10 +37,14 @@ pub(in crate::panels) struct Editor {
 impl Owner {
     pub(in crate::panels) fn current(l: &Live) -> Option<Self> {
         let key = l.panels.review.as_ref()?;
-        let r = l.app.services.reviews.get(key)?;
+        Self::for_review(key, l.app.services.reviews.get(key)?)
+    }
+
+    pub(super) fn for_review(key: &Target, r: &Review) -> Option<Self> {
+        let head = r.writable_head()?;
         Some(Self {
             key: key.clone(),
-            head: r.writable_head()?.into(),
+            head: head.into(),
             revision: r.draft_revision(),
         })
     }

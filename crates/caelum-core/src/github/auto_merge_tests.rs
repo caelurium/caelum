@@ -1,6 +1,8 @@
 use super::*;
+use crate::github::pull_request::query_details;
 use serde_json::json;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::{env, fs, path::PathBuf};
 
 const URL: &str = "https://git.example.com/upstream/repo/pull/44";
 const HEAD: &str = "abcdefabcdefabcdefabcdefabcdefabcdefabcd";

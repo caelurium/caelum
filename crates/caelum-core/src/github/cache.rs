@@ -1,5 +1,8 @@
 //! Best-effort, bounded disk cache. All callers run on service workers.
-use super::{pull_request_url, validate_head};
+use super::{
+    review::{LAST_PAGE, PAGE_SIZE},
+    validate_head, PullRequestUrl,
+};
 use caelum_protocol::{GitHubPullRequestDetails, GitHubPullRequestFiles};
 use rusqlite::{params, Connection, Transaction};
 use serde::{de::DeserializeOwned, Serialize};
@@ -32,35 +35,25 @@ impl Cache {
     }
 
     pub(crate) fn load(&self, url: &str) -> Option<CachedReview> {
-        pull_request_url(url).ok()?;
-        let mut db = self.open(false)?;
-        let tx = db.transaction().ok()?;
-        let details: GitHubPullRequestDetails = get(&tx, &key(url, "", "", 0))?;
-        if details.pull_request.url != url {
-            return None;
-        }
-        validate_head(&details.head_ref_oid).ok()?;
-        validate_head(&details.base_ref_oid).ok()?;
-        let mut files: Option<GitHubPullRequestFiles> = None;
-        for page in 1..=100 {
-            let Some(mut next) =
-                read_page(&tx, url, &details.head_ref_oid, &details.base_ref_oid, page)
-            else {
-                break;
-            };
-            let more = next.next_page.is_some();
+        PullRequestUrl::parse(url).ok()?;
+        self.read(|tx| {
+            let details: GitHubPullRequestDetails = get(tx, &key(url, "", "", 0))?;
+            if details.pull_request.url != url {
+                return None;
+            }
+            validate_head(&details.head_ref_oid).ok()?;
+            validate_head(&details.base_ref_oid).ok()?;
+            let fetch =
+                |page| read_page(tx, url, &details.head_ref_oid, &details.base_ref_oid, page);
+            let mut files = fetch(1);
             if let Some(files) = &mut files {
-                files.files.append(&mut next.files);
-                files.next_page = next.next_page;
-            } else {
-                files = Some(next);
+                while let Some(next) = files.next_page.and_then(fetch) {
+                    files.files.extend(next.files);
+                    files.next_page = next.next_page;
+                }
             }
-            if !more {
-                break;
-            }
-        }
-        tx.commit().ok()?;
-        Some(CachedReview { details, files })
+            Some(CachedReview { details, files })
+        })
     }
 
     pub(crate) fn page(
@@ -70,15 +63,24 @@ impl Cache {
         base: &str,
         page: u32,
     ) -> Option<GitHubPullRequestFiles> {
+        validate_head(head).ok()?;
+        validate_head(base).ok()?;
+        if !(1..=LAST_PAGE).contains(&page) {
+            return None;
+        }
+        self.read(|tx| read_page(tx, url, head, base, page))
+    }
+
+    fn read<T>(&self, lookup: impl FnOnce(&Transaction<'_>) -> Option<T>) -> Option<T> {
         let mut db = self.open(false)?;
         let tx = db.transaction().ok()?;
-        let result = read_page(&tx, url, head, base, page)?;
+        let result = lookup(&tx)?;
         tx.commit().ok()?;
         Some(result)
     }
 
     pub(crate) fn save_details(&self, details: &GitHubPullRequestDetails, observed: i64) {
-        if pull_request_url(&details.pull_request.url).is_ok()
+        if PullRequestUrl::parse(&details.pull_request.url).is_ok()
             && validate_head(&details.head_ref_oid).is_ok()
             && validate_head(&details.base_ref_oid).is_ok()
         {
@@ -97,9 +99,11 @@ impl Cache {
         page: u32,
         files: &GitHubPullRequestFiles,
     ) {
-        if pull_request_url(url).is_ok()
+        if PullRequestUrl::parse(url).is_ok()
             && validate_head(head).is_ok()
-            && valid_page(files, &files.base_oid, page)
+            && validate_head(&files.base_oid).is_ok()
+            && (1..=LAST_PAGE).contains(&page)
+            && valid_page(files, page)
         {
             let _ = self.put(&key(url, head, &files.base_oid, page), files, timestamp());
         }
@@ -143,19 +147,17 @@ impl Cache {
         }
         let mut db = self.open(true)?;
         let tx = db.transaction().ok()?;
+        let now = timestamp();
         tx.execute(
             "INSERT INTO entries VALUES (?1, ?2, ?3, ?4)
             ON CONFLICT(key) DO UPDATE SET observed=excluded.observed,
                 used=excluded.used, payload=excluded.payload
             WHERE excluded.observed >= entries.observed",
-            params![key, observed, timestamp(), payload],
+            params![key, observed, now, payload],
         )
         .ok()?;
-        tx.execute(
-            "DELETE FROM entries WHERE observed < ?1",
-            [timestamp() - MAX_AGE],
-        )
-        .ok()?;
+        tx.execute("DELETE FROM entries WHERE observed < ?1", [now - MAX_AGE])
+            .ok()?;
         prune(&tx, MAX_ENTRIES, MAX_BYTES)?;
         tx.commit().ok()
     }
@@ -170,23 +172,29 @@ pub(crate) fn timestamp() -> i64 {
 }
 
 fn key(url: &str, head: &str, base: &str, page: u32) -> String {
-    serde_json::json!([url, head, base, page]).to_string()
+    // Preserve the v1 JSON array key without building an intermediate JSON tree.
+    serde_json::to_string(&(url, head, base, page)).expect("string and integer cache key")
 }
 
 fn get<T: DeserializeOwned>(tx: &Transaction<'_>, key: &str) -> Option<T> {
-    let bytes: Vec<u8> = tx
-        .query_row(
-            "SELECT payload FROM entries WHERE key=?1 AND observed>=?2 AND length(payload)<=?3",
-            params![key, timestamp() - MAX_AGE, MAX_ENTRY_BYTES],
-            |r| r.get(0),
+    // Reuse both statements across the contiguous pages and decode directly
+    // from SQLite's row buffer before advancing the statement.
+    let now = timestamp();
+    let (id, value) = tx
+        .prepare_cached(
+            "SELECT rowid, payload FROM entries WHERE key=?1 AND observed>=?2 AND length(payload)<=?3",
         )
+        .ok()?
+        .query_row(params![key, now - MAX_AGE, MAX_ENTRY_BYTES], |row| {
+            let bytes = row.get_ref(1)?.as_blob()?;
+            Ok((row.get::<_, i64>(0)?, serde_json::from_slice(bytes).ok()))
+        })
         .ok()?;
-    let value = serde_json::from_slice(&bytes).ok()?;
-    tx.execute(
-        "UPDATE entries SET used=?2 WHERE key=?1",
-        params![key, timestamp()],
-    )
-    .ok()?;
+    let value = value?;
+    tx.prepare_cached("UPDATE entries SET used=?2 WHERE rowid=?1")
+        .ok()?
+        .execute(params![id, now])
+        .ok()?;
     Some(value)
 }
 
@@ -197,42 +205,29 @@ fn read_page(
     base: &str,
     page: u32,
 ) -> Option<GitHubPullRequestFiles> {
-    validate_head(head).ok()?;
-    let files = get(tx, &key(url, head, base, page))?;
-    valid_page(&files, base, page).then_some(files)
+    let files: GitHubPullRequestFiles = get(tx, &key(url, head, base, page))?;
+    (files.base_oid == base && valid_page(&files, page)).then_some(files)
 }
 
-fn valid_page(files: &GitHubPullRequestFiles, base: &str, page: u32) -> bool {
-    validate_head(base).is_ok()
-        && files.base_oid == base
-        && (1..=100).contains(&page)
-        && files.files.len() <= 30
+fn valid_page(files: &GitHubPullRequestFiles, page: u32) -> bool {
+    files.files.len() <= PAGE_SIZE
         && files
             .next_page
-            .is_none_or(|next| next == page + 1 && next <= 100)
+            .is_none_or(|next| next == page + 1 && next <= LAST_PAGE)
 }
 
 fn prune(tx: &Transaction<'_>, entries: usize, bytes: usize) -> Option<()> {
-    let mut query = tx
-        .prepare("SELECT key, length(payload) FROM entries ORDER BY used DESC, rowid DESC")
-        .ok()?;
-    let rows = query
-        .query_map([], |row| {
-            Ok((row.get::<_, String>(0)?, row.get::<_, usize>(1)?))
-        })
-        .ok()?;
-    let mut total = 0;
-    let mut remove = Vec::new();
-    for (index, row) in rows.enumerate() {
-        let (key, size) = row.ok()?;
-        total += size;
-        if index >= entries || total > bytes {
-            remove.push(key);
-        }
-    }
-    for key in remove {
-        tx.execute("DELETE FROM entries WHERE key=?1", [key]).ok()?;
-    }
+    tx.execute(
+        "DELETE FROM entries WHERE rowid IN (
+            SELECT id FROM (
+                SELECT rowid AS id, row_number() OVER recent AS position,
+                    sum(length(payload)) OVER recent AS total
+                FROM entries WINDOW recent AS (ORDER BY used DESC, rowid DESC)
+            ) WHERE position > ?1 OR total > ?2
+        )",
+        params![entries, bytes],
+    )
+    .ok()?;
     Some(())
 }
 

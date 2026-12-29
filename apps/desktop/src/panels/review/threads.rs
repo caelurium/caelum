@@ -1,88 +1,15 @@
+mod locations;
+
+pub(in crate::panels) use locations::ThreadLocation;
+
 use super::authoring::{Editor, Field, Owner, close};
 use crate::live::{live, live_mut};
 use crate::panels::ReviewView;
 use crate::ui::{self, Button};
 use crate::{Workspace, quiet_button};
-use caelum_core::application::Review;
 use caelum_protocol::{GitHubReviewThread, GitHubReviewWrite};
 use rune::{El, Key, KeyEvent, Tx, col, row};
-use rune_kit::{ButtonVariant, Kit, diff, glyphs};
-
-pub(in crate::panels) struct ThreadLocation {
-    id: String,
-    source: usize,
-    file: usize,
-    pub(in crate::panels) at: Option<diff::LineRef>,
-}
-
-impl ReviewView {
-    // GitHub returns discussion order. Traverse the loaded patch top to bottom,
-    // including the notes below each file for lines outside the current diff.
-    pub(in crate::panels) fn sync_threads(&mut self, review: &Review) {
-        if !review.files_loaded() {
-            self.thread_order.clear();
-            self.set_review_annotations(Vec::new());
-            return;
-        }
-        let mut order = Vec::new();
-        let mut notes = Vec::new();
-        for (source, t) in review.threads.iter().enumerate() {
-            // A current path on a later page would take precedence over a rename.
-            let file = if review.next_page().is_some() {
-                self.file_index(&t.path)
-            } else {
-                crate::code_view::file_index(&self.diff, &t.path)
-            };
-            let Some(file) = file else {
-                continue;
-            };
-            let side = if t.diff_side == "LEFT" {
-                diff::Side::Old
-            } else {
-                diff::Side::New
-            };
-            let position = t.line.filter(|_| !t.is_outdated).and_then(|line| {
-                let at = diff::LineRef::new(side, line.try_into().ok()?);
-                let row = crate::code_view::patch_row(&self.diff.files()[file], at)?;
-                notes.push(diff::Annotation::new(file, at, &t.id));
-                Some((row, at))
-            });
-            let location = ThreadLocation {
-                id: t.id.clone(),
-                source,
-                file,
-                at: position.map(|(_, at)| at),
-            };
-            order.push((position.map_or(usize::MAX, |(row, _)| row), location));
-        }
-        order.sort_by_key(|(row, location)| (location.file, *row));
-        self.thread_order = order.into_iter().map(|(_, location)| location).collect();
-        self.set_review_annotations(notes);
-    }
-
-    pub(super) fn file_threads<'a>(
-        &'a self,
-        threads: &'a [GitHubReviewThread],
-        path: &str,
-    ) -> impl Iterator<Item = (&'a ThreadLocation, &'a GitHubReviewThread)> {
-        self.thread_order
-            .iter()
-            .filter(move |loc| self.diff.files()[loc.file].path() == path)
-            .filter_map(|loc| {
-                let thread = threads.get(loc.source)?;
-                (thread.id == loc.id).then_some((loc, thread))
-            })
-    }
-
-    pub(in crate::panels) fn thread_location(&self, id: &str) -> Option<&ThreadLocation> {
-        self.thread_order.iter().find(|loc| loc.id == id)
-    }
-
-    fn thread_index(&self) -> Option<usize> {
-        let id = self.active_thread.as_ref()?;
-        self.thread_order.iter().position(|loc| &loc.id == id)
-    }
-}
+use rune_kit::{ButtonVariant, Kit, glyphs};
 
 pub(in crate::panels) fn jump_thread(s: &mut Workspace, id: &str, tx: &mut Tx) {
     let l = live_mut(s);
@@ -215,6 +142,9 @@ pub(in crate::panels) fn thread_actions(
             .key(format!("thread-collapse-{}", thread.id))
             .label("Collapse resolved thread")
     });
+    if !thread.viewer_can_reply && !thread.can_toggle_resolution() {
+        return collapse;
+    }
     let Some(owner) = Owner::current(live(s)) else {
         return collapse;
     };
@@ -268,8 +198,6 @@ pub(in crate::panels) fn thread_actions(
                 .px(8.0)
                 .key(format!("thread-resolve-{}", thread.id)),
         );
-    } else if !thread.viewer_can_reply {
-        return collapse;
     }
     let Some(editor) = editor else {
         return Some(actions.children(collapse));
