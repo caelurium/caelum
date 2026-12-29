@@ -980,13 +980,21 @@ fn split_drag_clamps_the_primary_pane_on_each_axis() {
         rt.update(|s, _| crate::split::open_session(s, 1, orientation));
         advance(&mut rt, 0.4);
         let (x, y) = rt.find("split-divider").unwrap();
-        let (end_x, end_y) = match orientation {
-            Vertical => (10., y),
-            Horizontal => (x, 10.),
+        let [left, top, w, h] = element(&rt, "split-workspace").rect;
+        let (across, min, max) = match orientation {
+            Vertical => ((x, y + 40.), (left + 10., y), (left + w - 10., y)),
+            Horizontal => ((x + 40., y), (x, top + 10.), (x, top + h - 10.)),
         };
+        rt.pointer_move(x, y);
         rt.pointer_down(x, y);
-        rt.pointer_move(end_x, end_y);
-        rt.pointer_up(end_x, end_y);
-        assert_eq!(crate::live::live(&rt.state).split.ratio, 0.25);
+        for ((x, y), expected) in [(across, 0.5), (min, 0.25), (max, 0.75)] {
+            rt.pointer_move(x, y);
+            advance(&mut rt, 0.1);
+            let ratio = crate::live::live(&rt.state).split.ratio;
+            assert_eq!(ratio, expected, "{orientation:?}");
+        }
+        rt.pointer_up(max.0, max.1);
+        advance(&mut rt, 0.1);
+        assert_eq!(crate::live::live(&rt.state).split.ratio, 0.75);
     }
 }
