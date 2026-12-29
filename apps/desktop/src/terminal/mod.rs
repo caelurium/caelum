@@ -11,7 +11,10 @@ pub(crate) use session::{MAX_COLS, MAX_ROWS, PtySession, Spawn};
 use caelum_core::application::Workspace as Application;
 use portable_pty::PtySize;
 use rune::Waker;
-use std::time::{Duration, Instant};
+use std::{
+    cell::RefCell,
+    time::{Duration, Instant},
+};
 
 pub(crate) const MAX_TABS: usize = 6;
 const EXIT_GRACE: Duration = Duration::from_millis(120);
@@ -28,6 +31,7 @@ pub(crate) struct Tab {
     /// Rows above the live screen, including partial wheel deltas.
     pub scrollback_rows: f32,
     pub session: PtySession,
+    viewport: RefCell<screen::Viewport>,
 }
 
 /// A checkout owns its terminals while its project or saved VM checkout exists.
@@ -93,6 +97,7 @@ impl Terminals {
             title,
             scrollback_rows: 0.0,
             session,
+            viewport: RefCell::default(),
         });
         id
     }

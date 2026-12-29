@@ -97,34 +97,28 @@ fn prefix_esc(mut bytes: Vec<u8>, alt: bool) -> Vec<u8> {
 }
 
 fn named(key: &Key, mods: Mods, application_cursor: bool) -> Option<Vec<u8>> {
-    let cursor = |letter: u8| {
+    let sequence = |letter: u8, ss3: bool| {
         if modified(mods) {
-            csi(letter, mods)
-        } else if application_cursor {
-            vec![0x1b, b'O', letter]
+            vec![0x1b, b'[', b'1', b';', b'0' + modifier(mods), letter]
         } else {
-            vec![0x1b, b'[', letter]
+            vec![0x1b, if ss3 { b'O' } else { b'[' }, letter]
         }
     };
     Some(match key {
-        Key::Up => cursor(b'A'),
-        Key::Down => cursor(b'B'),
-        Key::Right => cursor(b'C'),
-        Key::Left => cursor(b'D'),
-        Key::Home if modified(mods) => csi(b'H', mods),
-        Key::End if modified(mods) => csi(b'F', mods),
-        Key::Home if application_cursor => vec![0x1b, b'O', b'H'],
-        Key::End if application_cursor => vec![0x1b, b'O', b'F'],
-        Key::Home => vec![0x1b, b'[', b'H'],
-        Key::End => vec![0x1b, b'[', b'F'],
+        Key::Up => sequence(b'A', application_cursor),
+        Key::Down => sequence(b'B', application_cursor),
+        Key::Right => sequence(b'C', application_cursor),
+        Key::Left => sequence(b'D', application_cursor),
+        Key::Home => sequence(b'H', application_cursor),
+        Key::End => sequence(b'F', application_cursor),
         Key::Insert => tilde(2, mods),
         Key::Delete => tilde(3, mods),
         Key::PageUp => tilde(5, mods),
         Key::PageDown => tilde(6, mods),
-        Key::Function(1) => ss3(b'P', mods),
-        Key::Function(2) => ss3(b'Q', mods),
-        Key::Function(3) => ss3(b'R', mods),
-        Key::Function(4) => ss3(b'S', mods),
+        Key::Function(1) => sequence(b'P', true),
+        Key::Function(2) => sequence(b'Q', true),
+        Key::Function(3) => sequence(b'R', true),
+        Key::Function(4) => sequence(b'S', true),
         Key::Function(5) => tilde(15, mods),
         Key::Function(6) => tilde(17, mods),
         Key::Function(7) => tilde(18, mods),
@@ -145,27 +139,11 @@ fn modifier(mods: Mods) -> u8 {
     1 + u8::from(mods.shift) + u8::from(mods.alt) * 2 + u8::from(mods.ctrl) * 4
 }
 
-fn csi(letter: u8, mods: Mods) -> Vec<u8> {
-    if modified(mods) {
-        format!("\x1b[1;{}{}", modifier(mods), letter as char).into_bytes()
-    } else {
-        vec![0x1b, b'[', letter]
-    }
-}
-
 fn tilde(number: u8, mods: Mods) -> Vec<u8> {
     if modified(mods) {
         format!("\x1b[{number};{}~", modifier(mods)).into_bytes()
     } else {
         format!("\x1b[{number}~").into_bytes()
-    }
-}
-
-fn ss3(letter: u8, mods: Mods) -> Vec<u8> {
-    if modified(mods) {
-        format!("\x1b[1;{}{}", modifier(mods), letter as char).into_bytes()
-    } else {
-        vec![0x1b, b'O', letter]
     }
 }
 

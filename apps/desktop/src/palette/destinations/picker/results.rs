@@ -4,6 +4,7 @@ use caelum_core::application::Workspace as Application;
 use caelum_core::remote::Phase;
 
 use crate::live::Live;
+use crate::palette::search::{exact, matches_any};
 use crate::panels::Screen;
 
 use super::super::{Choice, branch, checkout_query, matches_terms, switch};
@@ -103,8 +104,7 @@ impl Results {
             let name_match = matches_terms(&query, &[&project.name]);
             let terms = checkout_query(&query, project);
             let project_match = terms.is_empty();
-            let exact_project =
-                project.name.to_lowercase() == query || project.path.to_lowercase() == query;
+            let exact_project = exact(&project.name, &query) || exact(&project.path, &query);
             let expanded = picker.expanded.contains(&project.path);
             let mut children = children(
                 l,
@@ -119,11 +119,11 @@ impl Results {
             });
             let child_matches = |child: &Child| {
                 if name_match || exact_project {
-                    return child.name.to_lowercase() == query
+                    return exact(&child.name, &query)
                         || child
                             .branch
                             .as_deref()
-                            .is_some_and(|branch| branch.to_lowercase() == query);
+                            .is_some_and(|branch| exact(branch, &query));
                 }
                 let branch = child.branch.as_deref().unwrap_or("");
                 if project_match {
@@ -200,7 +200,7 @@ fn children(
     expanded: bool,
 ) -> Vec<Child> {
     let app = &l.app;
-    let mut locals = Vec::new();
+    let mut children = Vec::new();
     let listing = app.services.worktrees(&project.path);
     let mut seen = HashSet::new();
     for saved in app.projects.iter().filter(|saved| {
@@ -224,7 +224,7 @@ fn children(
         } else {
             String::new()
         };
-        locals.push(Child {
+        children.push(Child {
             name: tree
                 .map_or(saved.name.as_str(), crate::checkouts::name)
                 .to_owned(),
@@ -236,8 +236,6 @@ fn children(
             vm: None,
         });
     }
-    disambiguate(&mut locals);
-    let mut vms = Vec::new();
     for (id, checkout) in &app.remote.saved.checkouts {
         if checkout.ssh_machine_id().is_some() {
             continue;
@@ -269,7 +267,7 @@ fn children(
         let selected = selected
             .and_then(caelum_core::remote::native::checkout_id)
             .is_some_and(|selected| selected == id);
-        vms.push(Child {
+        children.push(Child {
             name: machine.name.clone(),
             detail,
             branch: Some(branch.clone()),
@@ -279,16 +277,29 @@ fn children(
             selected,
         });
     }
-    disambiguate_vms(&mut vms);
-    locals.extend(vms);
-    locals.sort_by(|a, b| {
+    children.sort_unstable_by(|a, b| {
         a.vm.is_some()
             .cmp(&b.vm.is_some())
             .then_with(|| a.name.cmp(&b.name))
             .then_with(|| a.path.cmp(&b.path))
             .then_with(|| a.vm.cmp(&b.vm))
     });
-    locals
+    // Equal names are adjacent within each kind. Disambiguate before
+    // filtering so a search doesn't change the identity shown for a row.
+    for group in children.chunk_by_mut(|a, b| a.vm.is_some() == b.vm.is_some() && a.name == b.name)
+    {
+        if group.len() > 1 {
+            for child in group {
+                if let Some(id) = &child.vm {
+                    child.detail.push_str(" · ");
+                    child.detail.extend(id.chars().take(6));
+                } else {
+                    child.detail = child.description();
+                }
+            }
+        }
+    }
+    children
 }
 
 fn worktree_detail(
@@ -298,10 +309,7 @@ fn worktree_detail(
     branch: Option<&str>,
     query: &str,
 ) -> String {
-    let matched = branch.filter(|branch| {
-        let name = branch.to_lowercase();
-        query.split_whitespace().any(|word| name.contains(word))
-    });
+    let matched = branch.filter(|branch| matches_any(query, branch));
     let Some(tree) = tree else {
         return matched.unwrap_or("Saved checkout").to_owned();
     };
@@ -314,33 +322,6 @@ fn worktree_detail(
     match (finished, status) {
         (Some(pr), Some(status)) => format!("{pr} · {status}"),
         (pr, status) => pr.or(status).unwrap_or_default(),
-    }
-}
-
-fn disambiguate(children: &mut [Child]) {
-    let mut names: HashMap<String, usize> = HashMap::new();
-    for child in children.iter() {
-        *names.entry(child.name.clone()).or_default() += 1;
-    }
-    for child in children.iter_mut() {
-        if names.get(&child.name).is_some_and(|count| *count > 1) {
-            child.detail = child.description();
-        }
-    }
-}
-
-fn disambiguate_vms(children: &mut [Child]) {
-    let mut names: HashMap<String, usize> = HashMap::new();
-    for child in children.iter() {
-        *names.entry(child.name.clone()).or_default() += 1;
-    }
-    for child in children.iter_mut() {
-        if names.get(&child.name).is_some_and(|count| *count > 1)
-            && let Some(id) = &child.vm
-        {
-            let short: String = id.chars().take(6).collect();
-            child.detail = format!("{} · {short}", child.detail);
-        }
     }
 }
 
