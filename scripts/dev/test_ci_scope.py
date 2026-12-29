@@ -1,11 +1,13 @@
 from pathlib import Path
+import subprocess
 import sys
+import tempfile
 import unittest
 
 from ci_scope import SCENES, SMOKE, scope
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "apps/desktop/preview"))
-from capture import capture_plan
+from capture import capture_plan, changed_labels
 
 
 class ScopeTests(unittest.TestCase):
@@ -96,3 +98,26 @@ class ScopeTests(unittest.TestCase):
     def test_selected_scenes_exist_in_catalogue(self):
         labels = set(SMOKE).union(*SCENES.values())
         self.assertEqual(len(capture_plan("desktop", Path("out"), labels)), 4 * len(labels))
+
+    def test_changed_previews_include_both_sides_of_moves_and_untracked_sources(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+
+            def git(*args):
+                subprocess.run(["git", *args], cwd=root, check=True)
+
+            git("init", "-q")
+            src = root / "apps/desktop/src"
+            src.mkdir(parents=True)
+            initial = src / "settings.rs"
+            initial.write_text("fn example() {}\n")
+            git("add", ".")
+            git("-c", "user.name=Fixture", "-c", "user.email=test@example.org",
+                "commit", "--no-gpg-sign", "-qm", "baseline")
+            self.assertEqual(set(changed_labels("HEAD", root)), set(SMOKE))
+            initial.rename(src / "diagrams.rs")
+            git("add", "-A")
+            (src / "commands.rs").touch()
+            labels = changed_labels("HEAD", root)
+            self.assertTrue({"providers", "mermaid", "command-palette", *SMOKE}.issubset(labels))
+            self.assertNotIn("terminal", labels)

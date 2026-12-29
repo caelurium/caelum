@@ -10,6 +10,13 @@ nix develop -c python3 apps/desktop/preview/capture.py \
   apps/desktop/preview-results --workers 1
 ```
 
+For a quick iteration, run `make previews PREVIEW_ARGS="--changed-since origin/main"`.
+This captures the common smoke scenes plus the [PR scene map](../../scripts/dev/ci_scope.py)
+for changes since the merge base, including staged, unstaged and untracked files.
+Use `HEAD` for local edits only. Add `--only LABEL` for an extra interaction
+or `--binary PATH` to reuse a current build. Both themes and sizes still run.
+The map is selective; run plain `make previews` for full coverage.
+
 Each capture owns its PNG, tree JSON, input script and log. A child has a 60-second
 timeout. A rerun removes that capture's previous outputs before starting, and a
 successful child must produce a PNG and parseable tree. Failures retain logs,
