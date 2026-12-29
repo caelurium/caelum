@@ -189,14 +189,24 @@ jobs:
       - uses: actions/checkout@v7
         with:
           ref: ${{ inputs.revision || github.sha }}
+          fetch-depth: 2
       - uses: dtolnay/rust-toolchain@master
         with:
           toolchain: '1.99.1'
           components: clippy
+      # Only main saves this cache. A fallback restore prunes week-old
+      # dependencies even when Cargo could reuse them. Key the restore on
+      # the merge's base, then let Cargo validate the actual PR graph.
+      - name: select-native-cache-base
+        if: github.event_name == 'pull_request'
+        run: git switch --detach HEAD^1
       - uses: Swatinem/rust-cache@v2
         with:
           shared-key: native-desktop
           save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: restore-pr-merge
+        if: github.event_name == 'pull_request'
+        run: git switch --detach "$GITHUB_SHA"
       - run: cargo clippy --locked --timings -p caelum-desktop --all-targets -- -D warnings
       - *ci-profile
       - run: cargo test --locked --timings -p caelum-desktop -- --test-threads=4

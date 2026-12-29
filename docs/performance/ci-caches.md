@@ -15,8 +15,11 @@ artifacts specific to each job. Until main seeds the shared archive, PRs can
 still restore the previous combined caches.
 
 The action still hashes the runner OS/architecture, Rust environment, manifests
-and dependencies. macOS ARM and Linux architecture caches remain separate. Cargo still
-validates restored artifacts; no build or check is bypassed on a cache hit.
+and dependencies. macOS ARM and Linux architecture caches remain separate.
+For native desktop tests, a fallback restore prunes artifacts older than a week,
+including dependencies still in use. PRs use the merge's first parent to look up
+main's cache, then switch back to the merge before Clippy, tests and previews.
+Cargo validates the PR's locked dependencies and rebuilds changed inputs.
 Changes to the shared CI and release workflows trigger PR packaging on both
 platforms. See [CI layout](../contributing.md#ci-layout) for platform scope.
 
