@@ -129,8 +129,11 @@ pub fn for_turn<'a>(
     matches.next().is_none().then_some(checkpoint)
 }
 
-/// Computes changed paths and a bounded unified diff between `tree_oid` and the current working tree.
-pub fn diff_since(project: &str, tree_oid: &str) -> Result<CheckpointDiff, String> {
+fn changes_since(
+    project: &str,
+    tree_oid: &str,
+    include_patch: bool,
+) -> Result<CheckpointDiff, String> {
     validate_oid(tree_oid)?;
     let root = require_repo_root(Path::new(project))?;
     verify_tree(&root, tree_oid)?;
@@ -160,6 +163,13 @@ pub fn diff_since(project: &str, tree_oid: &str) -> Result<CheckpointDiff, Strin
         .map(|s| String::from_utf8_lossy(s).into_owned())
         .collect();
     paths.sort();
+    if !include_patch {
+        return Ok(CheckpointDiff {
+            working_tree: current,
+            paths,
+            ..Default::default()
+        });
+    }
 
     let patch = run_git(
         &root,
@@ -184,6 +194,16 @@ pub fn diff_since(project: &str, tree_oid: &str) -> Result<CheckpointDiff, Strin
         diff,
         truncated,
     })
+}
+
+/// Lists changed paths and the working-tree snapshot without reading the patch.
+pub(crate) fn paths_since(project: &str, tree_oid: &str) -> Result<CheckpointDiff, String> {
+    changes_since(project, tree_oid, false)
+}
+
+/// Computes changed paths and a bounded unified diff between `tree_oid` and the current working tree.
+pub fn diff_since(project: &str, tree_oid: &str) -> Result<CheckpointDiff, String> {
+    changes_since(project, tree_oid, true)
 }
 
 /// Restores working-tree files to match `tree_oid` without modifying the real Git index or HEAD.
