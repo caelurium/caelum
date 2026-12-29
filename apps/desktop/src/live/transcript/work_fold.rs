@@ -20,7 +20,6 @@ use crate::{
 const MAX_CACHED_FOLDS: usize = 16;
 const KEY_PREFIX: &str = "work-fold-";
 
-#[derive(Clone)]
 pub(crate) enum Row {
     Entry(Range<usize>),
     Step(Range<usize>),
@@ -100,12 +99,15 @@ pub(super) fn fold(
     index: usize,
 ) -> Vec<Row> {
     // Keep inspected results visible as groups form or grow.
-    let mut open = HashMap::<&str, Vec<&str>>::new();
+    // Each id has at most two keys in the set: the step and its disclosure.
+    let mut open = HashMap::<&str, [Option<&str>; 2]>::new();
     for (owner, key) in expanded {
         if *owner == index {
-            open.entry(key.strip_prefix(KEY_PREFIX).unwrap_or(key))
-                .or_default()
-                .push(key);
+            if let Some(id) = key.strip_prefix(KEY_PREFIX) {
+                open.entry(id).or_default()[1] = Some(key);
+            } else {
+                open.entry(key).or_default()[0] = Some(key);
+            }
         }
     }
     let mut out = Vec::with_capacity(rows.len());
@@ -121,7 +123,7 @@ pub(super) fn fold(
         if !open.is_empty() {
             for r in &rows[run.clone()] {
                 if let Some(keys) = open.get(session.transcript_id(&entries[r.start]).as_ref()) {
-                    open_keys.extend(keys.iter().map(|k| (*k).to_owned()));
+                    open_keys.extend(keys.iter().flatten().map(|k| (*k).to_owned()));
                 }
             }
         }
@@ -149,20 +151,19 @@ pub(crate) struct Cache {
 }
 
 struct Cached {
-    key: CacheKey,
+    raw_rows: Rc<Vec<Range<usize>>>,
+    raw_rows_hash: u64,
+    fold: Option<FoldKey>,
     rows: Rc<Vec<Row>>,
     version: u64,
 }
 
-#[derive(Hash, PartialEq, Eq)]
-struct CacheKey {
+#[derive(PartialEq, Eq)]
+struct FoldKey {
     rows_generation: u64,
     entries_len: usize,
     entries_ptr: usize,
-    raw_rows_ptr: usize,
-    raw_rows_len: usize,
-    raw_rows_hash: u64,
-    group_tool_calls: bool,
+    last_complete: bool,
     expanded_hash: u64,
 }
 
@@ -176,56 +177,63 @@ impl Cache {
         expanded: &HashSet<(usize, String)>,
         group_tool_calls: bool,
     ) -> (Rc<Vec<Row>>, u64) {
-        let key = CacheKey {
+        let entries = &session.conversation.entries;
+        let key = group_tool_calls.then(|| FoldKey {
             rows_generation: session.conversation.rows_generation(),
-            entries_len: session.conversation.entries.len(),
-            entries_ptr: session.conversation.entries.as_ptr() as usize,
-            raw_rows_ptr: Rc::as_ptr(raw_rows) as usize,
-            raw_rows_len: raw_rows.len(),
-            raw_rows_hash,
-            group_tool_calls,
+            entries_len: entries.len(),
+            entries_ptr: entries.as_ptr() as usize,
+            last_complete: entries.last().is_some_and(Entry::complete),
             expanded_hash: expanded_hash(index, expanded),
-        };
+        });
+        // RowsCache rebuilds small transcripts on every commit. Their ids may
+        // be unchanged even when a hidden entry has shifted the actual ranges.
         if let Some(cached) = self.sessions.get(&index)
-            && cached.key == key
+            && cached.fold == key
+            && cached.raw_rows_hash == raw_rows_hash
+            && (Rc::ptr_eq(&cached.raw_rows, raw_rows) || cached.raw_rows == *raw_rows)
         {
             return (cached.rows.clone(), cached.version);
         }
         let rows = Rc::new(if group_tool_calls {
-            fold(
-                &session.conversation.entries,
-                raw_rows,
-                expanded,
-                session,
-                index,
-            )
+            fold(entries, raw_rows, expanded, session, index)
         } else {
             raw_rows.iter().cloned().map(Row::Entry).collect()
         });
-        let mut version = DefaultHasher::new();
-        key.hash(&mut version);
-        rows.len().hash(&mut version);
-        for row in rows.iter() {
-            row.start().hash(&mut version);
-            row.len().hash(&mut version);
-            if let Row::FoldedWork { group, .. } = row {
-                group.key.hash(&mut version);
-            }
-        }
-        let version = version.finish();
+        let version = if group_tool_calls {
+            folded_version(raw_rows_hash, &rows)
+        } else {
+            raw_rows_hash
+        };
         if self.sessions.len() >= MAX_CACHED_FOLDS && !self.sessions.contains_key(&index) {
             self.sessions.clear();
         }
         self.sessions.insert(
             index,
             Cached {
-                key,
+                raw_rows: raw_rows.clone(),
+                raw_rows_hash,
+                fold: key,
                 rows: rows.clone(),
                 version,
             },
         );
         (rows, version)
     }
+}
+
+// Rune uses this only to reconcile virtual row keys. Tool progress can
+// change the disclosure's contents without changing any of those keys.
+fn folded_version(raw_rows_hash: u64, rows: &[Row]) -> u64 {
+    let mut version = DefaultHasher::new();
+    raw_rows_hash.hash(&mut version);
+    for (i, row) in rows.iter().enumerate() {
+        if let Row::FoldedWork { group, .. } = row {
+            i.hash(&mut version);
+            row.len().hash(&mut version);
+            group.key.hash(&mut version);
+        }
+    }
+    version.finish()
 }
 
 fn expanded_hash(index: usize, expanded: &HashSet<(usize, String)>) -> u64 {
@@ -492,6 +500,7 @@ mod tests {
         let raw = rows(&session.conversation.entries);
         let expanded = HashSet::from([
             (index, key(session, &session.conversation.entries[5])),
+            (index, key(session, &session.conversation.entries[7])),
             (index, "test".to_owned()),
         ]);
         let before = fold(
@@ -505,7 +514,7 @@ mod tests {
             panic!()
         };
         assert_eq!(running.counts.len(), 7);
-        assert_eq!(running.open_keys.len(), 2);
+        assert_eq!(running.open_keys.len(), 3);
         assert_eq!(before[5].start(), 4);
         app.sessions[index].conversation.apply(
             Provider::OpenCode,
@@ -526,7 +535,7 @@ mod tests {
         assert_eq!(group.key, running.key);
         assert_eq!(group.counts.len(), running.counts.len());
         assert_eq!(group.duration_ms, Some(13000));
-        assert_eq!(group.open_keys.len(), 2);
+        assert_eq!(group.open_keys, running.open_keys);
         assert_eq!(
             after[2..].iter().map(Row::start).collect::<Vec<_>>(),
             [1, 2, 3, 4, 5, 6, 7]
@@ -561,6 +570,55 @@ mod tests {
         assert_ne!(flat_version, open_version);
         assert_eq!(flat.len(), raw.len());
         assert!(flat.iter().all(|r| matches!(r, Row::Entry(_))));
+        expanded.clear();
+        let (same_flat, _) = cache.get_or_build(index, session, &raw, 7, &expanded, false);
+        assert!(Rc::ptr_eq(&flat, &same_flat));
+    }
+
+    #[test]
+    fn short_transcripts_reuse_folds_but_refresh_outcomes_without_rekeying() {
+        let mut entries = turn();
+        entries[4] = Entry::new("patch".into(), EntryKind::Tool, String::new(), false);
+        let (mut app, index) = app(entries);
+        let mut raw = RowsCache::default();
+        let mut cache = Cache::default();
+        let expanded = HashSet::new();
+        let mut render = |session: &Session| {
+            let (rows, hash) = raw.get_or_build(index, session, false);
+            cache.get_or_build(index, session, &rows, hash, &expanded, true)
+        };
+        let session = &mut app.sessions[index];
+        let (first, version) = render(session);
+        assert!(matches!(
+            &first[1],
+            Row::FoldedWork { group, .. } if group.counts.running == Some(4)
+        ));
+        let (again, _) = render(session);
+        assert!(Rc::ptr_eq(&first, &again));
+
+        session.conversation.settle();
+        let (updated, updated_version) = render(session);
+        assert!(matches!(
+            &updated[1],
+            Row::FoldedWork { group, .. } if group.counts.running.is_none()
+        ));
+        assert_eq!(version, updated_version);
+    }
+
+    #[test]
+    fn equal_visible_ids_do_not_hide_a_change_in_entry_offsets() {
+        let (app, index) = app(turn());
+        let session = &app.sessions[index];
+        let mut cache = Cache::default();
+        let expanded = HashSet::new();
+        let mut render = |start| {
+            let raw = Rc::new(vec![0..1, start..start + 1]);
+            cache
+                .get_or_build(index, session, &raw, 7, &expanded, false)
+                .0
+        };
+        assert_eq!(render(1)[1].start(), 1);
+        assert_eq!(render(2)[1].start(), 2);
     }
 
     #[test]

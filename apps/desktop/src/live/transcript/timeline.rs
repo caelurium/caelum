@@ -1,4 +1,6 @@
 use super::*;
+use caelum_core::application::{Entry, presentation};
+use std::borrow::Cow;
 
 fn older_messages(index: usize, loading: bool, k: &Kit) -> El {
     const LABEL: &str = "Load older messages";
@@ -58,6 +60,16 @@ fn boat_codex_auth_error(s: &Workspace, index: usize, error: &str) -> bool {
         && caelum_core::remote::native::checkout_id(&scope.project).is_some_and(|id| {
             app.native_checkout(&scope.project).is_some() && !app.personal_checkout(id)
         })
+}
+
+fn assistant_text(entry: &Entry) -> Cow<'_, str> {
+    // Keep the common path borrowed even on a Markdown memo hit. Let the
+    // presentation layer handle images and potentially incomplete reminders.
+    if entry.text.contains('<') || entry.text.contains("![") {
+        presentation::entry_text(entry).into()
+    } else {
+        entry.text.as_str().into()
+    }
 }
 
 fn connection_action(s: &Workspace, index: usize, k: &Kit) -> Option<El> {
@@ -127,19 +139,21 @@ pub(super) fn timeline_row(
         } else if session.loading() {
             content = content.child(ui::skeleton("Loading history", 3, k));
         }
-        let needs_input = live.app.approvals.iter().any(|p| {
-            p.provider == session.scope.provider.as_str()
-                && p.project_path == session.scope.project
-                && p.session_id == session.remote_id
-        }) || live.app.questions.iter().any(|p| {
-            p.provider == session.scope.provider.as_str()
-                && p.project_path == session.scope.project
-                && Some(&p.session_id) == session.remote_id.as_ref()
-        });
+        let needs_input = || {
+            live.app.approvals.iter().any(|p| {
+                p.provider == session.scope.provider.as_str()
+                    && p.project_path == session.scope.project
+                    && p.session_id == session.remote_id
+            }) || live.app.questions.iter().any(|p| {
+                p.provider == session.scope.provider.as_str()
+                    && p.project_path == session.scope.project
+                    && Some(&p.session_id) == session.remote_id.as_ref()
+            })
+        };
         if session.scope.provider_available()
             && session.conversation.entries.is_empty()
             && !session.loading()
-            && !needs_input
+            && !needs_input()
         {
             let height = rune::memo::window_layout(&format!("{prefix}-transcript-{index}"))
                 .map_or(0., |r| r[3] - transcript_clearance(live) - 32.);
@@ -193,52 +207,57 @@ pub(super) fn timeline_row(
         && let Some(entry) = group.first()
     {
         let row_id = session.transcript_id(entry);
-        let source = session.previous_scope(entry).unwrap_or(&session.scope);
+        let kind = entry.kind();
         let pane = if prefix == SUBAGENT { SUBAGENT } else { "live" };
         let entry_key = format!("{pane}-entry-{index}-{row_id}");
         let mut item = col().w_full().gap(density.item_gap).key(&entry_key);
-        match entry.kind() {
+        // Prompts consume their images inside the bubble; all other rows
+        // append them below the entry.
+        let mut images = entry.media.iter().enumerate().map(|(i, media)| {
+            crate::media::thumbnail(
+                s,
+                k,
+                &session.scope.project,
+                media,
+                format!("{prefix}-image-{index}-{row_id}-{i}"),
+            )
+        });
+        match kind {
             EntryKind::User => {
-                let (_, files) = caelum_core::application::split_context(&entry.text);
-                let message = caelum_core::application::presentation::entry_text(entry);
+                let (prompt, files) = caelum_core::application::split_context(&entry.text);
+                // User messages are complete. Don't decode their context a
+                // second time just to get the visible message.
+                let message = presentation::visible_text(prompt);
                 let markdown = |text: &str| {
                     crate::diagrams::linked(
                         crate::diagrams::transcript(s, k, prefix, index, &row_id, text),
                         caelum_core::application::FeedSession::Local(index),
                     )
                 };
-                let mut attachments = col().w_full().gap(6.0);
-                let has_files = !files.is_empty() || !entry.media.is_empty();
-                for (i, file) in files.into_iter().enumerate() {
-                    let key = format!("{prefix}-attachment-{index}-{row_id}-{i}");
-                    if file.kind == caelum_core::application::AttachmentKind::Image {
-                        attachments = attachments.child(crate::media::thumbnail(
-                            s,
-                            k,
-                            &session.scope.project,
-                            &caelum_core::application::presentation::Media {
-                                name: file.path,
-                                source: file.content,
-                            },
-                            key,
-                        ));
-                        continue;
+                let attachments = (!files.is_empty() || !entry.media.is_empty()).then(|| {
+                    let mut attachments = col().w_full().gap(6.0);
+                    for (i, file) in files.into_iter().enumerate() {
+                        let key = format!("{prefix}-attachment-{index}-{row_id}-{i}");
+                        let attachment =
+                            if file.kind == caelum_core::application::AttachmentKind::Image {
+                                crate::media::thumbnail(
+                                    s,
+                                    k,
+                                    &session.scope.project,
+                                    &presentation::Media {
+                                        name: file.path,
+                                        source: file.content,
+                                    },
+                                    key,
+                                )
+                            } else {
+                                crate::composer::transcript_file(k, key, file)
+                            };
+                        attachments = attachments.child(attachment);
                     }
-                    attachments = attachments.child(crate::composer::transcript_file(k, key, file));
-                }
-                for (i, media) in entry.media.iter().enumerate() {
-                    attachments = attachments.child(crate::media::thumbnail(
-                        s,
-                        k,
-                        &session.scope.project,
-                        media,
-                        format!("{prefix}-image-{index}-{row_id}-{i}"),
-                    ));
-                }
-                if caelum_core::application::presentation::steering(
-                    &session.conversation.entries,
-                    start,
-                ) {
+                    attachments.children(images.by_ref())
+                });
+                if presentation::steering(&session.conversation.entries, start) {
                     item = item.child(
                         text("↳ Steering conversation")
                             .font(k.ty.small)
@@ -255,11 +274,13 @@ pub(super) fn timeline_row(
                     &format!("{index}-{row_id}"),
                     message,
                     markdown,
-                    has_files.then_some(attachments),
+                    attachments,
                 ));
             }
             EntryKind::Assistant => {
-                let message = caelum_core::application::presentation::entry_text(entry);
+                let message = assistant_text(entry);
+                let source = session.previous_scope(entry).unwrap_or(&session.scope);
+                let complete = entry.complete();
                 if prefix != SUBAGENT
                     && let Some(mark) = live
                         .catchup
@@ -278,14 +299,14 @@ pub(super) fn timeline_row(
                     message: &message,
                     provider: (source.provider != session.scope.provider)
                         .then(|| ui::provider_name(source.provider)),
-                    complete: entry.complete(),
-                    streaming: !entry.complete() && session.working(),
+                    complete,
+                    streaming: !complete && session.working(),
                     reduced,
                 }
                 .render(s, k, item, || {
-                    crate::diagrams::transcript(s, k, prefix, index, &row_id, message.as_str())
+                    crate::diagrams::transcript(s, k, prefix, index, &row_id, message.as_ref())
                 });
-                if entry.complete()
+                if complete
                     && let Some(footer) =
                         crate::panels::assistant_footer(s, k, index, start, &row_id, entry)
                 {
@@ -315,38 +336,23 @@ pub(super) fn timeline_row(
                     );
                 }
                 item = item.child(
-                    text(caelum_core::application::presentation::entry_text(entry))
+                    text(presentation::entry_text(entry))
                         .font(k.ty.small)
                         .color(k.c.text_muted)
                         .wrap(),
                 );
             }
         }
-        for (i, media) in entry
-            .media
-            .iter()
-            .filter(|_| entry.kind() != EntryKind::User)
-            .enumerate()
-        {
-            item = item.child(crate::media::thumbnail(
-                s,
-                k,
-                &session.scope.project,
-                media,
-                format!("{prefix}-image-{index}-{row_id}-{i}"),
-            ));
-        }
         return content.child(crate::context::message(
-            item,
+            item.children(images),
             index,
             start,
             entry_key,
-            (entry.kind() == EntryKind::User
+            (kind == EntryKind::User
                 && !entry.optimistic()
                 && session.previous_scope(entry).is_none())
             .then(|| entry.id.clone()),
-            matches!(entry.kind(), EntryKind::User | EntryKind::Assistant)
-                .then(|| entry.id.clone()),
+            matches!(kind, EntryKind::User | EntryKind::Assistant).then(|| entry.id.clone()),
         ));
     }
     if let Some(notice) = session.conversation.failure.notice() {
@@ -488,7 +494,7 @@ pub(super) fn timeline_row(
                                 ),
                         )
                         .child(
-                            text(prompt.summary.clone())
+                            text(&prompt.summary)
                                 .font(k.ty.ui_medium)
                                 .color(k.c.text_base)
                                 .wrap_anywhere()
@@ -505,7 +511,7 @@ pub(super) fn timeline_row(
                         .radius(6.0)
                         .fill(ui::tonal_fill(k))
                         .child(
-                            text(prompt.description.clone())
+                            text(&prompt.description)
                                 .key(format!("approval-description-text-{}", prompt.attempt))
                                 .font(k.ty.mono)
                                 .color(k.c.text_muted)
@@ -518,4 +524,21 @@ pub(super) fn timeline_row(
         );
     }
     content.pb(12.0 + transcript_clearance(live))
+}
+
+#[test]
+fn assistant_text_borrows_plain_markdown_and_preserves_stream_filtering() {
+    let plain = Entry::new("a".into(), EntryKind::Assistant, "**Hello**".into(), false);
+    assert!(matches!(assistant_text(&plain), Cow::Borrowed("**Hello**")));
+    for text in [
+        "Answer\n<system-rem",
+        "Answer\n<system-reminder>hidden</system-reminder>",
+        "![screenshot](file:///image.png)\nAnswer",
+        "```\n<system-reminder>\n```",
+    ] {
+        for complete in [false, true] {
+            let entry = Entry::new("a".into(), EntryKind::Assistant, text.into(), complete);
+            assert_eq!(assistant_text(&entry), presentation::entry_text(&entry));
+        }
+    }
 }

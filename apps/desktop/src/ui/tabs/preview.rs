@@ -12,9 +12,9 @@ pub(super) fn view(s: &Workspace, k: &Kit) -> Option<El> {
         return None;
     }
     let id = tabs.drag.hovered()?;
-    let tab = tabs.get(id)?;
-    let (title, provider) = identity(&l.app, &tab);
-    let detail = format!("{} · {provider}", context(l, &tab));
+    let (_, tab) = tabs.visible_tab(id)?;
+    let (title, provider) = identity(&l.app, tab);
+    let detail = format!("{} · {provider}", context(l, tab));
     let body = col()
         .key("thread-preview")
         .role("tooltip")
@@ -34,7 +34,7 @@ pub(super) fn view(s: &Workspace, k: &Kit) -> Option<El> {
                 .max_lines(5),
         )
         .child(ui::caption(detail, k).wrap_anywhere().max_lines(4))
-        .children(snippet(s, &tab, title, k, 3))
+        .children(snippet(s, tab, title, k, 3))
         .on_any_press(|s: &mut Workspace, _, _, tx| {
             super::dismiss_preview(s, tx);
         });

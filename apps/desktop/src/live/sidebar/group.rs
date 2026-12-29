@@ -5,7 +5,7 @@ use caelum_core::application::{
 };
 use rune::{El, Key, KeyEvent, Tx, el, icon, row, text};
 use rune_kit::Kit;
-use std::collections::HashMap;
+use std::{collections::HashMap, fmt::Write, rc::Rc};
 
 const DAY_MS: u64 = 86_400_000;
 pub(super) const PROJECT_HEIGHT: f32 = 32.;
@@ -70,12 +70,12 @@ impl Temporal {
 #[derive(Clone, Debug, Hash, PartialEq, Eq)]
 pub(super) enum Group {
     Time(Temporal),
-    Project(String),
+    Project(Rc<str>),
 }
 
 impl Group {
     pub(super) fn current(&self, project: Option<&str>) -> bool {
-        matches!(self, Self::Project(path) if path == project.unwrap_or_default())
+        matches!(self, Self::Project(path) if path.as_ref() == project.unwrap_or_default())
     }
 
     pub(super) fn key(&self) -> String {
@@ -115,17 +115,18 @@ impl Feed {
     }
 }
 
-#[derive(Clone, Hash, PartialEq, Eq)]
+#[derive(Hash)]
 pub(super) enum Item {
     Header {
         group: Group,
         count: usize,
-        folded: Option<Folded>,
+        // Only collapsed headers need a summary. Keep it out of every thread row.
+        folded: Option<Box<Folded>>,
     },
     Thread(FeedSession),
 }
 
-#[derive(Clone, Hash, PartialEq, Eq)]
+#[derive(Hash)]
 pub(super) struct Folded {
     resume: FeedSession,
     waiting: usize,
@@ -180,22 +181,27 @@ impl Folded {
         }
     }
 
-    fn summary(&self) -> String {
-        [
+    fn append_summary(&self, description: &mut String, help: &mut String) {
+        let mut first = true;
+        for (count, label) in [
             (self.waiting, "waiting"),
             (self.running, "running"),
             (self.unread, "unread"),
-        ]
-        .into_iter()
-        .filter(|(count, _)| *count > 0)
-        .map(|(count, label)| format!("{count} {label}"))
-        .collect::<Vec<_>>()
-        .join(" · ")
+        ] {
+            if count > 0 {
+                description.push_str(if first { ", " } else { " · " });
+                help.push_str(if first { "\n" } else { " · " });
+                let start = description.len();
+                write!(description, "{count} {label}").unwrap();
+                help.push_str(&description[start..]);
+                first = false;
+            }
+        }
     }
 }
 
 impl Item {
-    pub(super) fn project(&self) -> Option<&str> {
+    pub(super) fn project(&self) -> Option<&Rc<str>> {
         match self {
             Self::Header {
                 group: Group::Project(path),
@@ -220,28 +226,40 @@ pub(super) fn group_of(
     state: &super::State,
     projects: bool,
 ) -> Group {
+    time_group(app, session, archived, state, projects)
+        .map(Group::Time)
+        .unwrap_or_else(|| Group::Project(session.project_group(app).unwrap_or_default().into()))
+}
+
+fn time_group(
+    app: &Application,
+    session: &FeedSession,
+    archived: bool,
+    state: &super::State,
+    projects: bool,
+) -> Option<Temporal> {
     // Activity timestamps don't tell us when a thread was archived. Give the
     // archive its own disclosure so folding Recent can't hide archived sessions.
     if archived {
-        return Group::Time(Temporal::Archived);
+        return Some(Temporal::Archived);
     }
     let pinned = matches!(session, FeedSession::Local(index) if app.sessions.get(*index).is_some_and(|s| s.pinned));
     if pinned {
-        Group::Time(Temporal::Pinned)
+        Some(Temporal::Pinned)
     } else if projects {
-        Group::Project(session.project_group(app).unwrap_or_default().into())
+        None
     } else {
         let time = state
             .navigation
             .time(session)
             .unwrap_or_else(|| temporal(session.last_activity(app), state.displayed_at()));
         if time == Temporal::Recent && session.project_group(app).is_none() {
-            return Group::Time(calendar_day(
+            return Some(calendar_day(
                 session.last_activity(app),
                 state.displayed_at(),
             ));
         }
-        Group::Time(time)
+        Some(time)
     }
 }
 
@@ -277,34 +295,51 @@ pub(super) fn build(
     project_order: Option<&[String]>,
     state: &super::State,
 ) -> Vec<Item> {
+    if rows.is_empty() {
+        return Vec::new();
+    }
     // Pinned work stays first. Seed manual slots before adding new families
     // in activity order. Empty buckets don't produce headings.
-    let mut buckets: Vec<_> = Temporal::ALL
-        .into_iter()
-        .map(|time| (Group::Time(time), Vec::new()))
-        .collect();
+    let count = rows.len();
+    let mut times = Temporal::ALL.map(|_| Vec::new());
+    let mut projects = Vec::new();
     let mut indices = HashMap::new();
     if let Some(order) = project_order {
         for path in order {
-            indices.insert(path.clone(), buckets.len());
-            buckets.push((Group::Project(path.clone()), Vec::new()));
+            indices.insert(path.as_str(), projects.len());
+            projects.push((path.as_str(), Vec::new()));
         }
     }
     for session in rows {
-        let i = match group_of(app, &session, archived, state, project_order.is_some()) {
-            Group::Time(time) => time.index(),
-            Group::Project(path) => *indices.entry(path.clone()).or_insert_with(|| {
-                buckets.push((Group::Project(path), Vec::new()));
-                buckets.len() - 1
-            }),
-        };
-        buckets[i].1.push(session);
-    }
-    let mut items = Vec::new();
-    for (group, mut sessions) in buckets {
-        if sessions.is_empty() {
-            continue;
+        if let Some(time) = time_group(app, &session, archived, state, project_order.is_some()) {
+            times[time.index()].push(session);
+        } else {
+            // Borrow the root for bucketing. Only non-empty headings own it.
+            let path = session.project_group(app).unwrap_or_default();
+            let i = *indices.entry(path).or_insert_with(|| {
+                projects.push((path, Vec::new()));
+                projects.len() - 1
+            });
+            projects[i].1.push(session);
         }
+    }
+    let mut items = if state.collapsed.is_empty() {
+        Vec::with_capacity(count + projects.len() + times.iter().filter(|t| !t.is_empty()).count())
+    } else {
+        Vec::new()
+    };
+    let buckets = Temporal::ALL
+        .into_iter()
+        .zip(times)
+        .filter(|(_, rows)| !rows.is_empty())
+        .map(|(time, rows)| (Group::Time(time), rows))
+        .chain(
+            projects
+                .into_iter()
+                .filter(|(_, rows)| !rows.is_empty())
+                .map(|(path, rows)| (Group::Project(path.into()), rows)),
+        );
+    for (group, mut sessions) in buckets {
         let open = !state.collapsed.contains(&group);
         // A newer check can sort immediately above its parent. Keep adjacent
         // pairs together in reading order without moving any unrelated row.
@@ -321,7 +356,14 @@ pub(super) fn build(
         items.push(Item::Header {
             group,
             count: sessions.len(),
-            folded: (!open).then(|| Folded::new(app, &sessions, state.selected.as_ref(), archived)),
+            folded: (!open).then(|| {
+                Box::new(Folded::new(
+                    app,
+                    &sessions,
+                    state.selected.as_ref(),
+                    archived,
+                ))
+            }),
         });
         if open {
             items.extend(sessions.into_iter().map(Item::Thread));
@@ -427,6 +469,7 @@ pub(super) fn header(
         .then(|| ui::metadata(count.to_string(), k));
     let disclosure = ui::disclosure(!collapsed, k);
     let title = row().w_full().center_y().radius(6.);
+    let key = group.key();
     let (name, title) = match group {
         Group::Time(time) => (
             time.title(),
@@ -450,7 +493,7 @@ pub(super) fn header(
                 .children(count_label),
         ),
         Group::Project(path) => {
-            let project = (!path.is_empty()).then_some(path.as_str());
+            let project = (!path.is_empty()).then_some(path.as_ref());
             let name = project.map_or("General", |p| crate::checkouts::project_name(&l.app, p));
             let title = title
                 .h(PROJECT_HEIGHT)
@@ -476,7 +519,7 @@ pub(super) fn header(
                 .children(
                     l.app
                         .can_close_project(path)
-                        .then(|| crate::checkouts::close_project_button(l, k, path, &group.key())),
+                        .then(|| crate::checkouts::close_project_button(l, k, path, &key)),
                 )
                 .children(count_label)
                 .child(disclosure);
@@ -490,7 +533,7 @@ pub(super) fn header(
     );
     let mut help = match group {
         Group::Project(path) if !path.is_empty() => {
-            l.app.native_checkout(path).map_or(path.as_str(), |c| {
+            l.app.native_checkout(path).map_or(path.as_ref(), |c| {
                 c.root.as_deref().unwrap_or(&c.source.repository)
             })
         }
@@ -498,11 +541,8 @@ pub(super) fn header(
         _ => "Collapse group · ←",
     }
     .to_owned();
-    if let Some(summary) = folded.map(Folded::summary).filter(|s| !s.is_empty()) {
-        description.push_str(", ");
-        description.push_str(&summary);
-        help.push('\n');
-        help.push_str(&summary);
+    if let Some(folded) = folded {
+        folded.append_summary(&mut description, &mut help);
     }
     if matches!(group, Group::Project(_)) {
         help.push_str(if cfg!(target_os = "macos") {
@@ -511,7 +551,6 @@ pub(super) fn header(
             "\nAlt-click to focus project or expand all"
         });
     }
-    let key = group.key();
     let group = group.clone();
     ui::inline_action(title, k)
         .label(format!("{name} threads"))
@@ -654,5 +693,40 @@ mod tests {
                 ..
             }
         )));
+    }
+
+    #[test]
+    fn project_buckets_skip_empty_slots_and_fold_linked_sessions_together() {
+        let mut app = Application::default();
+        app.project_roots.insert("/tree".into(), "/root".into());
+        let rows = ["/other", "/tree", "/root", "/new"].map(|path| {
+            let index = app.new_session(Scope {
+                project: path.into(),
+                provider: Provider::Codex,
+            });
+            FeedSession::Local(index)
+        });
+        let mut state = super::super::State::default();
+        state.set_group(Group::Project("/root".into()), true);
+        state.selected = Some(rows[2].clone());
+        let order = ["/empty".into(), "/root".into(), "/other".into()];
+        let items = build(&app, rows.to_vec(), false, Some(&order), &state);
+        assert!(
+            items
+                .iter()
+                .filter_map(Item::project)
+                .map(AsRef::as_ref)
+                .eq(["/root", "/other", "/new"])
+        );
+        assert!(
+            items
+                .iter()
+                .filter_map(Item::thread)
+                .eq([&rows[0], &rows[3]])
+        );
+        assert!(matches!(
+            &items[0],
+            Item::Header { count: 2, folded: Some(summary), .. } if summary.resume == rows[2]
+        ));
     }
 }

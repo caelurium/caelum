@@ -39,13 +39,22 @@ impl Visible {
         self.0.entry(Some(group)).or_default().shown = shown;
     }
 
-    pub(super) fn update(&mut self, section: Option<group::Group>, rows: Vec<FeedSession>) {
-        if section.is_none() {
-            self.0.clear();
-            self.0.insert(None, Window { shown: true, rows });
-        } else {
+    pub(super) fn update<'a>(
+        &mut self,
+        section: Option<group::Group>,
+        rows: impl Iterator<Item = &'a FeedSession> + Clone,
+    ) {
+        let flat = section.is_none();
+        if !flat {
             self.0.remove(&None);
-            self.0.entry(section).or_default().rows = rows;
+        } else if self.0.len() > 1 || !self.0.contains_key(&None) {
+            self.0.clear();
+        }
+        let window = self.0.entry(section).or_default();
+        window.shown |= flat;
+        if !window.rows.iter().eq(rows.clone()) {
+            window.rows.clear();
+            window.rows.extend(rows.cloned());
         }
     }
 }
@@ -88,7 +97,7 @@ pub(super) fn threads(
         let collapsed = folded.is_some();
         let rows = items.clone();
         let owner = group.clone();
-        let mut heading = group::header(l, group, *count, folded.as_ref(), current, k)
+        let mut heading = group::header(l, group, *count, folded.as_deref(), current, k)
             .on_key_preview(move |s, ev, tx| group::on_key(s, ev, tx, &rows, i));
         let mut tail = None;
         if let group::Group::Project(path) = group {
@@ -176,7 +185,7 @@ fn window(
                         group,
                         count,
                         folded,
-                    } => group::header(live(s), group, *count, folded.as_ref(), None, &kit),
+                    } => group::header(live(s), group, *count, folded.as_deref(), None, &kit),
                     Item::Thread(FeedSession::Local(index)) => {
                         session::view(s, &kit, *index, i, &builders, projects, switcher.as_deref())
                     }
@@ -238,10 +247,34 @@ fn window(
         .virtual_overscan(0.2, 0.1)
         .virtual_rows_version(&items[range])
         .on_visible_rows(move |s: &mut Workspace, range| {
-            let rows = range
-                .filter_map(|i| visible.get(start + i).and_then(Item::thread).cloned())
-                .collect();
+            let rows = range.filter_map(|i| visible.get(start + i).and_then(Item::thread));
             live_mut(s).feed.visible.update(section.clone(), rows);
             false
         })
+}
+
+#[test]
+fn unchanged_visible_ranges_reuse_vm_ids_and_switching_lists_drops_old_rows() {
+    let mut visible = Visible::default();
+    let vm = FeedSession::Vm(caelum_core::remote::VmLink {
+        checkout: "remote".into(),
+        thread: "thread".into(),
+    });
+    let rows = [vm, FeedSession::Local(1)];
+    let thread_ptr = |visible: &Visible| match visible.rows().next().unwrap() {
+        FeedSession::Vm(link) => link.thread.as_ptr(),
+        _ => panic!("expected VM row"),
+    };
+    visible.update(None, rows.iter());
+    let original = thread_ptr(&visible);
+    visible.update(None, rows.iter());
+    assert_eq!(original, thread_ptr(&visible));
+    let section = group::Group::Project("/project".into());
+    visible.show(section.clone(), true);
+    visible.update(Some(section.clone()), rows[1..].iter());
+    assert!(visible.rows().eq(&rows[1..]));
+    visible.fold(&section);
+    assert!(visible.rows().next().is_none());
+    visible.update(None, rows.iter());
+    assert!(visible.rows().eq(&rows));
 }

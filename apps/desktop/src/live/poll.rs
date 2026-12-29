@@ -1,7 +1,10 @@
 use super::{Live, ProviderProbe};
-
-use caelum_core::application::{Event, Runtime};
+use caelum_core::application::{Event, Runtime, Task};
 use rune::Tx;
+use std::{
+    borrow::Cow,
+    time::{Duration, Instant},
+};
 
 impl Live {
     pub fn poll(&mut self, tx: &mut Tx) -> bool {
@@ -29,8 +32,7 @@ impl Live {
         changed |= crate::palette::clone::poll(self, tx);
         let sync_text = |dst: &mut String, src: &str| {
             if dst != src {
-                dst.clear();
-                dst.push_str(src);
+                src.clone_into(dst);
             }
         };
         sync_text(&mut self.app.home.draft.text, &self.home.editor.text);
@@ -47,7 +49,7 @@ impl Live {
         changed |= crate::panels::poll_auto_resume(self, now, tx);
         changed |= crate::checkouts::poll_cleanup(self, now, tx);
         if self.app.last_archived().is_some() {
-            tx.wake_after(std::time::Duration::from_millis(100));
+            tx.wake_after(Duration::from_millis(100));
         }
         if self.evaluation {
             self.evaluation_ticks += 1;
@@ -55,7 +57,7 @@ impl Live {
                 crate::evaluation::tick(&mut self.app);
                 changed = true;
             }
-            tx.wake_after(std::time::Duration::from_millis(16));
+            tx.wake_after(Duration::from_millis(16));
         }
         for (i, editor) in self.drafts.iter().enumerate() {
             self.app.sessions[i].sync_draft_text(&editor.text);
@@ -87,10 +89,9 @@ impl Live {
         crate::completion::sync(self);
         let completion = crate::completion::file_query(self);
         if completion != self.last_completion {
-            self.last_completion = completion.clone();
+            self.last_completion.clone_from(&completion);
             if let Some((project, query)) = completion {
-                self.app
-                    .task(caelum_core::application::Task::Completions { project, query });
+                self.app.task(Task::Completions { project, query });
             }
         }
         let mut events = self.runtime.as_ref().map_or_else(Vec::new, Runtime::drain);
@@ -127,16 +128,15 @@ impl Live {
         if self.last_selected != self.app.selected
             && let Some(index) = self.app.selected
         {
-            let scope = self.app.sessions[index].scope.clone();
-            if !self.app.choices.contains_key(&scope) {
-                self.app.refresh_choices_for(scope);
+            let scope = &self.app.sessions[index].scope;
+            if !self.app.choices.contains_key(scope) {
+                self.app.refresh_choices_for(scope.clone());
             }
         }
         if self.runtime.is_some() {
             if self.provider_probe.get() == ProviderProbe::Pending {
                 self.provider_probe.set(ProviderProbe::Requested);
-                self.app
-                    .task(caelum_core::application::Task::InstalledProviders);
+                self.app.task(Task::InstalledProviders);
             }
             changed |= crate::notifications::dispatch(self);
             let connected = crate::remote::native::ready(self);
@@ -149,7 +149,7 @@ impl Live {
                     .shell_list_refresh
                     .is_none_or(|at| at.elapsed().as_secs() >= 10);
                 if periodic {
-                    self.shell_list_refresh = Some(std::time::Instant::now());
+                    self.shell_list_refresh = Some(Instant::now());
                     crate::shells::poll_lists(self);
                 }
                 for index in 0..self.app.sessions.len() {
@@ -173,38 +173,11 @@ impl Live {
                     .shell_refresh
                     .is_none_or(|at| at.elapsed().as_secs() >= 2)
             {
-                self.shell_refresh = Some(std::time::Instant::now());
+                self.shell_refresh = Some(Instant::now());
                 crate::shells::refresh(self, index);
                 changed = true;
             }
-            let review = if self.review_visible() {
-                self.panels.review.clone()
-            } else {
-                crate::monitor::delivery_review(self)
-            };
-            if connected && let Some(key) = review {
-                let now = std::time::Instant::now();
-                let last = self
-                    .review_refresh
-                    .as_ref()
-                    .filter(|(previous, _)| previous == &key);
-                let due = last.is_some_and(|(_, at)| now.duration_since(*at).as_secs() >= 30);
-                if due || (last.is_none() && !self.review_visible()) {
-                    let task = caelum_core::application::Task::Details {
-                        project: key.0.clone(),
-                        url: key.1.clone(),
-                    };
-                    if !self.app.services.busy(&task) {
-                        self.app.task(task);
-                    }
-                }
-                if due || last.is_none() {
-                    self.review_refresh = Some((key, now));
-                }
-                tx.wake_after(std::time::Duration::from_secs(30));
-            } else {
-                self.review_refresh = None;
-            }
+            self.poll_review(connected, tx);
             let mut recorded = false;
             for (id, command) in self.app.commands() {
                 recorded |= matches!(command, caelum_core::application::Command::RecordUsage(_));
@@ -236,17 +209,15 @@ impl Live {
         crate::worktree::discard_stale(self);
         changed |= self.sync_panels();
         if self.review_visible()
-            && let Some((key, review)) = self
-                .panels
-                .restoring_review()
-                .and_then(|key| self.app.services.reviews.get(key).map(|r| (key.clone(), r)))
+            && let Some(key) = self.panels.restoring_review()
+            && let Some(review) = self.app.services.reviews.get(key)
             && review.files_loaded()
             && !review.cached()
             && let (Some(page), Some(head)) = (review.next_page(), review.head())
         {
-            self.app.task(caelum_core::application::Task::ReviewFiles {
-                project: key.0,
-                url: key.1,
+            self.app.task(Task::ReviewFiles {
+                project: key.0.clone(),
+                url: key.1.clone(),
                 head: head.into(),
                 base: review.expected_base().unwrap_or_default().into(),
                 page,
@@ -260,7 +231,8 @@ impl Live {
         let secondary = self.secondary_session();
         // A change of column can reflow every message. Park only outgoing
         // transcripts; an unchanged neighbour must remain free to scroll.
-        if self.last_secondary != secondary || self.last_selected != self.app.selected {
+        let selection_changed = self.last_selected != self.app.selected;
+        if self.last_secondary != secondary || selection_changed {
             for mark in self.take_reading_anchors() {
                 let owner = if mark.prefix == "split" {
                     secondary.map(caelum_core::application::FeedSession::Local)
@@ -279,25 +251,21 @@ impl Live {
             }
             changed = true;
         }
-        if self.last_selected != self.app.selected
+        if selection_changed
             || (self.panels.screen == crate::panels::Screen::Conversation
                 && self.last_screen != self.panels.screen)
         {
-            if self.last_selected.is_some()
-                && self.last_selected != self.app.selected
-                && let Some(project) = &self.app.active_project
-                && self.app.group_path(project) != project
-            {
-                let root = self.app.group_path(project).to_owned();
-                self.app
-                    .preferences
-                    .worktree_expanded
-                    .entry(root)
-                    .or_insert(true);
-            }
-            if let Some(previous) = self.last_selected
-                && self.last_selected != self.app.selected
-            {
+            if selection_changed && let Some(previous) = self.last_selected {
+                if let Some(project) = &self.app.active_project
+                    && let root = self.app.group_path(project)
+                    && root != project
+                    && !self.app.preferences.worktree_expanded.contains_key(root)
+                {
+                    self.app
+                        .preferences
+                        .worktree_expanded
+                        .insert(root.to_owned(), true);
+                }
                 self.app.sessions[previous].completion_generation += 1;
             }
             self.last_selected = self.app.selected;
@@ -324,4 +292,80 @@ impl Live {
         changed |= crate::updates::poll(self, tx);
         changed
     }
+
+    fn poll_review(&mut self, connected: bool, tx: &mut Tx) {
+        const REFRESH: rune::WakeKey = rune::WakeKey::new(6);
+        const INTERVAL: Duration = Duration::from_secs(30);
+        let visible = connected && self.review_visible();
+        let review = if !connected {
+            None
+        } else if visible {
+            self.panels.review.as_ref().map(Cow::Borrowed)
+        } else {
+            crate::monitor::delivery_review(self).map(Cow::Owned)
+        };
+        let Some(key) = review else {
+            if self.review_refresh.take().is_some() {
+                tx.cancel_wake(REFRESH);
+            }
+            return;
+        };
+        let now = Instant::now();
+        let last = self
+            .review_refresh
+            .as_mut()
+            .filter(|(previous, _)| previous == key.as_ref());
+        let same_review = last.is_some();
+        if let Some((_, at)) = last {
+            // Repeated animation polls share the original deadline.
+            let elapsed = now.duration_since(*at);
+            if elapsed < INTERVAL {
+                tx.wake_after_key(REFRESH, INTERVAL - elapsed);
+                return;
+            }
+            *at = now;
+        }
+        // Opening the review already requests its details. The monitor doesn't.
+        if same_review || !visible {
+            let task = Task::Details {
+                project: key.0.clone(),
+                url: key.1.clone(),
+            };
+            if !self.app.services.busy(&task) {
+                self.app.task(task);
+            }
+        }
+        if !same_review {
+            self.review_refresh = Some((key.into_owned(), now));
+        }
+        tx.wake_after_key(REFRESH, INTERVAL);
+    }
+}
+
+#[test]
+fn review_poll_preserves_the_deadline_and_only_requests_details_when_due() {
+    use caelum_core::application::Command;
+
+    let mut state = crate::evaluation::design();
+    let live = super::live_mut(&mut state);
+    let mut tx = Tx::default();
+    let key = (
+        "/projects/caelum".to_owned(),
+        "https://github.com/example/project/pull/1".to_owned(),
+    );
+    live.panels.screen = crate::panels::Screen::Review;
+    live.panels.review = Some(key.clone());
+    live.poll_review(true, &mut tx);
+    let started = live.review_refresh.clone();
+    live.poll_review(true, &mut tx);
+    assert_eq!(live.review_refresh, started);
+    assert!(live.app.commands().is_empty());
+
+    live.review_refresh.as_mut().unwrap().1 -= Duration::from_secs(31);
+    live.poll_review(true, &mut tx);
+    assert!(live.app.commands().iter().any(|(_, command)| {
+        matches!(command, Command::Task(Task::Details { project, url }) if (project, url) == (&key.0, &key.1))
+    }));
+    live.poll_review(false, &mut tx);
+    assert!(live.review_refresh.is_none());
 }

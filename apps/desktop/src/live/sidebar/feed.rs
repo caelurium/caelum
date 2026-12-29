@@ -1,7 +1,7 @@
 use super::{group, live_mut, search_query};
 use crate::{live::Live, panels::Screen};
 use caelum_core::application::{FeedSession, Scope, SessionScope, Workspace};
-use std::{cell::Cell, collections::HashMap};
+use std::{cell::Cell, collections::HashMap, rc::Rc};
 
 /// Hold positions, not session data. Activity, renames, additions and removals
 /// still paint while the pointer or arrow keys are traversing the list.
@@ -17,18 +17,15 @@ pub(super) struct Navigation {
 impl Navigation {
     pub(super) fn reset(&mut self, app: &Workspace, rows: Vec<FeedSession>, now: u64, query: &str) {
         self.deferred.set(false);
+        self.order.clear();
         if !self.pointer && !self.keyboard && query.is_empty() {
-            self.order.clear();
             return;
         }
-        self.order = rows
-            .into_iter()
-            .enumerate()
-            .map(|(i, id)| {
+        self.order
+            .extend(rows.into_iter().enumerate().map(|(i, id)| {
                 let time = group::temporal(id.last_activity(app), now);
                 (id, (i, time))
-            })
-            .collect();
+            }));
     }
 
     pub(super) fn time(&self, id: &FeedSession) -> Option<group::Temporal> {
@@ -86,10 +83,10 @@ pub(super) fn retain_order(list: rune::El) -> rune::El {
 #[derive(PartialEq, Eq)]
 pub(super) enum Feed {
     General,
-    Project(String),
+    Project(Rc<str>),
     Workspace {
         scope: SessionScope,
-        project: Option<String>,
+        project: Option<Rc<str>>,
     },
 }
 
@@ -98,15 +95,24 @@ impl Feed {
         let mut rows = self.rows(&l.app, search_query(&l.panels), l.panels.archived);
         let nav = &l.feed.navigation;
         let order = &nav.order;
-        if !order.is_empty()
-            && !rows.iter().enumerate().all(|(i, id)| {
-                order.get(id).is_some_and(|(rank, time)| {
-                    *rank == i
-                        && *time == group::temporal(id.last_activity(&l.app), l.feed.displayed_at())
-                })
-            })
-        {
+        if order.is_empty() {
+            return rows;
+        }
+        let mut time_changed = false;
+        let in_order = rows.iter().enumerate().all(|(i, id)| {
+            let Some(&(rank, time)) = order.get(id) else {
+                return false;
+            };
+            if !time_changed && !nav.deferred.get() {
+                time_changed =
+                    time != group::temporal(id.last_activity(&l.app), l.feed.displayed_at());
+            }
+            rank == i
+        });
+        if time_changed || !in_order {
             nav.deferred.set(true);
+        }
+        if !in_order {
             rows.sort_by_cached_key(|id| order.get(id).map_or(usize::MAX, |(i, _)| *i));
         }
         rows
@@ -118,13 +124,24 @@ impl Feed {
             .feed(&l.app, l.panels.screen, l.sidebar_focus())
     }
 
-    pub(super) fn for_screen(app: &Workspace, screen: Screen, focused: Option<usize>) -> Self {
+    pub(super) fn for_screen(
+        app: &Workspace,
+        screen: Screen,
+        focused: Option<usize>,
+        previous: Option<&Rc<str>>,
+    ) -> Self {
+        let shared = |path: &str| {
+            previous
+                .filter(|p| p.as_ref() == path)
+                .cloned()
+                .unwrap_or_else(|| path.into())
+        };
         let scope = app.preferences.session_scope;
         if screen == Screen::Home
             && scope == SessionScope::CurrentProject
             && let Some(path) = &app.home.draft.project
         {
-            return Self::Project(path.clone());
+            return Self::Project(shared(path));
         }
         if app.projects.is_empty()
             && !app
@@ -148,16 +165,20 @@ impl Feed {
         };
         Self::Workspace {
             scope,
-            project: app.feed_project(project).map(str::to_owned),
+            project: app.feed_project(project).map(shared),
+        }
+    }
+
+    pub(super) fn project(&self) -> Option<&Rc<str>> {
+        match self {
+            Self::Project(path) => Some(path),
+            Self::Workspace { project, .. } => project.as_ref(),
+            Self::General => None,
         }
     }
 
     fn project_override(&self) -> Option<&str> {
-        match self {
-            Self::Project(path) => Some(path),
-            Self::Workspace { project, .. } => project.as_deref(),
-            Self::General => None,
-        }
+        self.project().map(AsRef::as_ref)
     }
 
     pub(super) fn rows(&self, app: &Workspace, query: &str, archived: bool) -> Vec<FeedSession> {

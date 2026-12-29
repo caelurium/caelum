@@ -4,6 +4,7 @@ use caelum_core::application::{FeedSession, Workspace as Application, presentati
 use caelum_protocol::{GitHubPullRequest, SessionOrigin};
 use rune::{El, icon, row};
 use rune_kit::{ControlSize, Kit, glyphs};
+use std::borrow::Cow;
 
 // Consecutive checks share a parent. Stop at an unrelated session or
 // heading so we never draw a connector to a different project or time group.
@@ -153,13 +154,14 @@ pub(super) fn view(
     let review = app.session_pull_request_with_branch(session);
     let pull_request = review
         .map(|(pr, branch)| {
+            let target = (path.clone(), pr.url.clone());
             let lifecycle = app
                 .services
                 .reviews
-                .get(&(session.scope.project.clone(), pr.url.clone()))
+                .get(&target)
                 .and_then(|review| review.details())
                 .map(|details| details.state.as_str());
-            pull_request_button(pr, branch, lifecycle, &session.scope.project, k)
+            pull_request_button(pr, branch, lifecycle, target, k)
                 .key(format!("session-pull-request-{index}"))
         })
         .or_else(|| {
@@ -211,7 +213,7 @@ pub(super) fn view(
         session.options.model.as_deref(),
     );
     let (machine, project, branch, location) = if session.unbound {
-        (None, None, None, "Chats".to_owned())
+        (None, None, None, Cow::Borrowed("Chats"))
     } else if let Some((checkout, id)) = personal {
         let machine = app.remote.saved.ssh_machines.get(id);
         // A blank name in Settings defaults to the SSH destination.
@@ -252,7 +254,12 @@ pub(super) fn view(
                 .as_deref()
                 .unwrap_or(&checkout.source.repository),
         );
-        (Some(name), project.filter(|_| mixed), branch, location)
+        (
+            Some(name),
+            project.filter(|_| mixed),
+            branch,
+            Cow::Owned(location),
+        )
     } else {
         let root = app.group_path(path);
         let project = crate::checkouts::project_name(app, root);
@@ -263,16 +270,18 @@ pub(super) fn view(
             None,
             show_project.then_some(project),
             branch,
-            branch.map_or_else(|| project.to_owned(), |b| format!("{project}, {b}")),
+            branch.map_or(Cow::Borrowed(project), |b| {
+                Cow::Owned(format!("{project}, {b}"))
+            }),
         )
     };
     let child = child_source.map(|source| {
         let (parent, detail) = match &session.origin {
             Some(SessionOrigin::PullRequestCheck { check_name, .. }) => (
                 app.origin_parent_session(index),
-                format!("{source} · {check_name}"),
+                Cow::Owned(format!("{source} · {check_name}")),
             ),
-            _ => (app.subagent_parent(index), source.clone()),
+            _ => (app.subagent_parent(index), Cow::Borrowed(source.as_str())),
         };
         let title = parent.map(|p| ui::tabs::title_line(app.sessions[p].display_title()));
         let compact = machine.is_some()
@@ -294,21 +303,25 @@ pub(super) fn view(
             },
         }
     });
-    let mut description = match &child {
-        Some(child) => format!("{}, {provider}", child.help),
-        None => format!("{location}, {provider}"),
-    };
+    let context = child
+        .as_ref()
+        .map_or(location.as_ref(), |child| &child.help);
+    let mut description = String::with_capacity(context.len() + provider.len() + age.len() + 4);
+    description.push_str(context);
+    description.push_str(", ");
+    description.push_str(&provider);
     let mut indicator_help = provider;
     let history = session
         .remote_id
         .as_deref()
         .filter(|_| l.commands.sessions.is_some())
         .map(|id| {
-            indicator_help.push_str(&format!(
-                "\n{}\n{id}",
-                app.checkout_directory(&session.scope.project)
-            ));
-            description.push_str(&format!(", {id}"));
+            indicator_help.push('\n');
+            indicator_help.push_str(&app.checkout_directory(path));
+            indicator_help.push('\n');
+            indicator_help.push_str(id);
+            description.push_str(", ");
+            description.push_str(id);
             let state = if session.archived()
                 || session.disconnected
                 || session.external() == Some(caelum_core::application::ExternalSession::Detached)
@@ -337,18 +350,19 @@ pub(super) fn view(
             indicator_help.push_str(branch);
         }
     }
-    let next = session.focus_next().map(|text| format!("Next: {text}"));
-    for detail in [
-        status,
-        focus.unwrap_or_default(),
-        next.as_deref().unwrap_or_default(),
-        reminder.unwrap_or_default(),
-        error.unwrap_or_default(),
+    for (prefix, detail) in [
+        ("", Some(status)),
+        ("", focus),
+        ("Next: ", session.focus_next()),
+        ("", reminder),
+        ("", error),
     ] {
-        if !detail.is_empty() {
+        if let Some(detail) = detail.filter(|text| !text.is_empty() || !prefix.is_empty()) {
             indicator_help.push('\n');
+            indicator_help.push_str(prefix);
             indicator_help.push_str(detail);
             description.push_str(", ");
+            description.push_str(prefix);
             description.push_str(detail);
         }
     }
@@ -358,7 +372,7 @@ pub(super) fn view(
     }
     let item = super::row::Card {
         unread: session.unread,
-        indicator_help: &indicator_help,
+        indicator_help,
         child,
         project,
         pull_request,
@@ -374,10 +388,10 @@ pub(super) fn view(
         reminder,
         // A discovered PR can belong to an earlier branch of this checkout.
         branch: review.map(|(_, head)| head).or(branch),
-        history: history.as_deref(),
-        machine: machine.map(|name| (name, location.as_str())),
+        history,
+        machine: machine.map(|name| (name, location.as_ref())),
         title: &session.title,
-        age: &age,
+        age,
         mark,
         actions: Some((actions, action_visible)),
     }
@@ -482,7 +496,7 @@ fn pull_request_button(
     pr: &GitHubPullRequest,
     branch: &str,
     lifecycle: Option<&str>,
-    project: &str,
+    target: (String, String),
     k: &Kit,
 ) -> El {
     let (prefix, kind, ink) = match lifecycle {
@@ -499,16 +513,15 @@ fn pull_request_button(
         _ => ("Open", "pull request", k.c.success.fg),
     };
     let label = format!("{prefix} {kind} #{}: {}", pr.number, pr.title);
-    let project = project.to_owned();
-    let url = pr.url.clone();
+    let help = format!("{label}\n{branch}");
     k.interactive(pr_number(pr.number, ink, k))
         .role("button")
-        .label(&label)
-        .help(format!("{label}\n{branch}"))
+        .label(label)
+        .help(help)
         .focusable(true)
         .focus_ring(1.0, 0.0, k.c.border_focus)
         .on_press(move |s: &mut Workspace| {
-            crate::panels::open_review(s, project.clone(), url.clone())
+            crate::panels::open_review(s, target.0.clone(), target.1.clone())
         })
 }
 

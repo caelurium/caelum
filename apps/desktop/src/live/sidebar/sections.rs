@@ -14,6 +14,8 @@ struct Place {
 pub(super) struct Sections {
     chats: Place,
     projects: Place,
+    // Poll and the view resolve the same destination several times per frame.
+    project: Option<Rc<str>>,
     showing_chats: bool,
 }
 
@@ -26,7 +28,7 @@ impl Sections {
         if screen != Screen::Conversation && self.showing_chats {
             return Feed::General;
         }
-        Feed::for_screen(app, screen, focused)
+        Feed::for_screen(app, screen, focused, self.project.as_ref())
     }
 
     pub(super) fn remember(
@@ -37,6 +39,7 @@ impl Sections {
         tx: &mut Tx,
     ) -> bool {
         let chats = *feed == Feed::General;
+        self.project = feed.project().cloned();
         let switched = self.showing_chats != chats;
         self.showing_chats = chats;
         if panels.screen != Screen::Conversation || panels.archived {

@@ -1,4 +1,4 @@
-use super::{FeedSession, TabItemStatus, select, status};
+use super::{FeedSession, Open, State, TabItemStatus, select, status};
 use crate::{Workspace, context, live::Live, panels::Screen, ui};
 use rune::{Chord, ChordKey, ChordMod, El, KeyEvent, Tx, el, row};
 use rune_kit::{Kit, MenuItem};
@@ -11,8 +11,32 @@ pub(super) fn ring(k: &Kit) -> El {
         .a11y_hidden()
 }
 
+impl State {
+    // The switcher looks up every visible id. Decode it once instead of
+    // formatting another string for each tab visited during the search.
+    pub(super) fn visible_tab(&self, id: &str) -> Option<(usize, &Open)> {
+        let number = |digits: &str| {
+            if digits.starts_with('+') || (digits.len() > 1 && digits.starts_with('0')) {
+                return None;
+            }
+            digits.parse::<usize>().ok()
+        };
+        let mut tabs = self.visible().enumerate();
+        if let Some(local) = id.strip_prefix("local-") {
+            let index = number(local)?;
+            return tabs.find(|(_, tab)| tab.matches(&FeedSession::Local(index)));
+        }
+        let (len, rest) = id.strip_prefix("vm-")?.split_once('-')?;
+        let (checkout, rest) = rest.split_at_checked(number(len)?)?;
+        let thread = rest.strip_prefix('-')?;
+        tabs.find(|(_, tab)| {
+            matches!(tab, Open::Vm(link) if link.checkout == checkout && link.thread == thread)
+        })
+    }
+}
+
 pub(crate) fn menu_row(l: &Live, k: &Kit, id: &str, item: MenuItem) -> MenuItem {
-    let Some((i, tab)) = l.tabs.visible().enumerate().find(|(_, tab)| tab.id() == id) else {
+    let Some((i, tab)) = l.tabs.visible_tab(id) else {
         return item.disabled(true);
     };
     let mark = status(&l.app, tab, false).map(|status| match status {
@@ -22,9 +46,7 @@ pub(crate) fn menu_row(l: &Live, k: &Kit, id: &str, item: MenuItem) -> MenuItem 
         TabItemStatus::Unread => ui::status_dot(k.c.text_accent),
         TabItemStatus::Saved => ui::status_dot(k.c.success.fg),
     });
-    let badge = l
-        .feed
-        .project_badge(&l.app, tab.feed().project_group(&l.app), k);
+    let badge = l.feed.project_badge(&l.app, tab.project_group(&l.app), k);
     let item = item.lead(
         row()
             .center_y()
@@ -32,8 +54,9 @@ pub(crate) fn menu_row(l: &Live, k: &Kit, id: &str, item: MenuItem) -> MenuItem 
             .child(badge.size(16., 16.))
             .child(row().size(8., 16.).center().children(mark)),
     );
-    if i < 9 {
-        item.shortcut(ui::shortcut(&format!("⌘{}", i + 1)))
+    const SHORTCUTS: [&str; 9] = ["⌘1", "⌘2", "⌘3", "⌘4", "⌘5", "⌘6", "⌘7", "⌘8", "⌘9"];
+    if let Some(shortcut) = SHORTCUTS.get(i) {
+        item.shortcut(ui::shortcut(shortcut))
     } else {
         item
     }
@@ -164,4 +187,38 @@ fn waiting(l: &Live) -> Option<FeedSession> {
     rows[start..].iter().chain(&rows[..start])
         .find(|id| matches!(id, FeedSession::Local(i) if id.can_open(&l.app) && l.app.needs_input(&l.app.sessions[*i])))
         .cloned()
+}
+
+#[test]
+fn switcher_resolves_visible_ids_with_ambiguous_vm_separators() {
+    let vm = |checkout: &str, thread: &str| {
+        Open::Vm(super::VmLink {
+            checkout: checkout.into(),
+            thread: thread.into(),
+        })
+    };
+    let tabs = State {
+        open: vec![
+            vm("é-a", "b"),
+            vm("é", "a-b"),
+            Open::Local {
+                index: 14,
+                remote_id: None,
+            },
+            Open::Local {
+                index: 0,
+                remote_id: None,
+            },
+        ],
+        visible: vec![2, 1, 0],
+        ..State::default()
+    };
+    for (i, tab) in tabs.visible().enumerate() {
+        let (position, found) = tabs.visible_tab(&tab.id()).unwrap();
+        assert_eq!(position, i);
+        assert!(std::ptr::eq(found, tab));
+    }
+    for id in ["local-0", "local-014", "vm-1-é-a-b", "vm-9-x-y"] {
+        assert!(tabs.visible_tab(id).is_none());
+    }
 }

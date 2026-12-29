@@ -50,7 +50,7 @@ fn preview_trigger(label: El, index: usize) -> El {
 
 pub(super) struct Card<'a> {
     pub unread: bool,
-    pub indicator_help: &'a str,
+    pub indicator_help: String,
     pub child: Option<Child>,
     pub project: Option<&'a str>,
     pub pull_request: Option<El>,
@@ -58,10 +58,10 @@ pub(super) struct Card<'a> {
     pub status: Option<(&'a str, &'a str, Color, Option<String>)>,
     pub reminder: Option<&'a str>,
     pub branch: Option<&'a str>,
-    pub history: Option<&'a str>,
+    pub history: Option<String>,
     pub machine: Option<(&'a str, &'a str)>,
     pub title: &'a str,
-    pub age: &'a str,
+    pub age: String,
     pub mark: Option<El>,
     pub actions: Option<(El, bool)>,
 }
@@ -73,7 +73,7 @@ pub(super) fn provider_help(provider: &str, model: Option<&str>) -> String {
     }
 }
 
-fn trailing(age: &str, actions: Option<(El, bool)>, k: &Kit) -> El {
+fn trailing(age: String, actions: Option<(El, bool)>, k: &Kit) -> El {
     let age = ui::metadata(age, k)
         .key("session-age")
         .align(Align::End)
@@ -114,13 +114,32 @@ impl Card<'_> {
             || self.reminder.is_some()
             || self.status.is_some();
         let compact = !has_metadata && self.summary.is_none();
+        let label = text(title)
+            .font(if selected || self.unread {
+                k.ty.ui_medium
+            } else {
+                k.ty.ui
+            })
+            .color(k.c.text_base)
+            .shrink()
+            .wrap_anywhere()
+            .max_lines(2)
+            .grow(1.0);
+        let label = if let Some(summary) = &self.summary {
+            let index = summary.index;
+            preview_trigger(label.key(format!("session-title-{index}")), index)
+        } else {
+            label
+                .help(format!("{title}\n{}", self.indicator_help))
+                .help_side(Side::Right)
+        };
         // Reserve the same column for idle, waiting and running sessions.
         let mut heading = row().w_full().gap(GUTTER).items_start().child(
             row()
                 .key("session-indicator")
                 .size(GLYPH, 20.)
                 .center()
-                .help(self.indicator_help)
+                .help(std::mem::take(&mut self.indicator_help))
                 .help_above()
                 .children(self.mark.take()),
         );
@@ -136,42 +155,27 @@ impl Card<'_> {
                     .a11y_hidden(),
             );
         }
-        let label = text(title)
-            .font(if selected || self.unread {
-                k.ty.ui_medium
-            } else {
-                k.ty.ui
-            })
-            .color(k.c.text_base)
-            .shrink()
-            .wrap_anywhere()
-            .max_lines(2)
-            .grow(1.0);
-        let heading = heading.child(if let Some(summary) = &self.summary {
-            let index = summary.index;
-            preview_trigger(label.key(format!("session-title-{index}")), index)
-        } else {
-            label
-                .help(format!("{title}\n{}", self.indicator_help))
-                .help_side(Side::Right)
-        });
+        let heading = heading.child(label);
         let content = if compact {
             heading.py(6.).child(trailing(self.age, self.actions, k))
         } else {
             let extra_line = has_metadata && self.summary.is_some();
-            let summary = self.summary.take().map(|summary| {
-                row()
-                    .w_full()
-                    .h(16.)
-                    .pl(title_inset)
-                    .gap(4.)
-                    .center_y()
-                    .child(preview_trigger(
-                        summary.line.min_w(0.).grow(1.),
-                        summary.index,
-                    ))
-                    .children((!has_metadata).then(|| trailing(self.age, self.actions.take(), k)))
-            });
+            let summary =
+                self.summary.take().map(|summary| {
+                    row()
+                        .w_full()
+                        .h(16.)
+                        .pl(title_inset)
+                        .gap(4.)
+                        .center_y()
+                        .child(preview_trigger(
+                            summary.line.min_w(0.).grow(1.),
+                            summary.index,
+                        ))
+                        .children((!has_metadata).then(|| {
+                            trailing(std::mem::take(&mut self.age), self.actions.take(), k)
+                        }))
+                });
             col()
                 .w_full()
                 .min_h(HEIGHT)
@@ -274,7 +278,7 @@ impl Card<'_> {
             }))
             .children(self.status.map(|(value, full, ink, key)| {
                 label(value)
-                    .key(key.unwrap_or_else(|| "session-status".into()))
+                    .key(key.as_deref().unwrap_or("session-status"))
                     .color(ink)
                     .role("status")
                     .label(full)

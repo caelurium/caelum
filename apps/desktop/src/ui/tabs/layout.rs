@@ -135,23 +135,20 @@ pub(super) fn measure(
     viewport: Option<f32>,
 ) -> Layout {
     let count = labels.len();
-    let room = viewport.unwrap_or(f32::INFINITY) - count as f32 * GAP;
-    let fit = |trailing: f32| {
-        // Keep widths by position, not identity, until Rune releases its close lock.
-        if tabs.drag.width_lock.is_some() && count <= tabs.locked_widths.len() {
-            tabs.locked_widths[..count].to_vec()
-        } else {
-            widths(
-                labels,
-                selected,
-                viewport.unwrap_or(f32::INFINITY) - trailing,
-            )
-        }
-    };
-    let mut widths = fit(NEW_TAB);
+    let viewport = viewport.unwrap_or(f32::INFINITY);
+    let room = viewport - count as f32 * GAP;
+    let mut widths = Vec::with_capacity(count);
+    // Keep widths by position, not identity, until Rune releases its close lock.
+    let locked = tabs.drag.width_lock.is_some() && count <= tabs.locked_widths.len();
+    let hidden = tabs.visible.len() > count;
+    if locked {
+        widths.extend_from_slice(&tabs.locked_widths[..count]);
+    } else if !hidden {
+        fit(&mut widths, labels, selected, viewport - NEW_TAB);
+    }
     // Check fit before adding the switcher. Count the close/status slot even
     // on idle tabs so a background update cannot move the strip.
-    let crowded = tabs.visible.len() > count
+    let crowded = hidden
         || (count > 1
             && (widths.iter().sum::<f32>() + NEW_TAB > room + 0.5
                 || labels.iter().enumerate().any(|(i, label)| {
@@ -166,8 +163,9 @@ pub(super) fn measure(
     } else {
         NEW_TAB
     };
-    if crowded {
-        widths = fit(trailing);
+    if crowded && !locked {
+        widths.clear();
+        fit(&mut widths, labels, selected, viewport - trailing);
     }
     let overflow = TabOverflow::ShrinkThenScroll {
         min_width: MIN_WIDTH,
@@ -192,22 +190,20 @@ fn chrome(label: &Label) -> f32 {
     }
 }
 
-fn widths(labels: &[Label], selected: Option<usize>, viewport: f32) -> Vec<f32> {
+fn fit(widths: &mut Vec<f32>, labels: &[Label], selected: Option<usize>, viewport: f32) {
     let mut room = viewport - labels.len() as f32 * GAP;
     if let [label] = labels
         && label.breadcrumb.is_some()
     {
         // Keep + beside the title, even when a lone thread has a very short name.
-        return vec![
+        widths.push(
             (TITLE_START + label.text_width + TITLE_END)
                 .clamp(100., 520.)
                 .min(room.max(0.)),
-        ];
+        );
+        return;
     }
-    let mut widths: Vec<_> = labels
-        .iter()
-        .map(|l| l.text_width + chrome(l) + FADE)
-        .collect();
+    widths.extend(labels.iter().map(|l| l.text_width + chrome(l) + FADE));
     if widths.iter().sum::<f32>() > room {
         // Lend half the fade after short project names to longer titles.
         for (width, label) in widths.iter_mut().zip(labels) {
@@ -237,7 +233,21 @@ fn widths(labels: &[Label], selected: Option<usize>, viewport: f32) -> Vec<f32> 
         room -= widths[i];
     }
     // Fit short labels first and share the remaining space among longer ones.
-    let mut rest: Vec<_> = (0..labels.len()).filter(|i| Some(*i) != selected).collect();
+    let mut inline = [0; 32];
+    let mut overflow;
+    let n = labels.len() - usize::from(selected.is_some());
+    let rest = if n <= inline.len() {
+        &mut inline[..n]
+    } else {
+        overflow = vec![0; n];
+        &mut overflow[..]
+    };
+    for (slot, index) in rest
+        .iter_mut()
+        .zip((0..labels.len()).filter(|i| Some(*i) != selected))
+    {
+        *slot = index;
+    }
     rest.sort_unstable_by(|&a, &b| widths[a].total_cmp(&widths[b]));
     for (n, &i) in rest.iter().enumerate() {
         let share = room / (rest.len() - n) as f32;
@@ -249,7 +259,6 @@ fn widths(labels: &[Label], selected: Option<usize>, viewport: f32) -> Vec<f32> 
         widths[i] = widths[i].min(share).clamp(min, 210.);
         room -= widths[i];
     }
-    widths
 }
 
 #[derive(Clone, Copy)]

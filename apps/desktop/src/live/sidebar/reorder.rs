@@ -10,21 +10,21 @@ use super::{Feed, Item, group::Group, grouped, live_mut, search_query};
 use crate::{Workspace, live::Live};
 
 pub(super) struct Projects {
-    headings: Vec<(String, rune::Live<[f32; 4]>)>,
+    headings: Vec<(Rc<str>, rune::Live<[f32; 4]>)>,
     viewport: rune::Live<[f32; 4]>,
     scroll: Cell<ScrollPos>,
 }
 
 pub(super) struct ProjectDrag {
     pub(super) order: Vec<String>,
-    source: String,
-    landing: Option<(String, bool)>,
+    source: Rc<str>,
+    landing: Option<(Rc<str>, bool)>,
 }
 
 impl ProjectDrag {
     pub(super) fn marker(&self, path: &str, k: &Kit) -> Option<(bool, El)> {
         let (target, after) = self.landing.as_ref()?;
-        if target != path {
+        if target.as_ref() != path {
             return None;
         }
         let line = el()
@@ -49,7 +49,7 @@ impl Projects {
             headings: items
                 .iter()
                 .filter_map(Item::project)
-                .map(|p| (p.to_owned(), rune::Live::new([0.; 4])))
+                .map(|p| (p.clone(), rune::Live::new([0.; 4])))
                 .collect(),
             viewport: rune::Live::new([0.; 4]),
             scroll: Cell::default(),
@@ -62,7 +62,10 @@ impl Projects {
     }
 
     fn paths(&self) -> Vec<String> {
-        self.headings.iter().map(|(path, _)| path.clone()).collect()
+        self.headings
+            .iter()
+            .map(|(path, _)| path.to_string())
+            .collect()
     }
 
     pub(super) fn heading(
@@ -99,7 +102,7 @@ impl Projects {
         let path = path.clone();
         title.on_secondary_press(move |s: &mut Workspace, at, _| {
             let origin = Group::Project(path.clone()).key();
-            crate::context::project_group(s, at, origin, path.clone(), index, count, step);
+            crate::context::project_group(s, at, origin, path.to_string(), index, count, step);
         })
     }
 
@@ -177,7 +180,7 @@ pub(super) fn step(s: &mut Workspace, path: &str, dir: ProjectMove) {
     let paths: Vec<_> = items
         .iter()
         .filter_map(Item::project)
-        .map(str::to_owned)
+        .map(ToString::to_string)
         .collect();
     let Some(from) = paths.iter().position(|p| p == path) else {
         return;

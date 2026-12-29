@@ -35,9 +35,10 @@ pub(super) fn view(
     }
     let show_project =
         !projects && (switcher != Some(root) || !super::search_query(&l.panels).is_empty());
+    let description = format!("{destination}, {indicator_help}");
     let card = Card {
         unread: false,
-        indicator_help: &indicator_help,
+        indicator_help,
         child: None,
         project: show_project.then(|| crate::checkouts::project_name(app, root)),
         pull_request: None,
@@ -48,12 +49,12 @@ pub(super) fn view(
         history: None,
         machine: Some((c.title(), &destination)),
         title,
-        age: &age,
+        age,
         mark,
         actions: None,
     }
     .build(k, selected, position, count)
-    .description(format!("{destination}, {indicator_help}"))
+    .description(description)
     .disabled(!available)
     .focusable(available);
     let card = if available {
