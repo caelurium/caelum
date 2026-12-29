@@ -253,6 +253,51 @@ fn turn_patch(path: &str, old: &str, new: &str) -> TurnEdit {
 }
 
 #[test]
+fn turn_undo_distinguishes_changed_text_from_format_markers() {
+    let dir = init_git_repo();
+    let root = dir.path().to_str().unwrap();
+    let notes = dir.path().join("notes");
+    let readme = dir.path().join("README.md");
+    fs::write(&notes, "a\n-- old\n").unwrap();
+    fs::write(&readme, "line1\ncopy from here\nline3\n").unwrap();
+    let cp = capture(root, "Edit examples").unwrap().unwrap();
+    fs::write(&notes, "A\n++ new\n").unwrap();
+    fs::write(&readme, "line1\n*** Update File: x\nline3\n").unwrap();
+    let edits = [
+        TurnEdit {
+            path: "notes".into(),
+            patch:
+                "--- a/notes\n+++ b/notes\n-a\n+A\n\n--- a/notes\n+++ b/notes\n--- old\n+++ new\n"
+                    .into(),
+        },
+        turn_patch("README.md", "copy from here", "*** Update File: x"),
+    ];
+    restore_turn(root, &cp.tree_oid, None, &edits).unwrap();
+    assert_eq!(fs::read_to_string(notes).unwrap(), "a\n-- old\n");
+    assert_eq!(
+        fs::read_to_string(readme).unwrap(),
+        "line1\ncopy from here\nline3\n"
+    );
+    prune_ref(root, &cp.ref_name);
+}
+
+#[test]
+fn merged_records_still_reject_unsupported_changes_after_a_hunk() {
+    let patch = turn_patch("x", "old", "old mode example").patch;
+    assert!(check_turn_patch_format(&patch).is_ok());
+    for marker in [
+        "old mode 100644",
+        "copy from x",
+        "GIT binary patch",
+        "*** Move to: y",
+    ] {
+        assert!(
+            check_turn_patch_format(&format!("{patch}diff --git a/x b/y\n{marker}\n")).is_err()
+        );
+    }
+}
+
+#[test]
 fn turn_undo_restores_recorded_edits_without_touching_unrelated_files() {
     let dir = init_git_repo();
     let root = dir.path().to_str().unwrap();

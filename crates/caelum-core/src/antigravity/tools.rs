@@ -341,13 +341,7 @@ pub(crate) fn session_line_changes(items: &[Value]) -> Option<LineChanges> {
             continue;
         };
         any = true;
-        for line in patch.lines() {
-            if line.starts_with('+') && !line.starts_with("+++") {
-                total.additions += 1;
-            } else if line.starts_with('-') && !line.starts_with("---") {
-                total.deletions += 1;
-            }
-        }
+        crate::application::presentation::count_patch(patch, &mut total);
     }
     any.then_some(total)
 }
@@ -613,5 +607,30 @@ fn clean_read_output(text: &str) -> String {
             .join("\n")
     } else {
         rest.to_owned()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn counts_header_like_content_across_hunks_and_files() {
+        let patch = concat!(
+            "--- a/file\n+++ b/file\n@@ -1,2 +1,2 @@\n context\n--- old\n+++ new\n",
+            "@@ -8 +8 @@\n---flag\n+++counter\n",
+            "--- a/other\n+++ b/other\n@@ -0,0 +1 @@\n+added\n",
+        );
+        let raw = "*** Begin Patch\n*** Update File: raw\n@@\n--- old\n+++ new\n*** End Patch\n";
+        let native = "*** Update File: x\n@@\n--- old\n+++ new\n";
+        let scoped = "--- a/x\n+++ b/x\n--- old\n+++ new\n";
+        let items = [patch, raw, native, scoped].map(|patch| {
+            json!({
+                "type": "tool", "name": "edit", "status": "completed",
+                "input": json!({"patch": patch}).to_string(),
+            })
+        });
+        let changes = session_line_changes(&items).unwrap();
+        assert_eq!((changes.additions, changes.deletions), (6, 5));
     }
 }
