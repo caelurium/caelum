@@ -42,7 +42,7 @@ pub(super) fn rail(s: &Workspace, k: &Kit, viewport: Option<f32>) -> Option<(El,
     let mut badges = row().self_start().center_y().gap(layout::GAP);
     for path in &projects {
         let id = format!("t-project-{path}");
-        let name = crate::checkouts::project_name(&l.app, path);
+        let name = crate::checkouts::project_heading(l, path);
         let slot = l.tabs.groups.project_slot(path);
         let active = slot.is_some_and(|slot| slot.active);
         let pinned = l.app.preferences.pinned_projects.iter().any(|p| p == path);
@@ -67,7 +67,10 @@ pub(super) fn rail(s: &Workspace, k: &Kit, viewport: Option<f32>) -> Option<(El,
         let mut button = ui::inline_action(row().size(SIZE, SIZE).center(), k)
             .key(&id)
             .label(label)
-            .help(format!("{name}\n{path}"))
+            .help(format!(
+                "{name}\n{}",
+                crate::checkouts::project_location(&l.app, path)
+            ))
             .expanded(active)
             .press_on_return()
             .radius(k.radius.md)

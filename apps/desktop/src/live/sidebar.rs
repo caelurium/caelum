@@ -479,7 +479,9 @@ fn action_icon(glyph: &'static rune::Icon, size: f32, k: &Kit) -> El {
 fn project_switcher(s: &Workspace, k: &Kit, project: Option<&str>, all: bool) -> El {
     let l = live(s);
     let picker_open = crate::palette::destinations::picker_shown(l);
-    let name = project.map_or("Projects", |p| crate::checkouts::project_name(&l.app, p));
+    let name = project.map_or("Projects".into(), |p| {
+        crate::checkouts::project_heading(l, p)
+    });
     let switcher = if all {
         row()
             .size(24., 24.)
@@ -490,7 +492,10 @@ fn project_switcher(s: &Workspace, k: &Kit, project: Option<&str>, all: bool) ->
     } else {
         let compact = s.sidebar.width() < 220.;
         let help = match project {
-            Some(p) => format!("Switch project · {name}\n{}", l.app.checkout_directory(p)),
+            Some(p) => format!(
+                "Switch project · {name}\n{}",
+                crate::checkouts::project_location(&l.app, p)
+            ),
             None => "Switch project".into(),
         };
         let switcher = row()
@@ -500,9 +505,9 @@ fn project_switcher(s: &Workspace, k: &Kit, project: Option<&str>, all: bool) ->
             .px(6.)
             .gap(if compact { 2. } else { 6. })
             .center_y()
-            .children((!compact).then(|| l.feed.badges.sidebar_marker(&l.app, project, name, k)))
+            .children((!compact).then(|| l.feed.badges.sidebar_marker(&l.app, project, &name, k)))
             .child(
-                text(name)
+                text(name.as_ref())
                     .key("sidebar-project-name")
                     .font(rune::TextStyle {
                         weight: 600.,
@@ -746,7 +751,7 @@ fn select_at(s: &mut Workspace, index: usize, record: bool) {
     l.latency.track(trace, Some(index), true);
     let group = l
         .app
-        .session_group(&l.app.sessions[index].scope.project)
+        .group_path(&l.app.sessions[index].scope.project)
         .to_owned();
     l.app.select(index);
     if record {

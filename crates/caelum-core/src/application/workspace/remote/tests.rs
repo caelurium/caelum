@@ -73,6 +73,11 @@ fn vm_drafts_are_switchable_but_only_submitted_turns_appear_in_the_sidebar() {
         Ok(Reply::Remote(prepared_vm(machine("vm"), "feat/boat"))),
     ));
     let prior = app.selected_feed_session().unwrap();
+    assert_eq!(prior.project_group(&app), Some("/root"));
+    assert_eq!(
+        app.session_group(&crate::remote::native::project_key(&id)),
+        "/root"
+    );
     let c = app.remote.saved.checkouts.get_mut(&id).unwrap();
     c.thread.draft = "Réviser le plan".into();
     c.thread.last_activity = None; // A checkout restored from an older snapshot.

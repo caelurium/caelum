@@ -595,7 +595,7 @@ scenes += ("fork",)
 scenes += ("checkpoints", "handoff")
 scenes += ("remote-working", "remote-creating", "remote-setup-failed", "remote-stopped")
 scenes += ("remote-machine", "remote-changes", "remote-picker", "remote-settings", "vercel-remote-settings", "remote-create")
-scenes += ("ssh-machines", "ssh-machine-form", "ssh-machine-detail", "ssh-machine-forget", "ssh-checkout-picker", "ssh-opencode-v1", "ssh-archive", "ssh-delete")
+scenes += ("ssh-machines", "ssh-machine-form", "ssh-machine-detail", "ssh-machine-forget", "ssh-checkout-picker", "ssh-opencode-v1", "ssh-archive", "ssh-delete", "ssh-sidebar")
 scenes += ("native-connected", "native-offline", "native-auth")
 scenes += ("remote-runner", "remote-login", "remote-login-error")
 scenes += ("edit-branch", "rewind-checkpoint", "rename-session")
@@ -755,6 +755,7 @@ EXPECTATIONS = {
     "launcher-search": Expect(texts=("New session", "key-navigation", "fix/key-navigation")),
     "ssh-settings-search": Expect(texts=("build-box", "SSH · dev@build-box.local:2222 · /srv/caelum")),
     "ssh-project-target": Expect(texts=("Machine", "Local machine", "Clone repo · dev@build-box.local", "Branches & worktrees")),
+    "ssh-sidebar": Expect(texts=("build-box", "navigation", "fix/tabs", "feat/search")),
     "ssh-clone": Expect((("textbox", "Checkout folder or Git URL"), ("button", "Clone repository"))),
     "ssh-active-target": Expect(texts=("Machine stats…", "Branches & worktrees", "New worktree…", "/srv/caelum", "fix/navigation")),
     "ssh-folder-search": Expect((("textbox", "Filter folders"), ("button", "Parent folder")), texts=("caelum-desktop", "caelum-web")),

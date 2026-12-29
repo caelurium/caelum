@@ -30,6 +30,109 @@ fn personal(app: &mut Workspace, root: &str) -> (String, String, String) {
 }
 
 #[test]
+fn standalone_ssh_sessions_share_a_feed_but_reopen_the_exact_checkout_and_provider() {
+    let mut app = Workspace::default();
+    let (machine, id, project) = personal(&mut app, "/srv/caelum");
+    let other = app
+        .save_ssh_machine(None, "Workstation", "other", None)
+        .unwrap();
+    let mut sessions = Vec::new();
+    for root in ["/srv/caelum", "/work/caelum", "/work/feature"] {
+        let checkout = app
+            .register_ssh_checkout(&machine, root, Provider::OpenCode)
+            .unwrap();
+        for provider in [Provider::Codex, Provider::OpenCode] {
+            let scope = Workspace::personal_scope(&checkout, provider);
+            let index = app.new_session(scope.clone());
+            app.sessions[index].remote_id = Some("same-provider-id".into());
+            app.sessions[index].last_activity = Some(100 - index as u64);
+            sessions.push(FeedSession::Local(index));
+            assert_eq!(app.session_group(&scope.project), machine);
+            assert_eq!(
+                app.group_path(&scope.project),
+                crate::remote::native::project_key(&checkout)
+            );
+            assert_eq!(app.worktree_project(&scope.project), scope.project);
+            assert_eq!(app.terminal_checkout(&scope.project), scope.project);
+            assert_eq!(app.checkout_directory(&scope.project), root);
+        }
+    }
+    let foreign = app
+        .register_ssh_checkout(&other, "/srv/caelum", Provider::Codex)
+        .unwrap();
+    let elsewhere = app.new_session(Workspace::personal_scope(&foreign, Provider::Codex));
+    app.preferences.session_scope = SessionScope::CurrentProject;
+    assert_eq!(
+        app.sidebar_sessions(None, "", false),
+        [FeedSession::Local(elsewhere)]
+    );
+    assert_eq!(app.sidebar_sessions(Some(&project), "", false), sessions);
+    assert_eq!(app.personal_session(&id, VmProvider::Codex), Some(0));
+    assert_eq!(app.personal_session(&id, VmProvider::OpenCode), Some(1));
+    assert!(app.select_checkout(&project));
+    assert_eq!(app.selected, Some(0));
+    assert_eq!(app.sidebar_sessions(None, "", false), sessions);
+    assert_eq!(app.session_feed(None, "/work/caelum", false), [2, 3]);
+    assert_eq!(
+        app.ssh_checkout_at(&machine, "/srv/caelum"),
+        Some(id.as_str())
+    );
+}
+
+#[test]
+fn open_ssh_pairings_take_precedence_over_the_standalone_machine_group() {
+    let mut app = Workspace::default();
+    let (machine, _, standalone) = personal(&mut app, "/srv/standalone");
+    app.projects.push(caelum_protocol::ProjectInfo {
+        name: "Linked".into(),
+        path: "/linked".into(),
+    });
+    app.project_roots.insert("/linked".into(), "/main".into());
+    let paired = app
+        .register_ssh_target(&machine, "/srv/main", Provider::OpenCode, "/linked")
+        .unwrap();
+    let owner = Workspace::personal_scope(&paired, Provider::OpenCode);
+    let sibling = app
+        .register_ssh_worktree(&owner.project, "/srv/fix")
+        .unwrap();
+    for path in [&owner.project, &sibling.project] {
+        assert_eq!(app.session_group(path), "/main");
+        assert!(!app.feed_includes_project(path, Some(&standalone)));
+        assert_eq!(app.worktree_project(path), path);
+    }
+    app.close_project("/main");
+    for path in [&owner.project, &sibling.project] {
+        assert!(app.feed_includes_project(path, Some(&standalone)));
+        assert_eq!(app.ssh_source(path), Some("/linked"));
+    }
+}
+
+#[test]
+fn restored_checkout_order_and_pins_follow_the_machine_until_its_last_checkout_is_removed() {
+    let mut app = Workspace::default();
+    let (machine, id, first) = personal(&mut app, "/srv/project");
+    let second = app.register_ssh_worktree(&first, "/work/fix").unwrap();
+    app.preferences.project_order = vec![first.clone(), "/local".into(), second.project.clone()];
+    app.preferences.pinned_projects = vec![second.project.clone(), first];
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = disk_round_trip(&app, &dir.path().join("workspace.json"));
+    app.save_ssh_machine(Some(&machine), "Renamed", "dev@new", None)
+        .unwrap();
+    let key = app.remote.saved.checkouts[&id]
+        .machine()
+        .unwrap()
+        .key
+        .clone();
+    assert!(app.remove_remote(&id, Some(&key)));
+    let group = app.session_group(&second.project);
+    assert_eq!(app.preferences.project_order, [group, "/local"]);
+    assert_eq!(app.preferences.pinned_projects, [group]);
+    app.forget_ssh_machine(&machine).unwrap();
+    assert_eq!(app.preferences.project_order, ["/local"]);
+    assert!(app.preferences.pinned_projects.is_empty());
+}
+
+#[test]
 fn personal_sessions_remain_visible_and_restore_without_local_projects() {
     let mut app = Workspace::default();
     let (machine, id, project) = personal(&mut app, "/srv/project");

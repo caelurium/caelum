@@ -104,7 +104,9 @@ the draft destination.
 Pinned sessions come first and show their project names. Other sessions,
 including those on worktrees and VMs, sit under
 [project headings](design/previews/rune-light-session-feed.png)
-in activity order. Standalone SSH checkouts count as groups too.
+in activity order. Standalone SSH checkouts on the same saved machine share
+one heading. Each row shows its folder and branch. Checkouts paired with an
+open local project appear under that project.
 With just one project, the headings show time periods instead. While you browse
 with the pointer or arrow keys, activity updates in place. Automatic sorting
 resumes when you leave the list.
@@ -166,7 +168,7 @@ arrow or label for the [full parent title, PR, check and branch](design/previews
 Search for `child #95` to find child sessions from PR #95, even after a rename.
 
 The sidebar also lists chats on [Boat VMs and SSH machines](remote-machines.md).
-Hover over the machine name for the project and branch. On
+Hover over the machine name or folder for the project and branch. On
 [SSH](design/previews/rune-dark-ssh-session-hover-small.png), the tooltip
 also shows the full address and checkout path.
 A new VM chat appears before you send its first message. Select a chat to

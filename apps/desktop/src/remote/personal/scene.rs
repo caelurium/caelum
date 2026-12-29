@@ -8,6 +8,7 @@ pub(crate) fn scene(s: &mut Workspace, name: &str) {
     if matches!(
         name,
         "ssh-project"
+            | "ssh-sidebar"
             | "ssh-worktree"
             | "ssh-branches"
             | "ssh-opencode-v1"
@@ -22,6 +23,31 @@ pub(crate) fn scene(s: &mut Workspace, name: &str) {
         let path = l.app.projects[0].path.clone();
         l.app.sessions[0].remote_id = Some("local-thread".into());
         s.inspector.set_open(false);
+        if name == "ssh-sidebar" {
+            let l = live_mut(s);
+            for (root, branch, title) in [
+                ("/srv/caelum", "main", "Check the desktop build"),
+                ("/work/navigation", "fix/tabs", "Restore the selected tab"),
+                ("/work/search", "feat/search", "Search archived sessions"),
+            ] {
+                let id = l
+                    .app
+                    .register_ssh_checkout(&machine, root, Provider::Codex)
+                    .unwrap();
+                l.app.record_ssh_branch(&id, Some(branch)).unwrap();
+                let index = l
+                    .app
+                    .new_background_session(caelum_core::application::Scope {
+                        project: caelum_core::remote::native::project_key(&id),
+                        provider: Provider::Codex,
+                    });
+                l.app.sessions[index].title = title.into();
+                l.app.sessions[index].last_activity =
+                    Some(l.feed.displayed_at() - index as u64 * 60_000);
+            }
+            l.sync_editors();
+            return;
+        }
         let provider = match name {
             "ssh-opencode-v1" | "ssh-archive" | "ssh-delete" => Provider::OpenCode,
             "ssh-worktree" | "ssh-branches" => Provider::Codex,

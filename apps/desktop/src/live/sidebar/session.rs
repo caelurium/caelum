@@ -225,7 +225,8 @@ pub(super) fn view(
             }
         });
         let group = app.session_group(path);
-        let project = if app.native_checkout(group).is_some() {
+        let standalone = group == id;
+        let project = if standalone || group == checkout.source.project {
             checkout.personal_folder()
         } else {
             Some(crate::checkouts::project_name(app, group))
@@ -252,7 +253,18 @@ pub(super) fn view(
                 .as_deref()
                 .unwrap_or(&checkout.source.repository),
         );
-        (Some(name), project.filter(|_| mixed), branch, location)
+        // Under the machine heading, distinguish the worktrees instead of
+        // repeating the same host on every row.
+        if standalone && projects {
+            (Some(project.unwrap_or(name)), None, branch, location)
+        } else {
+            (
+                Some(name),
+                project.filter(|_| mixed || standalone),
+                branch,
+                location,
+            )
+        }
     } else {
         let root = app.group_path(path);
         let project = crate::checkouts::project_name(app, root);

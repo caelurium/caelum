@@ -2,9 +2,27 @@ use super::{Snapshot, Store};
 use crate::remote::native::{project_key, NativeTarget};
 
 impl Snapshot {
+    pub(in crate::application) fn repair_ssh_checkouts(&mut self) {
+        // Migrate checkout-keyed sidebar positions and pins before merging
+        // legacy parents. The first slot for each machine wins.
+        for groups in [
+            &mut self.preferences.project_order,
+            &mut self.preferences.pinned_projects,
+        ] {
+            let mut seen = std::collections::HashSet::new();
+            groups.retain_mut(|group| {
+                if let Some(machine) = self.remote.ssh_group(group) {
+                    *group = machine.to_owned();
+                }
+                seen.insert(group.clone())
+            });
+        }
+        self.repair_ssh_checkout_parents();
+    }
+
     /// Older SSH pickers could save the container as the checkout itself.
     /// Resolve the child before restoring Home or binding either provider.
-    pub(in crate::application) fn repair_ssh_checkout_parents(&mut self) {
+    fn repair_ssh_checkout_parents(&mut self) {
         let repairs: Vec<_> = self
             .remote
             .checkouts
@@ -87,12 +105,6 @@ impl Snapshot {
             if let Some(files) = self.preferences.files.remove(&from) {
                 self.preferences.files.entry(to.clone()).or_insert(files);
             }
-            let order = &mut self.preferences.project_order;
-            if order.contains(&to) {
-                order.retain(|key| key != &from);
-            } else if let Some(key) = order.iter_mut().find(|key| **key == from) {
-                *key = to;
-            }
         }
     }
 }
@@ -109,7 +121,7 @@ impl Store {
         if state.recovered {
             return Ok(Some(state));
         }
-        state.repair_ssh_checkout_parents();
+        state.repair_ssh_checkouts();
         let mut changed = false;
         for (id, c) in &mut state.remote.checkouts {
             // Personal checkouts never had a nearby Boat VM window profile.

@@ -316,7 +316,7 @@ impl Workspace {
                 }
                 if let Some(snapshot) = snapshot {
                     let mut snapshot = *snapshot;
-                    snapshot.repair_ssh_checkout_parents();
+                    snapshot.repair_ssh_checkouts();
                     self.home.restore(snapshot.home);
                     self.remote.saved = snapshot.remote;
                     self.managed_worktrees = snapshot.managed_worktrees;
