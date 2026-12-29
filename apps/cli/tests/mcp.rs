@@ -9,7 +9,7 @@ use std::{
 };
 
 #[test]
-fn stdio_client_can_discover_and_prompt_an_existing_session() {
+fn stdio_client_can_discover_prompt_and_manage_sessions() {
     let mut app = Workspace::default();
     let i = app.new_session(Scope {
         provider: Provider::Codex,
@@ -54,7 +54,7 @@ fn stdio_client_can_discover_and_prompt_an_existing_session() {
         .unwrap();
     let mut input = child.stdin.take().unwrap();
     let mut lines = BufReader::new(child.stdout.take().unwrap()).lines();
-    let mut request = |method: &str, params: Value| {
+    let mut rpc = |method: &str, params: Value| {
         let message = json!({"jsonrpc":"2.0","id":5,"method":method,"params":params});
         writeln!(input, "{message}").unwrap();
         if method == "tools/call" {
@@ -63,19 +63,31 @@ fn stdio_client_can_discover_and_prompt_an_existing_session() {
         }
         let reply: Value = serde_json::from_str(&lines.next().unwrap().unwrap()).unwrap();
         assert_eq!(reply["id"], 5);
-        let result = &reply["result"];
+        reply["result"].clone()
+    };
+    let mut request = |method: &str, params: Value| {
+        let result = rpc(method, params);
         if method == "tools/call" {
-            assert_eq!(result["isError"], false, "{reply}");
+            assert_eq!(result["isError"], false, "{result}");
             serde_json::from_str(result["content"][0]["text"].as_str().unwrap()).unwrap()
         } else {
-            result.clone()
+            result
         }
     };
     let init = request("initialize", json!({"protocolVersion":"2025-06-18"}));
     assert_eq!(init["protocolVersion"], "2025-06-18");
     let tools = request("tools/list", json!({}));
     let tools = tools["tools"].as_array().unwrap();
-    assert_eq!(tools.len(), 12);
+    assert_eq!(tools.len(), 13);
+    let archive = tools
+        .iter()
+        .find(|tool| tool["name"] == "sessions_archive")
+        .unwrap();
+    let schema = &archive["inputSchema"];
+    assert_eq!(schema["required"], json!(["id"]));
+    assert_eq!(schema["properties"]["id"]["format"], "uuid");
+    assert_eq!(schema["properties"]["archived"]["type"], "boolean");
+    assert_eq!(schema["properties"]["archived"]["default"], true);
     let read = tools
         .iter()
         .find(|tool| tool["name"] == "sessions_read")
@@ -147,6 +159,33 @@ fn stdio_client_can_discover_and_prompt_an_existing_session() {
         json!({"name":"sessions_status","arguments":{"id":session}}),
     );
     assert_eq!(status["projects"][0]["access"], "write");
+    let archived = request(
+        "tools/call",
+        json!({"name":"sessions_archive","arguments":{"id":session}}),
+    );
+    assert_eq!(archived["id"], *session);
+    assert_eq!(archived["status"], "archived");
+    assert_eq!(
+        request(
+            "tools/call",
+            json!({"name":"sessions_status","arguments":{"id":session}}),
+        ),
+        archived
+    );
+    let restored = request(
+        "tools/call",
+        json!({"name":"sessions_archive","arguments":{"id":session,"archived":false}}),
+    );
+    assert_eq!(restored, status);
+    let busy = rpc(
+        "tools/call",
+        json!({"name":"sessions_archive","arguments":{"id":id,"archived":true}}),
+    );
+    assert_eq!(busy["isError"], true);
+    assert!(busy["content"][0]["text"]
+        .as_str()
+        .unwrap()
+        .starts_with("409"));
     std::fs::remove_dir_all(root).unwrap();
     assert_eq!(app.selected, Some(visible));
     assert!(app.sessions[i].submitting());

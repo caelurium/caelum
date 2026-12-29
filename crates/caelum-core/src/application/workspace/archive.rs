@@ -1,5 +1,6 @@
 use super::{Pending, Session, Workspace};
 use crate::application::{presentation::now, Command};
+use tokio::sync::oneshot;
 
 const NOTICE_DURATION_MS: u64 = 8_000;
 
@@ -40,6 +41,7 @@ pub(super) enum Status {
         request: u64,
         notice_revision: u64,
         selection: Option<(usize, u64)>,
+        completion: Option<oneshot::Sender<Result<(), String>>>,
     },
     Deleting {
         barrier: u64,
@@ -127,6 +129,7 @@ impl Session {
                 request: 0,
                 notice_revision: 0,
                 selection: None,
+                completion: None,
             },
             ArchiveFixture::Deleting => Status::Deleting {
                 request: 0,
@@ -146,7 +149,22 @@ pub(super) struct Notice {
 
 impl Workspace {
     pub fn archive(&mut self, index: usize, archived: bool) {
-        self.set_archived(index, archived, true);
+        let _ = self.set_archived(index, archived, true);
+    }
+
+    /// Restore without taking focus. Only provider-backed changes need a completion.
+    pub fn archive_background(
+        &mut self,
+        index: usize,
+        archived: bool,
+    ) -> Result<Option<oneshot::Receiver<Result<(), String>>>, &'static str> {
+        self.set_archived(index, archived, false)?;
+        let Status::Changing { completion, .. } = &mut self.sessions[index].archive_status else {
+            return Ok(None);
+        };
+        let (send, receive) = oneshot::channel();
+        *completion = Some(send);
+        Ok(Some(receive))
     }
 
     pub fn delete_archived_session(&mut self, index: usize) -> bool {
@@ -221,7 +239,7 @@ impl Workspace {
     pub fn undo_archive(&mut self) {
         if let Some(notice) = &self.archive_notice {
             let select = notice.replacement.is_some() && self.selected == notice.replacement;
-            self.set_archived(notice.index, false, select);
+            let _ = self.set_archived(notice.index, false, select);
         }
     }
 
@@ -320,24 +338,24 @@ impl Workspace {
         replacement
     }
 
-    fn set_archived(&mut self, index: usize, archived: bool, select: bool) {
-        let Status::Stable(previous) = self.sessions[index].archive_status else {
-            return;
+    fn set_archived(
+        &mut self,
+        index: usize,
+        archived: bool,
+        select: bool,
+    ) -> Result<(), &'static str> {
+        let session = self.sessions.get(index).ok_or("Unknown session")?;
+        let Status::Stable(previous) = session.archive_status else {
+            return Err("Session is already changing visibility or being deleted");
         };
         if previous.visibility == Visibility::from_archived(archived) {
-            return;
+            return Ok(());
         }
         let needs_answer = self.approvals.iter().any(|p| {
-            self.sessions[index].remote_id == p.session_id
-                && self.sessions[index].scope.project == p.project_path
-                && self.sessions[index].scope.provider.as_str() == p.provider
-        }) || self.questions.iter().any(|p| {
-            self.sessions[index].remote_id.as_ref() == Some(&p.session_id)
-                && self.sessions[index].scope.project == p.project_path
-                && self.sessions[index].scope.provider.as_str() == p.provider
-        });
-        let stopped = self.project_vm_stopped(&self.sessions[index].scope.project);
-        let session = &mut self.sessions[index];
+            session.remote_id == p.session_id
+                && session.scope.project == p.project_path
+                && session.scope.provider.as_str() == p.provider
+        }) || self.questions.iter().any(|p| session.owns_question(p));
         if needs_answer
             || !session.interactive()
             || session.control_busy()
@@ -345,8 +363,12 @@ impl Workspace {
             || !session.queue.is_empty()
             || !session.inbox.items.is_empty()
         {
-            return;
+            return Err(
+                "Session must be idle and interactive with no pending input or queued work",
+            );
         }
+        let stopped = self.project_vm_stopped(&session.scope.project);
+        let session = &mut self.sessions[index];
         session.error = None;
         self.archive_revision += 1;
         // Reversing a local change returns to the provider's existing state,
@@ -361,6 +383,7 @@ impl Workspace {
                 request,
                 notice_revision: self.archive_revision,
                 selection: select.then(|| (self.selected.unwrap_or(index), self.navigation)),
+                completion: None,
             };
         } else {
             session.local_visibility =
@@ -381,6 +404,7 @@ impl Workspace {
                 }
             }
         }
+        Ok(())
     }
 
     pub(super) fn complete_archive(&mut self, index: usize, id: u64, result: Result<(), String>) {
@@ -390,12 +414,16 @@ impl Workspace {
             request,
             notice_revision,
             selection,
+            ref mut completion,
         } = session.archive_status
         else {
             return;
         };
         if request != id {
             return;
+        }
+        if let Some(reply) = completion.take() {
+            let _ = reply.send(result.clone());
         }
         let next = previous.visibility.opposite();
         if let Err(error) = result {

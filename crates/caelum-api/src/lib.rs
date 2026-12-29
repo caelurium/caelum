@@ -238,6 +238,7 @@ impl Endpoint {
             routes::Request::Projects(id, projects) => {
                 Some(self.update_projects(*id, projects.clone()).await)
             }
+            routes::Request::Archive(id, archived) => Some(self.archive(*id, *archived).await),
             _ => None,
         };
         if let Some(result) = operation {
