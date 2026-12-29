@@ -37,8 +37,15 @@ jobs:
         with:
           python-version: '3.12'
       - &linux-dependencies
-        name: Install Linux desktop dependencies
-        run: bash scripts/release/install_linux_dependencies.sh
+        name: start-linux-dependencies
+        # Rustup and cache restore don't need the native libraries. Redirect
+        # all three streams so the runner can finish this step immediately.
+        run: |
+          (
+            status=0
+            bash scripts/release/install_linux_dependencies.sh || status=$?
+            echo "$status" > "$RUNNER_TEMP/apt.status"
+          ) </dev/null >"$RUNNER_TEMP/apt.log" 2>&1 &
       - uses: dtolnay/rust-toolchain@master
         with:
           toolchain: '1.99.1'
@@ -47,6 +54,13 @@ jobs:
         with:
           shared-key: linux-desktop-${{ matrix.arch }}-desktop-tests
           save-if: ${{ github.ref == 'refs/heads/main' }}
+      - &wait-linux-dependencies
+        name: finish-linux-dependencies
+        timeout-minutes: 10
+        run: |
+          until [[ -s "$RUNNER_TEMP/apt.status" ]]; do sleep 1; done
+          cat "$RUNNER_TEMP/apt.log"
+          exit "$(cat "$RUNNER_TEMP/apt.status")"
       - name: Lint Linux desktop and tests
         run: cargo clippy --locked --timings -p caelum-desktop --all-targets -- -D warnings
       - name: Run Linux desktop interaction tests
@@ -80,6 +94,7 @@ jobs:
         with:
           shared-key: linux-desktop-${{ matrix.arch }}-appimage
           save-if: ${{ github.ref == 'refs/heads/main' }}
+      - *wait-linux-dependencies
       - name: Package and audit AppImage
         env:
           TARGET: ${{ matrix.arch }}-unknown-linux-gnu
