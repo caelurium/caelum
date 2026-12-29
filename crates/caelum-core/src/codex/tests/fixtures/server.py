@@ -128,6 +128,9 @@ class Client(BaseHTTPRequestHandler):
             return
         if rid is None:
             return
+        if (root / 'requests.log').exists():
+            with (root / 'requests.log').open('a') as log:
+                log.write(method + '\n')
         if method == 'initialize':
             assert params['capabilities']['experimentalApi'] is True
             if (root / f'reject-{os.getpid()}').exists():

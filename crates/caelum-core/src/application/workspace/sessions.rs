@@ -720,7 +720,7 @@ impl Workspace {
                 .key()
                 .filter(|k| k.scope.provider_available())
             {
-                self.request(Command::Details(key), Pending::Details(index));
+                self.request(Command::BranchDetails(key), Pending::Details(index));
             }
         }
     }

@@ -246,10 +246,10 @@ fn closing_project_groups_keeps_sessions_work_and_drafts_through_reopen_and_rest
     let mut restored = restore(snapshot);
     assert!(restored.projects.is_empty());
     assert!(restored.selected.is_none());
-    assert!(!restored
-        .commands()
-        .iter()
-        .any(|(_, c)| matches!(c, Command::Details(_) | Command::Resume(_))));
+    assert!(!restored.commands().iter().any(|(_, c)| matches!(
+        c,
+        Command::Details(_) | Command::BranchDetails(_) | Command::Resume(_)
+    )));
     restored.open_project("/main".into());
     let mut commands = restored.commands();
     if let Some((save, _)) = commands
@@ -286,7 +286,7 @@ fn closing_project_groups_keeps_sessions_work_and_drafts_through_reopen_and_rest
     assert_eq!(
         commands
             .iter()
-            .filter(|(_, c)| matches!(c, Command::Details(_)))
+            .filter(|(_, c)| matches!(c, Command::BranchDetails(_)))
             .count(),
         2
     );

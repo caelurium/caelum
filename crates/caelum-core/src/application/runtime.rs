@@ -273,8 +273,17 @@ impl ProviderRuntime {
                     .delete_session(&key.scope.project, &key.id)
                     .map_err(|e| e.to_string()),
             },
-            Command::Details(key) => {
+            Command::Details(key) | Command::BranchDetails(key) => {
+                let branch_only = matches!(command, Command::BranchDetails(_));
                 let details = match key.scope.provider {
+                    Provider::Codex if branch_only => self
+                        .codex
+                        .session_details_without_changes(&key.scope.project, &key.id)
+                        .map_err(|e| e.to_string())?,
+                    Provider::OpenCode if branch_only => self
+                        .opencode
+                        .session_details_without_changes(&key.scope.project, &key.id)
+                        .map_err(|e| e.to_string())?,
                     Provider::Codex => self
                         .codex
                         .session_details(&key.scope.project, &key.id)

@@ -119,6 +119,8 @@ fn runner_dispatch_requires_the_owning_opencode_checkout() {
             id: "ses_remote".into(),
         };
         for command in [
+            Command::BranchDetails(key.clone()),
+            Command::Details(key.clone()),
             Command::Archive(key.clone(), true),
             Command::Archive(key.clone(), false),
             Command::RunOpenCodeCommand(key.clone(), "/review".into(), Options::default(), None),

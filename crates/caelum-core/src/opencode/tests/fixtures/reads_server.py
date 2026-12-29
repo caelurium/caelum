@@ -111,7 +111,10 @@ class Handler(BaseHTTPRequestHandler):
         elif path == '/api/session/ses_read/fork':
             assert body in [{}, {'before':'msg_next'}]
             self.reply({'data': {**session, 'id':'ses_child', 'fork': {'sessionID':'ses_read', 'boundary': {'type':'before' if body else 'through', 'messageID':state.get('actual_boundary', body.get('before','msg_tip'))}}}})
-        elif path in ['/api/form', '/api/shell', '/api/session/ses_read/inbox', '/api/session/ses_read/diff']:
+        elif path == '/api/session/ses_read/diff':
+            assert parse_qs(url.query) == {'context':['0']}
+            self.reply({'data': state.get('diff', [])})
+        elif path in ['/api/form', '/api/shell', '/api/session/ses_read/inbox']:
             self.reply({'data': []})
         elif path == '/api/shell/sh_read':
             self.reply({'data': {'id': 'sh_read', 'status': 'running',

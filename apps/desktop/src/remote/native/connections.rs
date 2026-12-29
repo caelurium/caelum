@@ -270,6 +270,7 @@ impl Connections {
                 | Command::SetOrchestratorPreset { .. }
                 | Command::Start(_, _)
                 | Command::Details(_)
+                | Command::BranchDetails(_)
                 | Command::Resume(_)
                 | Command::Attach(_)
                 | Command::VerifyOpenCodeMove { .. }
