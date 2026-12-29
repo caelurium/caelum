@@ -63,4 +63,5 @@ previews:
 .PHONY: check-preview
 check-preview: export CARGO_TARGET_DIR := target
 check-preview: check
-	cargo build --locked -p caelum-desktop
+	# Match cargo test's feature resolution, including workspace dev-dependencies.
+	cargo build --locked --workspace --bins --tests --profile test

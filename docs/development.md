@@ -34,7 +34,9 @@ with `--artifact`.
 
 When you need both checks and native previews, use a builder matching your
 machine. These commands share one builder slot and Cargo target directory for
-the checks and desktop build, then capture locally using the returned binary:
+the checks and desktop build, then capture locally using the returned binary.
+The build includes the workspace test targets to reuse dependencies compiled
+with the same features; it does not run the tests a second time.
 
 ```sh
 nova --compact nix develop -c make check-preview
