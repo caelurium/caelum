@@ -1,11 +1,12 @@
-use std::{
-    collections::HashSet,
-    path::{Path, PathBuf},
+use std::{collections::HashSet, path::Path};
+
+use caelum_protocol::{GitWorktree, GitWorktrees};
+
+use super::{
+    command::{checked, git, text},
+    creation::branch_path,
+    WorktreeError,
 };
-
-use caelum_protocol::GitWorktree;
-
-use super::{checked, git, slug, text, WorktreeError};
 
 pub(super) struct BranchCatalog {
     pub(super) branches: Vec<String>,
@@ -19,95 +20,79 @@ pub(super) fn discover(
     storage_directory: &str,
     worktrees: &[GitWorktree],
 ) -> Result<BranchCatalog, WorktreeError> {
-    let (refs_output, head, remote_head) = std::thread::scope(|scope| {
-        let head = scope.spawn(|| git(project, &["rev-parse", "--verify", "HEAD"]));
-        let remote_head = scope.spawn(|| {
-            git(
-                project,
-                &[
-                    "symbolic-ref",
-                    "--quiet",
-                    "--short",
-                    "refs/remotes/origin/HEAD",
-                ],
-            )
-        });
-        let refs_output = checked(
+    let output = checked(
+        project,
+        &[
+            "for-each-ref",
+            "--sort=-committerdate",
+            "--format=%(refname)\t%(refname:short)\t%(symref:short)\t%(upstream:track)",
+            "refs/heads",
+            "refs/remotes",
+        ],
+    )?;
+    let output = text(&output);
+    let (refs, remote_base) = parse_branch_refs(&output);
+    // for-each-ref omits dangling symrefs. A local branch can still match
+    // origin/HEAD before its remote-tracking ref has been fetched.
+    let fallback = if remote_base.is_none() && !refs.is_empty() {
+        let head = git(
             project,
             &[
-                "for-each-ref",
-                "--sort=-committerdate",
-                "--format=%(refname)\t%(refname:short)\t%(symref)\t%(upstream:track)",
-                "refs/heads",
-                "refs/remotes",
+                "symbolic-ref",
+                "--quiet",
+                "--short",
+                "refs/remotes/origin/HEAD",
             ],
-        );
-        (
-            refs_output,
-            head.join().expect("worktree HEAD worker panicked"),
-            remote_head
-                .join()
-                .expect("worktree remote HEAD worker panicked"),
-        )
-    });
-    let refs_output = refs_output?;
-    let head = head?;
-    let remote_head = remote_head?;
-    let refs = parse_branch_refs(&refs_output);
-    let current_branch = worktrees
-        .iter()
-        .find(|entry| Path::new(&entry.path) == root)
-        .and_then(|entry| entry.branch.clone());
-    let remote_base = remote_head
-        .status
-        .success()
-        .then(|| text(&remote_head.stdout));
+        )?;
+        head.status
+            .success()
+            .then(|| text(&head.stdout).into_owned())
+    } else {
+        None
+    };
+    let remote_base = remote_base.or(fallback.as_deref());
+    let has_ref = |base: &&str| refs.iter().any(|r| r.short == *base);
     let default_base = remote_base
-        .as_deref()
         .and_then(|remote| {
             let local = remote.strip_prefix("origin/").unwrap_or(remote);
-            [local, remote]
-                .into_iter()
-                .find(|base| refs.iter().any(|r| r.short == *base))
-                .map(str::to_owned)
+            [local, remote].into_iter().find(has_ref)
         })
         .or_else(|| {
             ["main", "master", "origin/main", "origin/master"]
                 .into_iter()
-                .find(|base| refs.iter().any(|r| r.short == *base))
-                .map(str::to_owned)
+                .find(has_ref)
         })
-        .or(current_branch)
-        .unwrap_or_else(|| {
+        .or_else(|| {
+            worktrees
+                .iter()
+                .find(|entry| Path::new(&entry.path) == root)
+                .and_then(|entry| entry.branch.as_deref())
+        });
+    let default_base = match default_base {
+        Some(base) => base.to_owned(),
+        None => {
+            let head = git(project, &["rev-parse", "--verify", "HEAD"])?;
             if head.status.success() {
-                text(&head.stdout)
+                text(&head.stdout).into_owned()
             } else {
                 "HEAD".into()
             }
-        });
+        }
+    };
     let merge_target = remote_base
-        .as_deref()
-        .filter(|base| refs.iter().any(|r| r.short == *base))
-        .or_else(|| {
-            refs.iter()
-                .any(|r| r.short == default_base)
-                .then_some(default_base.as_str())
-        });
-    let merged = merge_target
-        .map(|target| merged_refs(project, target))
-        .transpose()?
-        .unwrap_or_default();
-    let branches = filter_live_branches(
-        &refs,
-        &default_base,
-        remote_base.as_deref(),
-        &merged,
-        worktrees,
-    );
+        .into_iter()
+        .chain([default_base.as_str()])
+        .find(has_ref);
+    let merged = match merge_target {
+        Some(target) => merged_refs(project, target)?,
+        None => Vec::new(),
+    };
+    let branches =
+        filter_live_branches(&refs, &default_base, remote_base, &text(&merged), worktrees);
     let all_locals: HashSet<&str> = refs
         .iter()
         .filter(|r| r.is_local)
-        .map(|r| r.short.as_str())
+        .map(|r| r.short)
         .collect();
     let suggested_branch = next_suggested_branch(
         |branch| all_locals.contains(branch),
@@ -121,7 +106,18 @@ pub(super) fn discover(
     })
 }
 
-pub(super) fn next_suggested_branch(
+pub fn suggested_branch(listing: &GitWorktrees) -> String {
+    if let Some(branch) = &listing.suggested_branch {
+        return branch.clone();
+    }
+    next_suggested_branch(
+        |branch| listing.branches.iter().any(|b| b == branch),
+        &listing.storage_directory,
+        &listing.worktrees,
+    )
+}
+
+fn next_suggested_branch(
     branch_exists: impl Fn(&str) -> bool,
     storage_directory: &str,
     worktrees: &[GitWorktree],
@@ -129,24 +125,27 @@ pub(super) fn next_suggested_branch(
     (1..)
         .map(|n| format!("work/session-{n}"))
         .find(|branch| {
-            let destination = PathBuf::from(storage_directory).join(slug(branch.trim()));
-            !branch_exists(branch)
-                && !worktrees
-                    .iter()
-                    .any(|tree| Path::new(&tree.path) == destination)
+            if branch_exists(branch) {
+                return false;
+            }
+            let destination = branch_path(storage_directory, branch);
+            !worktrees
+                .iter()
+                .any(|tree| Path::new(&tree.path) == destination)
         })
         .unwrap()
 }
 
-struct BranchRef {
-    full: String,
-    short: String,
+struct BranchRef<'a> {
+    full: &'a str,
+    short: &'a str,
     is_local: bool,
     gone: bool,
 }
 
-fn parse_branch_refs(bytes: &[u8]) -> Vec<BranchRef> {
-    text(bytes)
+fn parse_branch_refs(output: &str) -> (Vec<BranchRef<'_>>, Option<&str>) {
+    let mut remote_base = None;
+    let refs = output
         .lines()
         .filter_map(|line| {
             let mut fields = line.split('\t');
@@ -154,21 +153,25 @@ fn parse_branch_refs(bytes: &[u8]) -> Vec<BranchRef> {
             let short = fields.next()?;
             let symref = fields.next().unwrap_or_default();
             let track = fields.next().unwrap_or_default();
+            if full == "refs/remotes/origin/HEAD" && !symref.is_empty() {
+                remote_base = Some(symref);
+            }
             if short.is_empty() || !symref.is_empty() || full.ends_with("/HEAD") {
                 return None;
             }
             let is_local = full.starts_with("refs/heads/");
             Some(BranchRef {
-                full: full.to_owned(),
-                short: short.to_owned(),
+                full,
+                short,
                 is_local,
                 gone: is_local && track.contains("gone"),
             })
         })
-        .collect()
+        .collect();
+    (refs, remote_base)
 }
 
-fn merged_refs(project: &Path, target: &str) -> Result<HashSet<String>, WorktreeError> {
+fn merged_refs(project: &Path, target: &str) -> Result<Vec<u8>, WorktreeError> {
     let output = git(
         project,
         &[
@@ -180,10 +183,11 @@ fn merged_refs(project: &Path, target: &str) -> Result<HashSet<String>, Worktree
             "refs/remotes",
         ],
     )?;
-    if !output.status.success() {
-        return Ok(HashSet::new());
+    if output.status.success() {
+        Ok(output.stdout)
+    } else {
+        Ok(Vec::new())
     }
-    Ok(text(&output.stdout).lines().map(str::to_owned).collect())
 }
 
 fn is_internal_handoff_branch(full_ref: &str) -> bool {
@@ -203,27 +207,28 @@ fn remote_branch_name(full_ref: &str) -> Option<&str> {
 }
 
 fn filter_live_branches(
-    refs: &[BranchRef],
+    refs: &[BranchRef<'_>],
     default_base: &str,
     remote_base: Option<&str>,
-    merged: &HashSet<String>,
+    merged: &str,
     worktrees: &[GitWorktree],
 ) -> Vec<String> {
+    let merged: HashSet<&str> = merged.lines().collect();
     let checked_out: HashSet<&str> = worktrees
         .iter()
         .filter(|tree| tree.available && tree.prunable.is_none())
         .filter_map(|tree| tree.branch.as_deref())
         .collect();
-    let keep = |r: &BranchRef| -> bool {
-        if r.short == default_base || remote_base == Some(r.short.as_str()) {
+    let keep = |r: &BranchRef<'_>| -> bool {
+        if r.short == default_base || remote_base == Some(r.short) {
             return true;
         }
-        !r.gone && !merged.contains(&r.full) && !is_internal_handoff_branch(&r.full)
+        !r.gone && !merged.contains(r.full) && !is_internal_handoff_branch(r.full)
     };
     let live_locals: HashSet<&str> = refs
         .iter()
         .filter(|r| r.is_local && keep(r))
-        .map(|r| r.short.as_str())
+        .map(|r| r.short)
         .collect();
     let mut branches = Vec::new();
     for r in refs {
@@ -231,14 +236,14 @@ fn filter_live_branches(
             continue;
         }
         if !r.is_local
-            && remote_base != Some(r.short.as_str())
+            && remote_base != Some(r.short)
             && r.short != default_base
-            && remote_branch_name(&r.full)
+            && remote_branch_name(r.full)
                 .is_some_and(|name| live_locals.contains(name) || checked_out.contains(name))
         {
             continue;
         }
-        branches.push(r.short.clone());
+        branches.push(r.short.to_owned());
     }
     if let Some(pos) = branches
         .iter()

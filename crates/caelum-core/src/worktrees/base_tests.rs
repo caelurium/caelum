@@ -1,7 +1,7 @@
 use super::{
-    checked, checked_output, git,
+    command::{checked, checked_output, git, text},
     tests::{commit, revision, Repository},
-    text, BASE_SCRIPT,
+    BASE_SCRIPT,
 };
 use std::{fs, path::Path, process::Command};
 
@@ -48,7 +48,7 @@ fn ssh_creation_refreshes_origin_main_without_configured_upstream() {
         .args(["add", "fresh", "main", "fresh"])
         .output()
         .unwrap();
-    let path = text(&checked_output(output).unwrap());
-    assert_eq!(revision(Path::new(&path)), latest);
+    let output = checked_output(output).unwrap();
+    assert_eq!(revision(Path::new(text(&output).as_ref())), latest);
     assert_eq!(revision(&test.repo), original);
 }
