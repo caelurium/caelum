@@ -206,18 +206,15 @@ fn reopening_after_an_offline_drop_does_not_rebill_or_replay() {
             .jobs
             .get()
             .unwrap()
-            .call(|state| {
-                // Dropping Store only closes the mailbox. Finish WAL cleanup before reopening.
-                let db = std::mem::replace(state, Err("closed".into())).unwrap();
-                let totals = db
+            .call(|db| {
+                db.as_ref()
+                    .unwrap()
                     .query_row(
                         "SELECT count(*), sum(input_tokens), sum(output_tokens) FROM turns",
                         [],
                         |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
                     )
-                    .unwrap();
-                db.close().unwrap();
-                totals
+                    .unwrap()
             })
             .unwrap();
         assert_eq!(stored, (1, 20, 11));
