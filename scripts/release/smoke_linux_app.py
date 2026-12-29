@@ -65,11 +65,13 @@ def run(image: Path, backend: str, output: Path, root: Path) -> None:
             for theme in ("light", "dark"):
                 for scene in ("home", "settings"):
                     name = f"{scene}-{theme}"
-                    # Software rendering shares the runner with the other
-                    # backend and the updater test build.
+                    # These are stills, not a frame trace. Step to the same
+                    # one-second mark in 10 intervals instead of rasterizing
+                    # 61 frames per PNG on the software Vulkan driver.
                     subprocess.run([str(appdir / "AppRun"), "--design-fixture", "--scene", scene,
                                     "--theme", theme, "--size", "1280x1000", "--scale", "1",
-                                    "--at", "1", "--snap", str(output / f"{name}.png")],
+                                    "--fps", "10", "--at", "1", "--settle",
+                                    "--snap", str(output / f"{name}.png")],
                                    env=preview_env, check=True, timeout=150, stdout=log, stderr=log)
                     if (output / f"{name}.png").stat().st_size < 1000:
                         raise RuntimeError("Empty Linux preview")
