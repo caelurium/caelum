@@ -1,6 +1,7 @@
+use super::patch::patch_text;
 use super::*;
 use crate::application::{Conversation, Provider, Scope, Workspace};
-use serde_json::json;
+use serde_json::{json, Value};
 
 fn history(items: Value) -> Vec<Entry> {
     let mut c = Conversation::default();

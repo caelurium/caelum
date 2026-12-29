@@ -1,7 +1,8 @@
 //! Provider-independent turn summary: recorded edits and completed check results.
 use serde_json::Value;
 
-use super::{entry_outcome, entry_visible, outcome, Entry, EntryKind, Outcome, Tool};
+use super::patch::{fragment_patch, scoped_patch};
+use super::{entry_outcome, entry_visible, outcome, tool, Entry, EntryKind, Outcome};
 use crate::remote::{Line, Speaker, ToolState};
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -26,6 +27,20 @@ impl TurnFile {
             deletions: None,
             patch: String::new(),
         }
+    }
+
+    fn patched(path: &str) -> Self {
+        Self {
+            path: path.to_owned(),
+            additions: Some(0),
+            deletions: Some(0),
+            patch: String::new(),
+        }
+    }
+
+    fn push_line(&mut self, line: &str) {
+        self.patch.push_str(line);
+        self.patch.push('\n');
     }
 
     pub fn counts(&self) -> Option<(u64, u64)> {
@@ -133,21 +148,22 @@ pub fn managed_turn_files(turn: &[Line]) -> Vec<TurnFile> {
 }
 
 fn is_edit_name(name: &str) -> bool {
-    matches!(
-        name.to_ascii_lowercase().as_str(),
-        "filechange"
-            | "file_change"
-            | "apply_patch"
-            | "edit"
-            | "edit_file"
-            | "multiedit"
-            | "multi_edit"
-            | "write"
-            | "write_file"
-            | "patch"
-            | "replace_file_content"
-            | "multi_replace_file_content"
-    )
+    [
+        "filechange",
+        "file_change",
+        "apply_patch",
+        "edit",
+        "edit_file",
+        "multiedit",
+        "multi_edit",
+        "write",
+        "write_file",
+        "patch",
+        "replace_file_content",
+        "multi_replace_file_content",
+    ]
+    .iter()
+    .any(|alias| name.eq_ignore_ascii_case(alias))
 }
 
 fn is_edit_entry(entry: &Entry) -> bool {
@@ -169,17 +185,18 @@ fn collect_edits(entry: &Entry, files: &mut Vec<TurnFile>) {
         return;
     }
 
-    let (mut patches, mut paths) = edit_data(entry);
+    let input = serde_json::from_str(&entry.input).ok();
+    let (mut patches, mut paths) = edit_data(entry, input.as_ref());
     if patches.is_empty() && paths.is_empty() {
-        let tool = Tool::from_entry(entry, 0);
-        paths = tool.paths;
-        if !tool.patch.trim().is_empty() {
-            patches.push(tool.patch);
+        let (fallback, patch) = tool::edit_fallback(entry, input);
+        paths = fallback;
+        if !patch.trim().is_empty() {
+            patches.push(patch);
         }
     }
-    patches.sort();
+    patches.sort_unstable();
     patches.dedup();
-    paths.sort();
+    paths.sort_unstable();
     paths.dedup();
 
     if patches.is_empty() {
@@ -189,21 +206,17 @@ fn collect_edits(entry: &Entry, files: &mut Vec<TurnFile>) {
         return;
     }
     for patch in patches {
-        let parsed = parse_patch(&patch, paths.first().map(String::as_str));
-        if parsed.is_empty() {
-            continue;
-        }
-        for file in parsed {
+        for file in parse_patch(&patch, paths.first().map(String::as_str)) {
             merge_file(files, file);
         }
     }
 }
 
-fn edit_data(entry: &Entry) -> (Vec<String>, Vec<String>) {
+fn edit_data(entry: &Entry, input: Option<&Value>) -> (Vec<String>, Vec<String>) {
     let mut patches = Vec::new();
     let mut paths = Vec::new();
-    if let Ok(input) = serde_json::from_str::<Value>(&entry.input) {
-        gather_edit_value(&input, &mut patches, &mut paths);
+    if let Some(input) = input {
+        gather_edit_value(input, &mut patches, &mut paths);
     } else if looks_like_patch(&entry.input) {
         patches.push(entry.input.clone());
     }
@@ -224,7 +237,8 @@ pub(super) fn written_paths(entry: &Entry) -> Vec<String> {
     {
         return Vec::new();
     }
-    let (patches, mut paths) = edit_data(entry);
+    let input = serde_json::from_str(&entry.input).ok();
+    let (patches, mut paths) = edit_data(entry, input.as_ref());
     if paths.is_empty() {
         for patch in patches {
             paths.extend(parse_patch(&patch, None).into_iter().map(|file| file.path));
@@ -237,8 +251,8 @@ fn gather_edit_value(value: &Value, patches: &mut Vec<String>, paths: &mut Vec<S
     match value {
         Value::Object(map) => {
             let path = path_value(map);
-            if let Some(path) = &path {
-                paths.push(path.clone());
+            if let Some(path) = path {
+                paths.push(path.to_owned());
             }
             let patch = ["diff", "patch", "patchText", "patch_text"]
                 .iter()
@@ -252,10 +266,10 @@ fn gather_edit_value(value: &Value, patches: &mut Vec<String>, paths: &mut Vec<S
                 .or_else(|| map.get("new_string"))
                 .and_then(Value::as_str);
             if let Some(patch) = patch {
-                patches.push(scoped_patch(path.as_deref(), patch));
+                patches.push(scoped_patch(path, patch));
             } else if old.is_some() || new.is_some() {
                 patches.push(scoped_patch(
-                    path.as_deref(),
+                    path,
                     &fragment_patch(old.unwrap_or_default(), new.unwrap_or_default()),
                 ));
             }
@@ -275,12 +289,11 @@ fn gather_edit_value(value: &Value, patches: &mut Vec<String>, paths: &mut Vec<S
     }
 }
 
-fn path_value(map: &serde_json::Map<String, Value>) -> Option<String> {
+fn path_value(map: &serde_json::Map<String, Value>) -> Option<&str> {
     ["path", "filePath", "file_path", "filename"]
         .iter()
         .find_map(|key| map.get(*key).and_then(Value::as_str))
         .filter(|path| !path.trim().is_empty())
-        .map(str::to_owned)
 }
 
 fn looks_like_patch(text: &str) -> bool {
@@ -291,32 +304,6 @@ fn looks_like_patch(text: &str) -> bool {
             (line.starts_with('+') && !line.starts_with("+++"))
                 || (line.starts_with('-') && !line.starts_with("---"))
         })
-}
-
-fn fragment_patch(old: &str, new: &str) -> String {
-    old.lines()
-        .map(|line| format!("-{line}\n"))
-        .chain(new.lines().map(|line| format!("+{line}\n")))
-        .collect()
-}
-
-pub(super) fn scoped_patch(path: Option<&str>, patch: &str) -> String {
-    let Some(path) = path.filter(|path| !path.trim().is_empty()) else {
-        return patch.to_owned();
-    };
-    // Inspect the preamble, not the changed text: either can contain `*** `.
-    let mut lines = patch
-        .lines()
-        .take_while(|line| !line.starts_with("@@"))
-        .peekable();
-    while let Some(line) = lines.next() {
-        if line.starts_with("*** ")
-            || (line.starts_with("--- ") && lines.peek().is_some_and(|l| l.starts_with("+++ ")))
-        {
-            return patch.to_owned();
-        }
-    }
-    format!("--- a/{path}\n+++ b/{path}\n{patch}")
 }
 
 fn merge_file(files: &mut Vec<TurnFile>, file: TurnFile) {
@@ -347,7 +334,6 @@ fn merge_count(left: Option<u64>, right: Option<u64>) -> Option<u64> {
 fn parse_patch(patch: &str, fallback: Option<&str>) -> Vec<TurnFile> {
     let mut files = Vec::new();
     let mut current: Option<TurnFile> = None;
-    let mut old_header: Option<String> = None;
     let mut hunk = false;
     let mut lines = patch.lines().peekable();
 
@@ -360,52 +346,27 @@ fn parse_patch(patch: &str, fallback: Option<&str>) -> Vec<TurnFile> {
             .or_else(|| line.strip_prefix("*** Add File: "))
             .or_else(|| line.strip_prefix("*** Delete File: "));
         if let Some(path) = marker {
-            flush(&mut files, &mut current);
-            current = Some(TurnFile {
-                // Native patch markers name the real path. Only unified diff
-                // headers use the synthetic a/ and b/ prefixes.
-                path: path.trim().to_owned(),
-                additions: Some(0),
-                deletions: Some(0),
-                patch: String::new(),
-            });
-            push_line(current.as_mut().unwrap(), line);
-            old_header = None;
+            // Only unified diff headers use the synthetic a/ and b/ prefixes.
+            if let Some(file) = current.replace(TurnFile::patched(path.trim())) {
+                merge_file(&mut files, file);
+            }
+            current.as_mut().unwrap().push_line(line);
             hunk = true;
             continue;
         }
-        if old_header.is_none() {
-            if let Some(path) = line.strip_prefix("--- ") {
-                if lines.peek().is_some_and(|next| next.starts_with("+++ ")) {
-                    flush(&mut files, &mut current);
-                    old_header = Some(clean_path(path));
-                    hunk = false;
-                    continue;
+        if let Some(old) = line.strip_prefix("--- ") {
+            if let Some(header) = lines.next_if(|line| line.starts_with("+++ ")) {
+                let old = clean_path(old);
+                let new = clean_path(&header[4..]);
+                let mut file = TurnFile::patched(if new.is_empty() { old } else { new });
+                if !old.is_empty() {
+                    file.patch.push_str("--- a/");
+                    file.push_line(old);
                 }
-            }
-        }
-        if old_header.is_some() {
-            if let Some(path) = line.strip_prefix("+++ ") {
-                let new_path = clean_path(path);
-                let old_path = old_header.take().unwrap_or_default();
-                let path = if new_path.is_empty() || new_path == "/dev/null" {
-                    old_path.clone()
-                } else {
-                    new_path
-                };
-                if current.as_ref().is_none_or(|file| file.path != path) {
-                    flush(&mut files, &mut current);
-                    current = Some(TurnFile {
-                        path,
-                        additions: Some(0),
-                        deletions: Some(0),
-                        patch: String::new(),
-                    });
+                file.push_line(header);
+                if let Some(previous) = current.replace(file) {
+                    merge_file(&mut files, previous);
                 }
-                if !old_path.is_empty() {
-                    push_line(current.as_mut().unwrap(), &format!("--- a/{old_path}"));
-                }
-                push_line(current.as_mut().unwrap(), line);
                 hunk = false;
                 continue;
             }
@@ -417,12 +378,7 @@ fn parse_patch(patch: &str, fallback: Option<&str>) -> Vec<TurnFile> {
             let Some(path) = fallback.filter(|path| !path.trim().is_empty()) else {
                 continue;
             };
-            current = Some(TurnFile {
-                path: path.to_owned(),
-                additions: Some(0),
-                deletions: Some(0),
-                patch: String::new(),
-            });
+            current = Some(TurnFile::patched(path));
         }
         let file = current.as_mut().unwrap();
         if line.starts_with("@@") {
@@ -435,14 +391,16 @@ fn parse_patch(patch: &str, fallback: Option<&str>) -> Vec<TurnFile> {
             }
         }
         if !line.starts_with("\\ No newline") {
-            push_line(file, line);
+            file.push_line(line);
         }
     }
-    flush(&mut files, &mut current);
+    if let Some(file) = current {
+        merge_file(&mut files, file);
+    }
     files
 }
 
-fn clean_path(path: &str) -> String {
+fn clean_path(path: &str) -> &str {
     let path = path.split('\t').next().unwrap_or(path).trim();
     let path = path.trim_matches('"');
     let path = path
@@ -450,22 +408,9 @@ fn clean_path(path: &str) -> String {
         .or_else(|| path.strip_prefix("b/"))
         .unwrap_or(path);
     if path == "/dev/null" {
-        String::new()
+        ""
     } else {
-        path.to_owned()
-    }
-}
-
-fn push_line(file: &mut TurnFile, line: &str) {
-    file.patch.push_str(line);
-    file.patch.push('\n');
-}
-
-fn flush(files: &mut Vec<TurnFile>, current: &mut Option<TurnFile>) {
-    if let Some(file) = current.take() {
-        if !file.path.trim().is_empty() {
-            merge_file(files, file);
-        }
+        path
     }
 }
 
@@ -526,8 +471,7 @@ fn check_from_value(value: &Value) -> Option<TurnCheck> {
     let name = ["name", "context", "title", "check_name"]
         .iter()
         .find_map(|key| value.get(*key).and_then(Value::as_str))
-        .filter(|name| !name.trim().is_empty())?
-        .to_owned();
+        .filter(|name| !name.trim().is_empty())?;
     let typename = value
         .get("__typename")
         .and_then(Value::as_str)
@@ -543,59 +487,43 @@ fn check_from_value(value: &Value) -> Option<TurnCheck> {
         .filter(|value| !value.trim().is_empty());
 
     let label = if typename == "StatusContext" || (state.is_some() && conclusion.is_none()) {
-        let state = state?;
-        if final_check_state(state) {
-            state
-        } else {
-            return None;
-        }
+        state.filter(|s| final_check_state(s))?
     } else {
-        let completed = status.is_empty()
-            || matches!(
-                status.to_ascii_lowercase().as_str(),
-                "completed"
-                    | "complete"
-                    | "finished"
-                    | "success"
-                    | "succeeded"
-                    | "failure"
-                    | "failed"
-                    | "error"
-                    | "cancelled"
-                    | "canceled"
-                    | "neutral"
-                    | "skipped"
-            );
-        if !completed {
+        let final_status = final_check_state(status);
+        if !status.is_empty()
+            && !final_status
+            && !["completed", "complete", "finished", "succeeded"]
+                .iter()
+                .any(|label| status.eq_ignore_ascii_case(label))
+        {
             return None;
         }
-        conclusion
-            .or(state)
-            .or_else(|| final_check_state(status).then_some(status))?
+        conclusion.or(state).or(final_status.then_some(status))?
     };
     let result = outcome(label, true);
     matches!(
         result,
         Outcome::Success | Outcome::Failure | Outcome::Interrupted | Outcome::Neutral
     )
-    .then_some(TurnCheck {
-        name,
+    .then(|| TurnCheck {
+        name: name.to_owned(),
         outcome: result,
     })
 }
 
 fn final_check_state(state: &str) -> bool {
-    matches!(
-        state.to_ascii_lowercase().as_str(),
-        "success"
-            | "failure"
-            | "failed"
-            | "error"
-            | "cancelled"
-            | "canceled"
-            | "neutral"
-            | "skipped"
-    )
+    [
+        "success",
+        "failure",
+        "failed",
+        "error",
+        "cancelled",
+        "canceled",
+        "neutral",
+        "skipped",
+    ]
+    .iter()
+    .any(|label| state.eq_ignore_ascii_case(label))
 }
 
 #[cfg(test)]

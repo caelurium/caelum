@@ -1,13 +1,48 @@
-use super::{markdown_parts, Entry, EntryKind};
+use super::{markdown::markdown_text, Entry, EntryKind};
+
+/// Byte ranges on the original text, including case-folded Unicode matches.
+pub fn search_ranges(text: &str, query: &str) -> Vec<std::ops::Range<usize>> {
+    search_pattern(query)
+        .map(|re| re.find_iter(text).map(|m| m.range()).collect())
+        .unwrap_or_default()
+}
+
+/// Compile a literal, case-insensitive query once for filtering and highlighting a list.
+pub fn search_pattern(query: &str) -> Option<regex::Regex> {
+    if query.trim().is_empty() {
+        return None;
+    }
+    regex::RegexBuilder::new(&regex::escape(query))
+        .case_insensitive(true)
+        .build()
+        .ok()
+}
 
 pub fn excerpt(value: &str) -> String {
-    let mut chars = value
-        .split_whitespace()
-        .flat_map(|word| word.chars().chain([' ']));
-    let mut snippet: String = chars.by_ref().take(180).collect();
-    snippet.truncate(snippet.trim_end().len());
-    if chars.any(|c| c != ' ') {
-        snippet.push('…');
+    snippet(value.chars(), value.len())
+}
+
+/// Bound work even when the first word or the list of action targets is huge.
+pub(super) fn snippet(chars: impl Iterator<Item = char>, bytes: usize) -> String {
+    let mut snippet = String::with_capacity(bytes.min(180));
+    let mut space = false;
+    let mut remaining = 180;
+    for ch in chars {
+        if ch.is_whitespace() {
+            space = !snippet.is_empty();
+            continue;
+        }
+        if remaining <= usize::from(space) {
+            snippet.push('…');
+            break;
+        }
+        if space {
+            snippet.push(' ');
+            remaining -= 1;
+            space = false;
+        }
+        snippet.push(ch);
+        remaining -= 1;
     }
     snippet
 }
@@ -34,11 +69,7 @@ pub(in crate::application) fn message_head(value: &str) -> std::borrow::Cow<'_, 
         Some((text, image)) if !image.contains(')') => text,
         _ => head,
     };
-    if head.contains(['<', '!']) {
-        markdown_parts(head, true).0.into()
-    } else {
-        head.into()
-    }
+    markdown_text(head, true)
 }
 
 /// A bounded, single-line preview of the latest visible exchange; tool output,

@@ -64,6 +64,46 @@ fn recorded_patch_headers_provide_paths_and_exact_counts() {
 }
 
 #[test]
+fn edit_fallback_preserves_nested_paths_but_does_not_promote_them_to_warnings() {
+    let edit = tool(
+        "e",
+        "edit",
+        json!({"options":{"files":[
+            {"path":"z.rs"}, {"file_path":"a.rs"}, {"path":"a.rs"}
+        ]}}),
+    );
+    assert!(written_paths(&edit).is_empty());
+    let files = turn_files(&[edit]);
+    assert_eq!(
+        files,
+        [
+            TurnFile::path_only("a.rs".into()),
+            TurnFile::path_only("z.rs".into())
+        ]
+    );
+}
+
+#[test]
+fn adjacent_headers_preserve_renames_creations_and_deletions() {
+    let patch = concat!(
+        "--- a/old.rs\tdate\n+++ b/new.rs\n@@\n-old\n+new\n",
+        "--- /dev/null\n+++ b/created.rs\n@@\n+created\n",
+        "--- a/deleted.rs\n+++ /dev/null\n@@\n-deleted\n"
+    );
+    let files = turn_files(&[tool("e", "apply_patch", json!({"patch": patch}))]);
+    assert_eq!(files.len(), 3);
+    assert_eq!(files[0].path, "new.rs");
+    assert_eq!(
+        files[0].patch,
+        "--- a/old.rs\n+++ b/new.rs\n@@\n-old\n+new\n"
+    );
+    assert_eq!(files[1].path, "created.rs");
+    assert_eq!(files[1].counts(), Some((1, 0)));
+    assert_eq!(files[2].path, "deleted.rs");
+    assert_eq!(files[2].counts(), Some((0, 1)));
+}
+
+#[test]
 fn commands_and_prose_never_become_files_or_check_results() {
     let mut run = tool("run", "bash", json!({"command": "cargo test"}));
     run.output = "test result: ok. All checks passed.".into();

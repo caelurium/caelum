@@ -1,6 +1,7 @@
 use serde_json::Value;
+use std::borrow::Cow;
 
-use super::{Entry, EntryKind};
+use super::{markdown::entry_body, tool::hide_shell_ids, Entry, EntryKind};
 
 pub fn is_web_fetch(name: &str) -> bool {
     [
@@ -93,31 +94,32 @@ pub fn command_action(entry: &Entry) -> Option<&'static str> {
     (!actions.is_empty()).then_some(label)
 }
 
-pub(super) fn input(entry: &Entry) -> Option<Value> {
+pub(super) fn literal_input(entry: &Entry) -> bool {
     // Don't interpret a numeric query or an MCP argument named "command"
     // as a different kind of invocation.
-    match entry.name.as_str() {
-        "commandExecution" | "mcpToolCall" => None,
-        "webSearch" | "imageView" => Some(Value::String(entry.input.clone())),
-        name if is_web_fetch(name) && is_http_url(entry.input.trim()) => {
-            Some(Value::String(entry.input.clone()))
-        }
-        _ => serde_json::from_str(&entry.input).ok(),
-    }
+    matches!(
+        entry.name.as_str(),
+        "commandExecution" | "mcpToolCall" | "webSearch" | "imageView"
+    ) || (is_web_fetch(&entry.name) && is_http_url(entry.input.trim()))
 }
 
 pub(super) fn preview_input(entry: &Entry) -> Option<Value> {
-    (entry.input.len() <= 8192).then(|| input(entry)).flatten()
+    if entry.input.len() > 8192 || matches!(entry.name.as_str(), "commandExecution" | "mcpToolCall")
+    {
+        None
+    } else if literal_input(entry) {
+        Some(Value::String(entry.input.clone()))
+    } else {
+        serde_json::from_str(&entry.input).ok()
+    }
 }
 
 fn mcp_target(entry: &Entry) -> String {
-    ["server", "tool"]
-        .iter()
-        .filter_map(|key| entry.metadata[*key].as_str())
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .collect::<Vec<_>>()
-        .join("/")
+    let field = |key: &str| entry.metadata[key].as_str().unwrap_or_default().trim();
+    match (field("server"), field("tool")) {
+        ("", name) | (name, "") => name.into(),
+        (server, tool) => format!("{server}/{tool}"),
+    }
 }
 
 fn action_targets(entry: &Entry, root: Option<&str>) -> String {
@@ -138,35 +140,66 @@ fn action_targets(entry: &Entry, root: Option<&str>) -> String {
                 None => relative_path(path, entry.metadata["cwd"].as_str()).or(Some(path)),
             }
         })
-        .collect::<Vec<_>>();
-    super::excerpt(&targets.join(", "))
+        .enumerate()
+        .flat_map(|(i, target)| {
+            let separator = if i == 0 { "" } else { ", " };
+            separator.chars().chain(target.chars())
+        });
+    super::excerpt::snippet(targets, 64)
 }
 
-pub(super) fn action_heading(entry: &Entry) -> (String, Option<String>) {
-    let command = (!entry.input.is_empty()).then(|| {
-        let inner = shell_body(&entry.input);
-        super::hide_shell_ids(inner.as_deref().unwrap_or(&entry.input))
+pub(super) fn heading(entry: &Entry, name: &str, summary: String) -> (String, Option<String>) {
+    if matches!(name, "Run" | "Code") {
+        return command_heading(name, summary);
+    }
+    let command = (entry.name == "commandExecution" && !entry.input.is_empty()).then(|| {
+        let inner = shell_body(&entry.input).unwrap_or(Cow::Borrowed(&entry.input));
+        match hide_shell_ids(&inner) {
+            Cow::Owned(clean) => clean,
+            Cow::Borrowed(_) => inner.into_owned(),
+        }
     });
-    (action_targets(entry, None), command)
+    (summary, command)
 }
 
-pub(super) fn summary(entry: &Entry, input: &Value, paths: &[String]) -> String {
+/// Keep the full text of clipped descriptions in the residual input. Commands
+/// have their own disclosure, and action targets are already bounded excerpts.
+pub(super) fn summary(
+    entry: &Entry,
+    name: &str,
+    input: &Value,
+    paths: &[String],
+) -> (String, bool) {
+    if entry.name == "commandExecution" && name != "Run" {
+        return (action_targets(entry, None), false);
+    }
+    let text = summary_text(entry, input, paths);
+    if !matches!(name, "Run" | "Code") {
+        if let Some((end, _)) = text.char_indices().nth(180) {
+            return (text[..end].to_owned(), true);
+        }
+    }
+    (text.into_owned(), false)
+}
+
+fn summary_text<'a>(entry: &Entry, input: &'a Value, paths: &[String]) -> Cow<'a, str> {
     if matches!(entry.kind(), EntryKind::Reasoning | EntryKind::Compaction) || entry.name == "plan"
     {
-        return super::entry_text(entry)
+        let body = entry_body(entry);
+        let heading = body
             .lines()
             .find(|l| !l.trim().is_empty())
             .unwrap_or_default()
             .trim_start_matches('#')
             .trim()
-            .trim_matches('*')
-            .into();
+            .trim_matches('*');
+        return Cow::Owned(heading.into());
     }
     if entry.name == "mcpToolCall" {
-        return mcp_target(entry);
+        return Cow::Owned(mcp_target(entry));
     }
     if is_web_fetch(&entry.name) {
-        return fetch_target(input).unwrap_or_default();
+        return Cow::Owned(fetch_target(input).unwrap_or_default());
     }
     invocation(&entry.name, input)
         .or_else(|| {
@@ -182,8 +215,8 @@ pub(super) fn summary(entry: &Entry, input: &Value, paths: &[String]) -> String 
             .find_map(|key| input[*key].as_str())
         })
         .or_else(|| input.as_str())
-        .map(str::to_owned)
-        .unwrap_or_else(|| paths.join(", "))
+        .map(Cow::Borrowed)
+        .unwrap_or_else(|| Cow::Owned(paths.join(", ")))
 }
 
 pub(super) fn details(entry: &Entry, name: &str, input: &Value) -> Vec<String> {
@@ -242,16 +275,16 @@ fn script_argument(command: &str) -> Option<&str> {
 
 /// Codex sends both shell-quoted command strings and joined argv. Only
 /// decode the outer script argument; quoting inside the script is meaningful.
-fn shell_body(command: &str) -> Option<String> {
+fn shell_body(command: &str) -> Option<Cow<'_, str>> {
     let body = script_argument(command)?;
     if body.starts_with(['\'', '"']) {
         let mut args = shell_words::split(body).ok()?;
         if args.len() != 1 {
             return None;
         }
-        return args.pop().filter(|s| !s.trim().is_empty());
+        return args.pop().filter(|s| !s.trim().is_empty()).map(Cow::Owned);
     }
-    Some(body.to_owned())
+    Some(Cow::Borrowed(body))
 }
 
 /// Failed calls can carry the model's diagnostic in the error, output or both.
@@ -268,17 +301,13 @@ pub(crate) fn tool_diagnostic(text: &str) -> bool {
 
 /// Keep the interpreter and its flags in the heading and the intact script
 /// for disclosure and copying. Bound the preview even for one very long word.
-pub(super) fn heading(name: &str, mut summary: String) -> (String, Option<String>) {
+fn command_heading(name: &str, mut summary: String) -> (String, Option<String>) {
     if name == "Run" {
         if let Some(inner) = shell_body(&summary) {
-            summary = inner;
+            summary = inner.into_owned();
         }
     }
-    let cutoff = summary.char_indices().nth(180).map(|(i, _)| i);
-    if !matches!(name, "Run" | "Code") || (cutoff.is_none() && !summary.contains(['\n', '\r'])) {
-        if let Some(end) = cutoff {
-            summary.truncate(end);
-        }
+    if summary.chars().nth(180).is_none() && !summary.contains(['\n', '\r']) {
         return (summary, None);
     }
     let start = summary.trim_start();
@@ -286,7 +315,7 @@ pub(super) fn heading(name: &str, mut summary: String) -> (String, Option<String
         .split(['\r', '\n'])
         .next()
         .unwrap_or_default();
-    let mut head = String::new();
+    let mut head = String::with_capacity(first.len() + " …".len());
     for word in first.split_whitespace() {
         if !head.is_empty() && word.starts_with(['\'', '"', '`']) {
             break;
@@ -299,7 +328,8 @@ pub(super) fn heading(name: &str, mut summary: String) -> (String, Option<String
             break;
         }
     }
-    (format!("{head} …"), Some(summary))
+    head.push_str(" …");
+    (head, Some(summary))
 }
 
 pub(super) fn executable(command: &str) -> Option<String> {
@@ -342,48 +372,74 @@ fn relative_path<'a>(path: &'a str, root: Option<&str>) -> Option<&'a str> {
 
 /// A compact tool target suitable for a conversation preview.
 pub(crate) fn tool_detail(name: &str, input: &Value, root: Option<&str>) -> Option<String> {
-    match name.to_ascii_lowercase().as_str() {
-        "bash" | "shell" | "exec_command" | "commandexecution" | "execute" => executable(
+    if is_command(name) || name.eq_ignore_ascii_case("execute") {
+        executable(
             input
                 .get("command")
                 .or_else(|| input.get("cmd"))?
                 .as_str()?,
-        ),
-        "websearch" => input["query"]
+        )
+    } else if name.eq_ignore_ascii_case("websearch") {
+        input["query"]
             .as_str()
             .or_else(|| input.as_str())
             .map(super::excerpt)
-            .filter(|s| !s.is_empty()),
-        name if is_web_fetch(name) => fetch_target(input),
-        "read" | "read_file" | "imageview" | "edit" | "write" | "grep" | "glob" | "filechange" => {
-            let input = input
-                .as_array()
-                .and_then(|changes| changes.first())
-                .unwrap_or(input);
-            let path = ["filePath", "file_path", "path"]
-                .iter()
-                .find_map(|p| input.get(p)?.as_str())
-                .or_else(|| input.as_str())?;
-            relative_path(path, root).map(str::to_owned)
-        }
-        _ => None,
+            .filter(|s| !s.is_empty())
+    } else if is_web_fetch(name) {
+        fetch_target(input)
+    } else if is_read(name)
+        || ["edit", "write", "grep", "glob", "filechange"]
+            .iter()
+            .any(|alias| name.eq_ignore_ascii_case(alias))
+    {
+        let input = input
+            .as_array()
+            .and_then(|changes| changes.first())
+            .unwrap_or(input);
+        let path = ["filePath", "file_path", "path"]
+            .iter()
+            .find_map(|p| input.get(p)?.as_str())
+            .or_else(|| input.as_str())?;
+        relative_path(path, root).map(str::to_owned)
+    } else {
+        None
     }
 }
 
+fn is_command(name: &str) -> bool {
+    ["bash", "shell", "exec_command", "commandexecution"]
+        .iter()
+        .any(|alias| name.eq_ignore_ascii_case(alias))
+}
+
+fn is_read(name: &str) -> bool {
+    ["read", "read_file", "imageview"]
+        .iter()
+        .any(|alias| name.eq_ignore_ascii_case(alias))
+}
+
 pub fn tool_action(name: &str, detail: Option<&str>) -> String {
-    let (verb, fallback) = match name.to_ascii_lowercase().as_str() {
-        "read" | "read_file" | "imageview" => ("Reading", "Reading a file"),
-        "edit" | "filechange" | "apply_patch" | "patch" => ("Editing", "Editing files"),
-        "write" => ("Writing", "Writing a file"),
-        "grep" | "glob" | "search" | "websearch" => ("Searching", "Searching"),
-        name if is_web_fetch(name) => ("Fetching", "Fetching a page"),
-        "bash" | "shell" | "exec_command" | "commandexecution" | "background shell" => {
-            ("Running", "Running a command")
-        }
-        "execute" => ("Running", "Running code"),
-        "mcptoolcall" => ("Calling", "Calling an MCP tool"),
-        "plan" => ("Planning", "Planning"),
-        _ => return format!("Using {}", super::excerpt(name)),
+    let is = |aliases: &[&str]| aliases.iter().any(|alias| name.eq_ignore_ascii_case(alias));
+    let (verb, fallback) = if is_read(name) {
+        ("Reading", "Reading a file")
+    } else if is(&["edit", "filechange", "apply_patch", "patch"]) {
+        ("Editing", "Editing files")
+    } else if name.eq_ignore_ascii_case("write") {
+        ("Writing", "Writing a file")
+    } else if is(&["grep", "glob", "search", "websearch"]) {
+        ("Searching", "Searching")
+    } else if is_command(name) || name.eq_ignore_ascii_case("background shell") {
+        ("Running", "Running a command")
+    } else if name.eq_ignore_ascii_case("execute") {
+        ("Running", "Running code")
+    } else if name.eq_ignore_ascii_case("mcptoolcall") {
+        ("Calling", "Calling an MCP tool")
+    } else if name.eq_ignore_ascii_case("plan") {
+        ("Planning", "Planning")
+    } else if is_web_fetch(name) {
+        ("Fetching", "Fetching a page")
+    } else {
+        return format!("Using {}", super::excerpt(name));
     };
     detail.map_or_else(|| fallback.into(), |detail| format!("{verb} {detail}"))
 }
@@ -420,10 +476,12 @@ pub fn running_step(entry: &Entry, root: &str) -> String {
             if label == "Run" && command.len() > 1024 {
                 return tool_action(&entry.name, executable(command).as_deref());
             }
-            let command = super::hide_shell_ids(
-                &command[..command.floor_char_boundary(command.len().min(1024))],
+            let command =
+                hide_shell_ids(&command[..command.floor_char_boundary(command.len().min(1024))]);
+            return tool_action(
+                &entry.name,
+                Some(&command_heading(label, command.into_owned()).0),
             );
-            return tool_action(&entry.name, Some(&heading(label, command).0));
         }
     }
     entry_action(entry, input.as_ref(), root)

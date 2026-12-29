@@ -6,7 +6,7 @@ use caelum_core::application::{
 };
 use rune::{El, col, el, row, text};
 use rune_kit::Kit;
-use std::ops::Range;
+use std::{fmt::Write, ops::Range};
 
 pub(crate) enum Step {
     Thought,
@@ -90,17 +90,22 @@ impl Counts {
     }
 
     fn label(self) -> String {
-        [
+        let mut label = String::new();
+        for (n, one, many) in [
             (self.thoughts, "thought", "thoughts"),
             (self.reads, "read", "reads"),
             (self.fetches, "fetch", "fetches"),
             (self.tools, "tool call", "tool calls"),
-        ]
-        .into_iter()
-        .filter(|(n, ..)| *n > 0)
-        .map(|(n, one, many)| format!("{n} {}", if n == 1 { one } else { many }))
-        .collect::<Vec<_>>()
-        .join(" · ")
+        ] {
+            if n == 0 {
+                continue;
+            }
+            if !label.is_empty() {
+                label.push_str(" · ");
+            }
+            write!(label, "{n} {}", if n == 1 { one } else { many }).unwrap();
+        }
+        label
     }
 }
 
@@ -137,9 +142,12 @@ impl Disclosure {
         let failed =
             (!open && self.counts.failed > 0).then(|| format!("{} failed", self.counts.failed));
         let action = if open { "Hide" } else { "Show" };
-        let help = format!("{action} {} steps", self.counts.len());
+        let mut description = String::new();
+        if let Some(failed) = &failed {
+            write!(description, "{failed} · ").unwrap();
+        }
         let active = running.is_some();
-        let (status, description) = if let Some(running) = running {
+        let status = if let Some(running) = running {
             let time = running.started_at.map(|start| {
                 let ms = presentation::now().saturating_sub(start);
                 if ms < 60_000 {
@@ -148,10 +156,11 @@ impl Disclosure {
                     presentation::duration(ms)
                 }
             });
-            let mut description = running.label.clone();
+            description.push_str(&running.label);
             if let Some(time) = &time {
-                description.push_str(&format!(" · {time}"));
+                write!(description, " · {time}").unwrap();
             }
+            description.push_str(" · ");
             let status = row()
                 .center_y()
                 .justify_end()
@@ -167,20 +176,15 @@ impl Disclosure {
                         .help_when_truncated(&running.label),
                 )
                 .children(time.map(|value| ui::metadata(value, k).key("running-time")));
-            (Some(status), format!("{description} · {help}"))
+            Some(status)
         } else if let Some(ms) = self.duration_ms {
             let time = presentation::duration(ms);
-            (
-                Some(ui::metadata(&time, k)),
-                format!("Worked for {time} · {help}"),
-            )
+            write!(description, "Worked for {time} · ").unwrap();
+            Some(ui::metadata(time, k))
         } else {
-            (None, help)
+            None
         };
-        let description = match &failed {
-            Some(failed) => format!("{failed} · {description}"),
-            None => description,
-        };
+        write!(description, "{action} {} steps", self.counts.len()).unwrap();
         let counts = text(&label)
             .font(k.ty.small_medium)
             .color(k.c.text_muted)

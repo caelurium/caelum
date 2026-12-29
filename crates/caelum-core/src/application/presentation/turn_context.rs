@@ -1,6 +1,5 @@
 //! Turning-point helpers shared by transcript rendering and turn-scoped actions.
-use super::Entry;
-use super::EntryKind;
+use super::{Entry, EntryKind};
 
 /// The recorded completion time of a finished entry, never a synthesized one.
 pub fn completed_at(entry: &Entry) -> Option<u64> {
@@ -8,21 +7,6 @@ pub fn completed_at(entry: &Entry) -> Option<u64> {
         .as_u64()
         .or_else(|| entry.metadata["outputEndedAt"].as_u64())
         .filter(|at| *at > 0)
-}
-
-/// A quiet, honest age for a recorded timestamp.
-pub fn relative(at: u64, now: u64) -> String {
-    let elapsed = now.saturating_sub(at);
-    let minutes = elapsed / 60_000;
-    match minutes {
-        0 => "now".into(),
-        1..=59 => format!("{minutes}m ago"),
-        60..=1_439 => format!("{}h ago", minutes / 60),
-        1_440..=10_079 => format!("{}d ago", minutes / 1_440),
-        10_080..=43_199 => format!("{}w ago", minutes / 10_080),
-        43_200..=525_599 => format!("{}mo ago", minutes / 43_200),
-        _ => format!("{}y ago", minutes / 525_600),
-    }
 }
 
 /// The original user prompt for the turn containing `position`.

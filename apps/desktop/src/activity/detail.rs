@@ -1,5 +1,5 @@
 use crate::{Workspace, copy_feedback, theme, ui};
-use caelum_core::application::presentation::{Fetch, Outcome, Tool};
+use caelum_core::application::presentation::{Fetch, Outcome, ToolCall, ToolResult, duration};
 use rune::{El, Icon, col, text};
 use rune_kit::{Kit, Markdown, ScrollBar, glyphs};
 
@@ -85,36 +85,38 @@ pub(crate) fn fetch_markdown(k: &Kit, value: &str) -> El {
         .render(&style)
 }
 
-pub(super) fn status(mut header: El, tool: &Tool, k: &Kit) -> El {
-    let label = match tool.outcome {
-        Outcome::Failure => tool.failed_exit.map_or_else(
-            || "Failed".to_owned(),
-            |exit| format!("Failed · exit {exit}"),
-        ),
-        Outcome::Interrupted => "Interrupted".to_owned(),
-        Outcome::Running => "Running".to_owned(),
-        Outcome::Success => "Succeeded".to_owned(),
-        _ => String::new(),
+pub(super) fn status(mut header: El, result: &ToolResult<'_>, k: &Kit) -> El {
+    let exit_label;
+    let label = match (result.outcome, result.failed_exit) {
+        (Outcome::Failure, Some(exit)) => {
+            exit_label = format!("Failed · exit {exit}");
+            exit_label.as_str()
+        }
+        (Outcome::Failure, None) => "Failed",
+        (Outcome::Interrupted, _) => "Interrupted",
+        (Outcome::Running, _) => "Running",
+        (Outcome::Success, _) => "Succeeded",
+        _ => "",
     };
-    header = header.description(&label);
-    if matches!(tool.outcome, Outcome::Failure | Outcome::Interrupted) {
-        let ink = if tool.outcome == Outcome::Failure {
+    header = header.description(label);
+    if matches!(result.outcome, Outcome::Failure | Outcome::Interrupted) {
+        let ink = if result.outcome == Outcome::Failure {
             k.c.danger.fg
         } else {
             k.c.warning.fg
         };
         header = header.child(text(label).font(k.ty.small_medium).color(ink));
     }
-    if !tool.timing.is_empty() {
-        header = header.child(ui::metadata(&tool.timing, k));
+    if let Some(ms) = result.elapsed_ms {
+        header = header.child(ui::metadata(duration(ms), k));
     }
-    if tool.outcome == Outcome::Success {
+    if result.outcome == Outcome::Success {
         header = header.child(ui::status_dot(k.c.success.fg).key("status-success"));
     } else if !matches!(
-        tool.outcome,
+        result.outcome,
         Outcome::Running | Outcome::Failure | Outcome::Interrupted
     ) {
-        header = header.child(ui::outcome(tool.outcome, k));
+        header = header.child(ui::outcome(result.outcome, k));
     }
     header
 }
@@ -128,7 +130,7 @@ pub(super) enum Part {
 }
 
 impl Part {
-    pub(super) fn body(self, k: &Kit, tool: &Tool, displayed: &str) -> El {
+    pub(super) fn body(self, k: &Kit, tool: &ToolCall, displayed: &str) -> El {
         if self == Self::Output && tool.fetch.as_ref().is_some_and(|f| f.markdown) {
             return fetch_markdown(k, displayed);
         }
@@ -141,17 +143,17 @@ impl Part {
             .selectable(true)
     }
 
-    pub(super) fn name(self, tool: &Tool) -> &'static str {
+    pub(super) fn labels(self, tool: &ToolCall) -> (&'static str, &'static str, &'static str) {
         match self {
-            Self::Command if tool.name == "Code" => "Code",
-            Self::Command => "Command",
-            Self::Arguments => "Arguments",
-            Self::Error => "Error",
-            Self::Output => "Output",
+            Self::Command if tool.name == "Code" => ("Code", "Copy code", "Tool code"),
+            Self::Command => ("Command", "Copy command", "Tool command"),
+            Self::Arguments => ("Arguments", "Copy arguments", "Tool arguments"),
+            Self::Error => ("Error", "Copy error", "Tool error"),
+            Self::Output => ("Output", "Copy output", "Tool output"),
         }
     }
 
-    fn language(self, tool: &Tool) -> Option<&str> {
+    fn language(self, tool: &ToolCall) -> Option<&str> {
         match self {
             Self::Error => None,
             Self::Command if tool.name == "Code" => Some("js"),
@@ -164,14 +166,14 @@ impl Part {
         }
     }
 
-    pub(super) fn value(self, tool: &Tool) -> &str {
+    pub(super) fn value<'a>(self, tool: &'a ToolCall, result: &'a ToolResult<'_>) -> &'a str {
         match self {
             Self::Command => tool.command.as_deref().unwrap_or_default(),
-            Self::Arguments if tool.name == "MCP" && tool.input != "{}" => &tool.input,
+            Self::Arguments if tool.arguments != "{}" => &tool.arguments,
             Self::Arguments => "",
-            Self::Error => &tool.error,
-            Self::Output if tool.output == tool.error => "",
-            Self::Output => &tool.output,
+            Self::Error => &result.error,
+            Self::Output if result.output == result.error => "",
+            Self::Output => &result.output,
         }
     }
 }

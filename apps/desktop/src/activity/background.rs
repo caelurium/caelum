@@ -7,6 +7,7 @@ use caelum_core::opencode::BackgroundTask;
 use chrono::{DateTime, Local};
 use rune::{El, col, row, text};
 use rune_kit::Kit;
+use std::fmt::Write;
 
 fn clock(ms: u64) -> Option<String> {
     let time = DateTime::from_timestamp_millis(ms.try_into().ok()?)?.with_timezone(&Local);
@@ -19,26 +20,25 @@ fn clock(ms: u64) -> Option<String> {
 }
 
 fn timing(task: &BackgroundTask) -> String {
-    let mut parts = Vec::new();
-    if task.running {
-        parts.push("Running".into());
+    let mut label = if task.running {
+        "Running".into()
     } else if let Some(next) = task.next.and_then(clock) {
-        parts.push(format!("Next {next}"));
+        format!("Next {next}")
     } else {
-        parts.push("Scheduled".into());
-    }
+        "Scheduled".into()
+    };
     if let Some(last) = task.last.and_then(clock) {
         let outcome = match task.outcome.as_deref() {
             Some("failed") => "Failed",
             Some("skipped") => "Skipped",
             _ => "Last run",
         };
-        parts.push(format!("{outcome} {last}"));
+        write!(label, " · {outcome} {last}").unwrap();
     }
     if let Some(end) = task.expires.and_then(clock) {
-        parts.push(format!("Until {end}"));
+        write!(label, " · Until {end}").unwrap();
     }
-    parts.join(" · ")
+    label
 }
 
 pub(crate) fn background(live: &Live, index: usize, k: &Kit) -> Option<El> {

@@ -58,12 +58,14 @@ pub fn activity(session: &Session, needs_input: bool) -> Option<Activity> {
                         ("commandExecution" | "mcpToolCall" | "imageView" | "webSearch", _)
                         | (_, "Fetch") => {
                             let input = tool_hint::preview_input(entry);
-                            let action = tool_hint::entry_action(
+                            let mut action = tool_hint::entry_action(
                                 entry,
                                 input.as_ref(),
                                 &session.scope.project,
                             );
-                            format!("{}…", action.trim_end_matches('…'))
+                            action.truncate(action.trim_end_matches('…').len());
+                            action.push('…');
+                            action
                         }
                         (_, "Run") => "Running a command…".into(),
                         (_, "Code") => "Running code…".into(),
