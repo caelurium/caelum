@@ -106,6 +106,14 @@ impl FakeBackend {
     fn poll_count(&self) -> usize {
         self.poll_sinces.lock().unwrap().len()
     }
+
+    fn wait_for_repoll(&self) {
+        // Starting the following poll means the engine has handled the last reply.
+        let polls = self.poll_count();
+        wait_until("repeated event poll", Duration::from_secs(2), || {
+            self.poll_count() >= polls + 2
+        });
+    }
 }
 
 impl Backend for FakeBackend {
@@ -507,7 +515,7 @@ fn event_baseline_skips_history_and_repeated_events_run_once() {
     let runs = wait_terminal(&service, project, 1);
     assert_eq!(runs[0].detail, "Automation finished.");
 
-    std::thread::sleep(Duration::from_millis(100));
+    backend.wait_for_repoll();
     assert_eq!(service.runs(project).len(), 1);
 }
 
@@ -529,7 +537,7 @@ fn event_cursor_survives_reopen_without_replaying_handled_events() {
     });
 
     let service = open(&directory, &backend, enabled_config());
-    std::thread::sleep(Duration::from_millis(100));
+    backend.wait_for_repoll();
     assert_eq!(service.runs(project).len(), 1);
 
     backend.add_event("second", now_ms() + 5_000);

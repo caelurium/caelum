@@ -261,9 +261,11 @@ fn completed_work_collapses_and_toggles_in_both_directions() {
 }
 
 #[test]
-fn hovering_the_whole_disclosure_highlights_only_its_own_controls() {
+fn expanded_work_highlights_only_its_own_controls_and_keeps_the_disclosure_on_collapse() {
     let mut rt = design_runtime("work-fold-expanded", (1280., 1000.));
     let group = fold_button(&rt);
+    assert_eq!(group.expanded, Some(true));
+    assert!(rt.find("tool-0-opencode-tool-run").is_some());
     let counts = |rt: &Runtime<Workspace>| {
         rt.elements()
             .into_iter()
@@ -296,6 +298,10 @@ fn hovering_the_whole_disclosure_highlights_only_its_own_controls() {
     advance(&mut rt, 0.3);
     assert!(fold_button(&rt).focus_visible);
     assert_eq!(counts(&rt), highlighted);
+    let key = group.key.unwrap();
+    click(&mut rt, &key);
+    assert_eq!(element(&rt, &key).expanded, Some(false));
+    assert!(rt.find("tool-0-opencode-tool-run").is_none());
 }
 
 #[test]
@@ -322,18 +328,6 @@ fn opening_a_step_keeps_the_disclosure_and_collapsing_it_hides_details() {
             .expanded
             .contains(&(0, "opencode-tool-read".into()))
     );
-}
-
-#[test]
-fn pre_expanded_work_can_collapse_without_losing_its_disclosure() {
-    let mut rt = design_runtime("work-fold-expanded", (1280.0, 1000.0));
-    let key = fold_button(&rt).key.unwrap();
-    assert_eq!(element(&rt, &key).expanded, Some(true));
-    assert!(rt.find("tool-0-opencode-tool-run").is_some());
-
-    click(&mut rt, &key);
-    assert_eq!(element(&rt, &key).expanded, Some(false));
-    assert!(rt.find("tool-0-opencode-tool-run").is_none());
 }
 
 #[test]

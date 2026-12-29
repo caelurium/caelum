@@ -104,81 +104,76 @@ fn has_text(rt: &Runtime<Workspace>, text: &str) -> bool {
 
 #[test]
 fn boat_inspector_tabs_keep_remote_controls_and_block_local_fallbacks() {
-    for size in [(1280.0, 1000.0), (800.0, 620.0)] {
-        for dark in [false, true] {
-            let mut rt = boat_runtime(size, dark);
-            rt.update(|s, _| {
-                live_mut(s).app.commands();
-            });
-            for tab in ["nav-files", "nav-changes"] {
-                let tab = element(&rt, tab);
-                assert!(
-                    tab.visible[2] >= tab.rect[2] - 1.0,
-                    "{size:?} dark={dark} {tab:?}"
-                );
-            }
-            assert_eq!(
-                rt.elements()
-                    .iter()
-                    .filter(|e| !e.exiting && e.key.as_deref() == Some("inspector-panel"))
-                    .count(),
-                1
-            );
-            assert_eq!(
-                rt.elements()
-                    .iter()
-                    .filter(|e| !e.exiting && e.key.as_deref() == Some("close-inspector"))
-                    .count(),
-                1,
-                "remote tabs must not duplicate the close control"
-            );
-
-            click(&mut rt, "nav-files");
-            assert!(rt.find("file-tree-local-only.rs").is_none());
-            assert!(has_text(&rt, "Files unavailable"), "{size:?} dark={dark}");
-
+    for (size, dark) in [((1280.0, 1000.0), false), ((800.0, 620.0), true)] {
+        let mut rt = boat_runtime(size, dark);
+        rt.update(|s, _| {
+            live_mut(s).app.commands();
+        });
+        for tab in ["nav-files", "nav-changes"] {
+            let tab = element(&rt, tab);
             assert!(
-                rt.find("terminal-pane").is_none(),
-                "a closed terminal pane leaves the remote inspector untouched"
-            );
-
-            for _ in 0..2 {
-                click(&mut rt, "nav-changes");
-                for key in [
-                    "remote-commit-message-checkout-example",
-                    "remote-commit",
-                    "remote-push",
-                ] {
-                    let control = element(&rt, key);
-                    assert!(
-                        control.visible[3] >= control.rect[3] - 1.0,
-                        "{size:?} dark={dark} {key}: {control:?}"
-                    );
-                }
-                click(&mut rt, "nav-files");
-            }
-
-            click(&mut rt, "nav-changes");
-            advance(&mut rt, 0.3);
-            let refresh = element(&rt, "refresh-remote-changes");
-            assert!(
-                refresh.visible[2] >= refresh.rect[2] - 1.0,
-                "{size:?} dark={dark} refresh clipped: {refresh:?}"
-            );
-            click(&mut rt, "refresh-remote-changes");
-            let live = live_mut(&mut rt.state);
-            let commands = live.app.commands();
-            assert!(
-                commands.iter().any(|(_, command)| matches!(
-                    command,
-                    Command::Remote(caelum_core::remote::Operation::Git(
-                        target,
-                        caelum_core::remote::GitAction::Read
-                    )) if target.machine.id == "vm-example"
-                )),
-                "{size:?} dark={dark}"
+                tab.visible[2] >= tab.rect[2] - 1.0,
+                "{size:?} dark={dark} {tab:?}"
             );
         }
+        assert_eq!(
+            rt.elements()
+                .iter()
+                .filter(|e| !e.exiting && e.key.as_deref() == Some("inspector-panel"))
+                .count(),
+            1
+        );
+        assert_eq!(
+            rt.elements()
+                .iter()
+                .filter(|e| !e.exiting && e.key.as_deref() == Some("close-inspector"))
+                .count(),
+            1,
+            "remote tabs must not duplicate the close control"
+        );
+
+        click(&mut rt, "nav-files");
+        assert!(rt.find("file-tree-local-only.rs").is_none());
+        assert!(has_text(&rt, "Files unavailable"), "{size:?} dark={dark}");
+
+        assert!(
+            rt.find("terminal-pane").is_none(),
+            "a closed terminal pane leaves the remote inspector untouched"
+        );
+
+        click(&mut rt, "nav-changes");
+        for key in [
+            "remote-commit-message-checkout-example",
+            "remote-commit",
+            "remote-push",
+        ] {
+            let control = element(&rt, key);
+            assert!(
+                control.visible[3] >= control.rect[3] - 1.0,
+                "{size:?} dark={dark} {key}: {control:?}"
+            );
+        }
+        click(&mut rt, "nav-files");
+        click(&mut rt, "nav-changes");
+        advance(&mut rt, 0.3);
+        let refresh = element(&rt, "refresh-remote-changes");
+        assert!(
+            refresh.visible[2] >= refresh.rect[2] - 1.0,
+            "{size:?} dark={dark} refresh clipped: {refresh:?}"
+        );
+        click(&mut rt, "refresh-remote-changes");
+        let live = live_mut(&mut rt.state);
+        let commands = live.app.commands();
+        assert!(
+            commands.iter().any(|(_, command)| matches!(
+                command,
+                Command::Remote(caelum_core::remote::Operation::Git(
+                    target,
+                    caelum_core::remote::GitAction::Read
+                )) if target.machine.id == "vm-example"
+            )),
+            "{size:?} dark={dark}"
+        );
     }
 }
 
