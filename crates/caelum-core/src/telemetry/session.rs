@@ -40,21 +40,20 @@ fn read(db: &Connection, key: &SessionKey) -> rusqlite::Result<SessionSpend> {
     let (provider, id) = session_identity(&key.scope, &key.id);
     // A turn without a usage report or visible text has no basis for a price, even
     // if the fallback text estimator stored a zero for a model with known rates.
-    db.query_row(
+    db.prepare_cached(
         "SELECT count(*), count(cost) FILTER (WHERE unpriced_steps = 0),
                 count(cost) FILTER (WHERE NOT reported_cost), sum(cost)
          FROM (SELECT reported_cost, unpriced_steps,
                  CASE WHEN estimated_tokens AND input_tokens = 0 AND output_tokens = 0
                       THEN NULL ELSE estimated_cost_usd END AS cost
                FROM turns WHERE project_path = ?1 AND provider = ?2 AND session_id = ?3)",
-        (&key.scope.project, provider.name(), id),
-        |r| {
-            Ok(SessionSpend {
-                turns: r.get(0)?,
-                priced: r.get(1)?,
-                estimated: r.get(2)?,
-                usd: r.get(3)?,
-            })
-        },
-    )
+    )?
+    .query_row((&key.scope.project, provider.name(), id), |r| {
+        Ok(SessionSpend {
+            turns: r.get(0)?,
+            priced: r.get(1)?,
+            estimated: r.get(2)?,
+            usd: r.get(3)?,
+        })
+    })
 }

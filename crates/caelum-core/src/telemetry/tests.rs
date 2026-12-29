@@ -613,6 +613,25 @@ fn store_persists_deduplicates_filters_and_merges_opencode_history() {
         .unwrap();
     assert_eq!(local_non_oc.prompts, 1);
     assert_eq!(local_non_oc.duration_ms, 5000);
+    assert_eq!(local_non_oc.range.from, day1 as f64);
+    assert_eq!(local_non_oc.range.to, day1 as f64);
+    let oc_only = store
+        .read(
+            &OpenCodeStatsFilter {
+                project: Some("/repo".into()),
+                checkouts: vec!["/repo/caelum".into()],
+                provider: Some(StatsProvider::OpenCode),
+                ..Default::default()
+            },
+            true,
+            Arc::default(),
+        )
+        .unwrap();
+    assert_eq!(
+        (oc_only.prompts, oc_only.sessions, oc_only.duration_ms),
+        (0, 0, 2000)
+    );
+    assert_eq!((oc_only.range.from, oc_only.range.to), (0., 0.));
     let server = OpenCodeStats {
         prompts: 10,
         unpriced: 2,

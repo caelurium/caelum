@@ -1,9 +1,9 @@
-use crate::ui::Button;
 use crate::{
     Workspace, copy_feedback,
     live::{live, live_mut},
     panels::Content,
-    quiet_button, ui,
+    quiet_button,
+    ui::{self, Button},
 };
 use caelum_core::application::{Attachment, Task, presentation::Media};
 use rune::{Cursor, El, Image, ImageCache, SurfaceFit, Waker, col, row};
@@ -12,9 +12,9 @@ use std::{
     cell::{Cell, RefCell},
     collections::{HashMap, hash_map::DefaultHasher},
     hash::{Hash, Hasher},
-    rc::Rc,
+    rc::{Rc, Weak},
     sync::{
-        Arc, Mutex,
+        Arc, OnceLock,
         atomic::{AtomicBool, Ordering},
     },
 };
@@ -27,7 +27,34 @@ pub(crate) const WARM_BYTES: usize = 12 * 1024 * 1024;
 const MAX_HASH_CACHE: usize = 64;
 pub(crate) const THUMBNAIL_WIDTH: f32 = 420.;
 
-type Decoded = HashMap<blake3::Hash, (u64, Option<Result<Image, String>>)>;
+type Decoded = HashMap<blake3::Hash, Cached>;
+
+#[derive(Default)]
+struct Cached {
+    used: u64,
+    // Each load owns its own slot. A late worker can't overwrite a newer
+    // request for the same image after eviction.
+    result: Arc<OnceLock<Result<Image, String>>>,
+    // Only mounted thumbnail callbacks keep the encoded snapshot alive.
+    snapshot: Weak<String>,
+}
+
+impl Cached {
+    fn bytes(&self) -> usize {
+        match self.result.get() {
+            Some(Ok(image)) => image.decoded_bytes(),
+            _ => 0,
+        }
+    }
+
+    fn snapshot(&mut self, data: &str) -> Rc<String> {
+        self.snapshot.upgrade().unwrap_or_else(|| {
+            let source = Rc::new(data.to_owned());
+            self.snapshot = Rc::downgrade(&source);
+            source
+        })
+    }
+}
 
 fn sample_signature(bytes: &[u8]) -> u64 {
     let mut hasher = DefaultHasher::new();
@@ -44,34 +71,41 @@ fn sample_signature(bytes: &[u8]) -> u64 {
     hasher.finish()
 }
 
-fn decoded_bytes(entry: &Option<Result<Image, String>>) -> usize {
-    entry
-        .as_ref()
-        .and_then(|res| res.as_ref().ok())
-        .map_or(0, Image::decoded_bytes)
-}
-
-fn trim_decoded(decoded: &mut Decoded, commit: u64, budget: usize) {
-    let mut bytes: usize = decoded.values().map(|(_, res)| decoded_bytes(res)).sum();
-    while bytes > budget {
-        let Some(id) = decoded
-            .iter()
-            .filter(|(_, (used, res))| commit.saturating_sub(*used) > 1 && decoded_bytes(res) > 0)
-            .min_by_key(|(_, (used, _))| *used)
-            .map(|(id, _)| *id)
-        else {
+fn trim_decoded(decoded: &mut Decoded, budget: usize, keep_recent: Option<u64>) {
+    // Mips can materialize after decode, so measure the live buffers on each trim.
+    let mut bytes: usize = decoded.values().map(Cached::bytes).sum();
+    // On insertion make room for one new entry. Between views only reclaim
+    // old pixel buffers, leaving pending requests and recent images alone.
+    let fits = |bytes, len| match keep_recent {
+        Some(_) => bytes <= budget,
+        None => bytes < budget && len < MAX_DECODED_ENTRIES,
+    };
+    if fits(bytes, decoded.len()) {
+        return;
+    }
+    let mut oldest: Vec<_> = decoded
+        .iter()
+        .filter(|(_, entry)| keep_recent.is_none_or(|now| now.saturating_sub(entry.used) > 1))
+        .map(|(&id, entry)| (entry.used, id))
+        .collect();
+    oldest.sort_unstable_by_key(|&(used, _)| used);
+    for (_, id) in oldest {
+        if fits(bytes, decoded.len()) {
             break;
-        };
-        if let Some((_, old)) = decoded.remove(&id) {
-            bytes = bytes.saturating_sub(decoded_bytes(&old));
         }
+        let cost = decoded[&id].bytes();
+        if keep_recent.is_some() && cost == 0 {
+            continue;
+        }
+        decoded.remove(&id);
+        bytes = bytes.saturating_sub(cost);
     }
 }
 
 pub struct State {
     cache: Arc<ImageCache>,
     thumbnails: RefCell<HashMap<(&'static str, bool), Image>>,
-    decoded: Arc<Mutex<Decoded>>,
+    decoded: RefCell<Decoded>,
     hashes: RefCell<HashMap<(usize, usize, u64), blake3::Hash>>,
     changed: Arc<AtomicBool>,
     wake: Waker,
@@ -111,13 +145,13 @@ impl Default for State {
 impl State {
     pub fn new(wake: Waker) -> Self {
         let changed = Arc::new(AtomicBool::new(false));
-        let decoded = changed.clone();
-        let redraw = wake.clone();
+        let flag = changed.clone();
+        let wake: Waker = Arc::new(move || {
+            flag.store(true, Ordering::Release);
+            wake();
+        });
         Self {
-            cache: Arc::new(ImageCache::new(Arc::new(move || {
-                decoded.store(true, Ordering::Release);
-                redraw();
-            }))),
+            cache: Arc::new(ImageCache::new(wake.clone())),
             thumbnails: Default::default(),
             decoded: Default::default(),
             hashes: Default::default(),
@@ -129,7 +163,7 @@ impl State {
         self.changed.swap(false, Ordering::AcqRel)
     }
     pub(crate) fn trim(&self, commit: u64) {
-        trim_decoded(&mut self.decoded.lock().unwrap(), commit, WARM_BYTES);
+        trim_decoded(&mut self.decoded.borrow_mut(), WARM_BYTES, Some(commit));
     }
     pub(crate) fn home_background(&self, id: &str, dark: bool) -> Image {
         self.cache.load(crate::home::backgrounds::bytes(id, dark))
@@ -153,14 +187,22 @@ impl State {
             })
             .clone()
     }
-    fn hash_data(&self, data: &str) -> blake3::Hash {
+    fn hash_data(&self, data: &str, thumbnail: bool) -> blake3::Hash {
         let bytes = data.as_bytes();
         let key = (
             bytes.as_ptr() as usize,
             bytes.len(),
             sample_signature(bytes),
         );
-        if let Some(&id) = self.hashes.borrow().get(&key) {
+        // A reused allocation can match all three samples. Only reuse a
+        // thumbnail key if the mounted callback still owns the exact bytes.
+        if let Some(&id) = self.hashes.borrow().get(&key)
+            && let Some(entry) = self.decoded.borrow().get(&id)
+            && entry
+                .snapshot
+                .upgrade()
+                .map_or(!thumbnail, |s| s.as_str() == data)
+        {
             return id;
         }
         let id = blake3::hash(bytes);
@@ -171,11 +213,38 @@ impl State {
         hashes.insert(key, id);
         id
     }
+
     fn image(&self, data: &str, fixture: bool) -> Result<Option<Image>, String> {
-        self.cached(self.hash_data(data), data, fixture, |cache, data| {
-            Attachment::image_bytes(data)
-                .ok_or_else(|| "Unsupported image".into())
-                .map(|(mime, bytes)| cache.load_mime(bytes, &mime, 900.0, 2.0))
+        self.load_data(self.hash_data(data, false), data, fixture)
+    }
+
+    fn thumbnail(&self, data: &str, fixture: bool) -> Result<Option<(Image, Rc<String>)>, String> {
+        let id = self.hash_data(data, true);
+        let Some(image) = self.load_data(id, data, fixture)? else {
+            return Ok(None);
+        };
+        let mut decoded = self.decoded.borrow_mut();
+        Ok(decoded
+            .get_mut(&id)
+            .map(|entry| (image, entry.snapshot(data))))
+    }
+
+    fn load_data(
+        &self,
+        id: blake3::Hash,
+        data: &str,
+        fixture: bool,
+    ) -> Result<Option<Image>, String> {
+        self.cached(id, data, fixture, move |cache, data| {
+            let (mime, bytes) = Attachment::image_bytes(data).ok_or("Unsupported image")?;
+            // Reuse the data URL digest instead of hashing the entire raster again.
+            // SVGs still need Rune's size-aware MIME handling.
+            Ok(match mime.as_str() {
+                "image/png" | "image/jpeg" | "image/webp" | "image/gif" | "image/bmp" => {
+                    cache.load_keyed(*id.as_bytes(), bytes)
+                }
+                _ => cache.load_mime(bytes, &mime, 900., 2.),
+            })
         })
     }
 
@@ -187,50 +256,53 @@ impl State {
         decode: impl FnOnce(&ImageCache, &str) -> Result<Image, String> + Send + 'static,
     ) -> Result<Option<Image>, String> {
         let generation = rune::runtime::commit_generation();
-        let mut decoded = self.decoded.lock().unwrap();
-        if let Some((used, result)) = decoded.get_mut(&id) {
-            *used = generation;
-            return result.clone().transpose();
+        let mut decoded = self.decoded.borrow_mut();
+        if let Some(entry) = decoded.get_mut(&id) {
+            entry.used = generation;
+            return entry.result.get().cloned().transpose();
         }
-
-        let mut total_bytes: usize = decoded.values().map(|(_, res)| decoded_bytes(res)).sum();
-        while decoded.len() >= MAX_DECODED_ENTRIES
-            || (total_bytes >= MAX_DECODED_BYTES && !decoded.is_empty())
-        {
-            let Some(oldest) = decoded
-                .iter()
-                .min_by_key(|(_, (used, _))| used)
-                .map(|(id, _)| *id)
-            else {
-                break;
-            };
-            if let Some((_, evicted)) = decoded.remove(&oldest) {
-                total_bytes = total_bytes.saturating_sub(decoded_bytes(&evicted));
-            }
-        }
-        decoded.insert(id, (generation, None));
+        trim_decoded(&mut decoded, MAX_DECODED_BYTES, None);
+        let entry = Cached {
+            used: generation,
+            ..Default::default()
+        };
+        let slot = entry.result.clone();
+        decoded.insert(id, entry);
         drop(decoded);
+        if fixture {
+            let result = slot.get_or_init(|| decode(&self.cache, data));
+            (self.wake)();
+            return result.clone().map(Some);
+        }
         let cache = self.cache.clone();
-        let target = self.decoded.clone();
-        let changed = self.changed.clone();
+        let target = Arc::downgrade(&slot);
         let wake = self.wake.clone();
         let data = data.to_owned();
-        let load = move || {
+        std::thread::spawn(move || {
             let result = decode(&cache, &data);
-            if let Some((_, value)) = target.lock().unwrap().get_mut(&id) {
-                *value = Some(result);
+            if let Some(slot) = target.upgrade() {
+                let _ = slot.set(result);
+                wake();
             }
-            changed.store(true, Ordering::Release);
-            wake();
-        };
-        if fixture {
-            load();
-            self.decoded.lock().unwrap()[&id].1.clone().transpose()
-        } else {
-            std::thread::spawn(load);
-            Ok(None)
-        }
+        });
+        Ok(None)
     }
+}
+
+// Rune decodes the pixels after the data URL or remote bytes have been loaded.
+// Only deterministic fixtures wait for that second stage.
+fn ready(image: Option<Image>, fixture: bool) -> Result<Option<Image>, String> {
+    let Some(image) = image else {
+        return Ok(None);
+    };
+    if fixture {
+        image.wait().map_err(|error| error.to_string())?;
+    } else if !image.is_ready() {
+        return Ok(None);
+    } else if let Some(error) = image.error() {
+        return Err(error.to_string());
+    }
+    Ok(Some(image))
 }
 
 pub(crate) fn review_image(
@@ -241,26 +313,21 @@ pub(crate) fn review_image(
 ) -> Option<Image> {
     let l = live(s);
     let image = if l.fixture {
-        let image = l.media.image(data(s, project, source)?, true).ok()??;
-        // Headless fixtures can use decoded pixels before the ready wake.
-        image.wait().ok()?;
-        return Some(image);
+        l.media.image(data(s, project, source)?, true)
     } else {
-        l.media
-            .cached(
-                blake3::hash(source.as_bytes()),
-                source,
-                false,
-                move |cache, _| {
-                    request
-                        .fetch()
-                        .map(|bytes| cache.load_scaled(bytes, 720., 2.))
-                        .ok_or_else(|| "Image unavailable".into())
-                },
-            )
-            .ok()??
+        l.media.cached(
+            blake3::hash(source.as_bytes()),
+            source,
+            false,
+            move |cache, _| {
+                request
+                    .fetch()
+                    .map(|bytes| cache.load_scaled(bytes, 720., 2.))
+                    .ok_or_else(|| "Image unavailable".into())
+            },
+        )
     };
-    (image.is_ready() && image.error().is_none()).then_some(image)
+    ready(image.ok()?, l.fixture).ok().flatten()
 }
 
 fn data<'a>(s: &'a Workspace, project: &str, source: &'a str) -> Option<&'a str> {
@@ -275,67 +342,59 @@ fn data<'a>(s: &'a Workspace, project: &str, source: &'a str) -> Option<&'a str>
             .map(String::as_str)
     }
 }
+
 pub fn request(s: &mut Workspace, index: usize, positions: &[usize]) -> bool {
-    let l = s.live.as_mut().unwrap();
-    let mut changed = false;
-    let project = l.app.sessions[index].scope.project.clone();
+    let app = &mut live_mut(s).app;
+    let session = &app.sessions[index];
     let sources: Vec<_> = positions
         .iter()
-        .filter_map(|i| l.app.sessions[index].conversation.entries.get(*i))
-        .flat_map(|e| e.media.iter().map(|m| m.source.clone()))
+        .filter_map(|&i| session.conversation.entries.get(i))
+        .flat_map(|e| &e.media)
+        .filter(|m| !m.source.starts_with("data:"))
+        .map(|m| (session.scope.project.clone(), m.source.clone()))
+        .filter(|key| !app.services.images.contains_key(key))
         .collect();
-    for source in sources {
-        let task = Task::Image {
-            project: project.clone(),
-            source: source.clone(),
-        };
-        if !source.starts_with("data:")
-            && !l
-                .app
-                .services
-                .images
-                .contains_key(&(project.clone(), source))
-            && !l.app.services.busy(&task)
-            && l.app.services.error(&task).is_none()
-        {
-            l.app.task(task);
+    let mut changed = false;
+    for (project, source) in sources {
+        let task = Task::Image { project, source };
+        if !app.services.busy(&task) && app.services.error(&task).is_none() {
+            app.task(task);
             changed = true;
         }
     }
     changed
 }
+
 pub fn thumbnail(s: &Workspace, k: &Kit, project: &str, media: &Media, trigger: String) -> El {
+    let l = live(s);
     let Some(data) = data(s, project, &media.source) else {
         let task = Task::Image {
             project: project.into(),
             source: media.source.clone(),
         };
-        return Button::new(if live(s).app.services.error(&task).is_some() {
+        return Button::new(if l.app.services.error(&task).is_some() {
             "Retry image"
         } else {
             "Loading image…"
         })
-        .disabled(live(s).app.services.busy(&task))
+        .disabled(l.app.services.busy(&task))
         .on_press(move |s: &mut Workspace| live_mut(s).app.task(task.clone()))
         .build(k)
         .key(trigger);
     };
-    let image = match live(s).media.image(data, live(s).fixture) {
-        Ok(Some(image)) => image,
+    let (image, source) = match l.media.thumbnail(data, l.fixture) {
+        Ok(Some(thumbnail)) => thumbnail,
         Ok(None) => return ui::skeleton("Loading image", 2, k).key(trigger),
         Err(error) => return ui::notice("Image unavailable", &error, k).key(trigger),
     };
-    if live(s).fixture {
+    if l.fixture {
         let _ = image.wait();
     }
     if let Some(error) = image.error() {
         return ui::caption(error.to_string(), k).key(trigger);
     }
     let owner = project.to_owned();
-    let media = Media {
-        name: media.name.clone(),
-        source: data.to_owned(),
-    };
+    let name = media.name.clone();
     // Give captionless prompts an intrinsic width. Let the actual available
     // width determine height so the rounded clip and pixel surface agree.
     let ratio = image.size().map_or(1., |[w, h]| w as f32 / h as f32);
@@ -352,57 +411,44 @@ pub fn thumbnail(s: &Workspace, k: &Kit, project: &str, media: &Media, trigger: 
                 .w_full()
                 .h_full()
                 .pixels_fit(image.pixels(), SurfaceFit::Fit)
-                .label(&media.name)
+                .label(&name)
                 .role("img"),
         )
-        .label(format!("Inspect {}", media.name))
+        .label(format!("Inspect {name}"))
         .key(trigger.clone())
         .role("button")
         .focusable(true)
         .on_press(move |s: &mut Workspace| {
             let l = live_mut(s);
             crate::panels::visit(l, crate::panels::Placement::Detail, |p| {
-                p.open_image(owner.clone(), media.clone())
+                p.open_image(
+                    owner.clone(),
+                    Media {
+                        name: name.clone(),
+                        source: source.as_ref().clone(),
+                    },
+                )
             });
             l.panels.return_focus_to(trigger.clone());
         })
 }
+
 pub fn attachment_thumbnail(s: &Workspace, k: &Kit, attachment: &Attachment) -> El {
-    let image = match live(s).media.image(&attachment.content, live(s).fixture) {
-        Ok(Some(image)) => image,
-        Ok(None) => {
-            return ui::caption("…", k)
-                .label("Loading image preview")
-                .size(22.0, 22.0);
-        }
-        Err(error) => {
-            return ui::caption("!", k)
-                .color(k.c.danger.fg)
-                .label("Image preview unavailable")
-                .help(error)
-                .size(22.0, 22.0);
-        }
-    };
-    if live(s).fixture {
-        let _ = image.wait();
-    } else if !image.is_ready() {
-        return ui::caption("…", k)
-            .label("Loading image preview")
-            .size(22.0, 22.0);
-    }
-    if let Some(error) = image.error() {
-        return ui::caption("!", k)
+    let l = live(s);
+    let image = l.media.image(&attachment.content, l.fixture);
+    match image.and_then(|image| ready(image, l.fixture)) {
+        Ok(Some(image)) => rune::el()
+            .radius(3.0)
+            .pixels_fit(image.pixels(), SurfaceFit::Fit)
+            .label(&attachment.path)
+            .role("img"),
+        Ok(None) => ui::caption("…", k).label("Loading image preview"),
+        Err(error) => ui::caption("!", k)
             .color(k.c.danger.fg)
             .label("Image preview unavailable")
-            .help(error.to_string())
-            .size(22.0, 22.0);
+            .help(error),
     }
-    rune::el()
-        .size(22.0, 22.0)
-        .radius(3.0)
-        .pixels_fit(image.pixels(), SurfaceFit::Fit)
-        .label(&attachment.path)
-        .role("img")
+    .size(22.0, 22.0)
 }
 
 pub(crate) fn view(
@@ -454,18 +500,10 @@ impl Picture {
                 |cache, svg| Ok(cache.svg(svg.as_bytes(), 900., 2.)),
             )?,
         };
-        let Some(image) = image else {
-            return Ok(None);
-        };
-        if l.fixture {
-            let _ = image.wait();
-        } else if !image.is_ready() {
-            return Ok(None);
-        }
-        if let Some(error) = image.error() {
-            return Err(error.to_string());
-        }
-        Ok(Some(Self::new(name, image, viewport.clone(), 1., None)))
+        Ok(
+            ready(image, l.fixture)?
+                .map(|image| Self::new(name, image, viewport.clone(), 1., None)),
+        )
     }
 
     pub(crate) fn new(
@@ -739,13 +777,65 @@ mod tests {
             let image = cache.rgba(4, 4, vec![i; 64]);
             image.wait().unwrap();
             image.with_mip(1, |_, _, _| ()).unwrap();
-            decoded.insert(blake3::hash(&[i]), (u64::from(i), Some(Ok(image))));
+            decoded.insert(
+                blake3::hash(&[i]),
+                Cached {
+                    used: u64::from(i),
+                    result: Arc::new(OnceLock::from(Ok(image))),
+                    ..Default::default()
+                },
+            );
         }
-        decoded.insert(blake3::hash(&[0]), (0, None));
-        trim_decoded(&mut decoded, 3, 3 * 64);
+        decoded.insert(blake3::hash(&[0]), Cached::default());
+        trim_decoded(&mut decoded, 3 * 64, Some(3));
         assert!(!decoded.contains_key(&blake3::hash(&[1])));
-        trim_decoded(&mut decoded, 3, 0);
+        trim_decoded(&mut decoded, 0, Some(3));
         assert_eq!(decoded.len(), 3);
+        trim_decoded(&mut decoded, 64, None);
+        assert!(decoded.is_empty());
+    }
+
+    #[test]
+    fn pending_loads_share_one_result_and_wake_on_failure() {
+        let (release, wait) = std::sync::mpsc::channel();
+        let (wake, ready) = std::sync::mpsc::channel();
+        let state = State::new(Arc::new(move || {
+            let _ = wake.send(());
+        }));
+        let id = blake3::hash(b"one");
+        let first = state.cached(id, "one", false, move |_, _| {
+            wait.recv().unwrap();
+            Err("Failed to fetch".into())
+        });
+        assert!(matches!(first, Ok(None)));
+        let again = || state.cached(id, "one", true, |_, _| panic!("duplicate decode"));
+        assert!(matches!(again(), Ok(None)));
+        release.send(()).unwrap();
+        ready
+            .recv_timeout(std::time::Duration::from_secs(5))
+            .unwrap();
+        assert!(state.poll());
+        assert!(matches!(again(), Err(error) if error == "Failed to fetch"));
+    }
+
+    #[test]
+    fn mounted_thumbnails_share_a_snapshot_without_pinning_it_in_the_cache() {
+        let state = State::default();
+        let image =
+            Attachment::image("icon.png".into(), include_bytes!("../assets/icon.png")).unwrap();
+        let mut data = image.content;
+        let (first, snapshot) = state.thumbnail(&data, true).unwrap().unwrap();
+        first.wait().unwrap();
+        let (second, other) = state.thumbnail(&data, true).unwrap().unwrap();
+        assert_eq!(first.id(), second.id());
+        assert!(Rc::ptr_eq(&snapshot, &other));
+        drop(other);
+        let weak = Rc::downgrade(&snapshot);
+        drop(snapshot);
+        assert!(weak.upgrade().is_none());
+        // Same allocation, size and sampled bytes, but no longer valid base64.
+        data.replace_range(100..101, "!");
+        assert!(state.thumbnail(&data, true).is_err());
     }
 
     #[test]

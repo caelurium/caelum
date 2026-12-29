@@ -143,15 +143,15 @@ impl Tracking {
             "thread/tokenUsage/updated" => {
                 let usage = &v["tokenUsage"];
                 let total = usage["total"]["totalTokens"].as_u64();
-                if total.is_none() || active.last_total.is_none_or(|old| total > Some(old)) {
+                if total.is_none() || total > active.last_total {
                     active.add(Meter::inclusive(&usage["last"]));
                     active.last_total = total;
                 }
             }
             "antigravity/turnUsage" => active.meter = Meter::inclusive(&v["usage"]),
             "session.step.started" | "session.step.ended" => {
-                if let Some(id) = v["model"]["id"].as_str().or(v["modelID"].as_str()) {
-                    active.model = id.into();
+                if let Some(id) = v["model"]["id"].as_str().or_else(|| v["modelID"].as_str()) {
+                    id.clone_into(&mut active.model);
                 }
                 if method.ends_with("ended") {
                     active.steps += 1;

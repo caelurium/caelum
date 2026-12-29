@@ -1,6 +1,6 @@
 use super::{pricing::estimate, Prices};
 use caelum_protocol::*;
-use rusqlite::{params, Connection};
+use rusqlite::{Connection, ToSql};
 use std::collections::BTreeMap;
 
 pub(super) fn read(
@@ -9,48 +9,65 @@ pub(super) fn read(
     server: bool,
     prices: &Prices,
 ) -> rusqlite::Result<OpenCodeStats> {
-    let pred = "FROM turns WHERE timestamp>=?1 AND timestamp<?2
-                AND (?3 IS NULL OR project_path=?3 OR project_path IN (SELECT value FROM json_each(?5)))
-                AND (?4 IS NULL OR provider=?4)";
-    let included = if server {
-        format!("{pred} AND provider!='OpenCode'")
+    // Omit unused predicates so SQLite can seek by project or (provider, timestamp).
+    let mut pred = String::from("FROM turns WHERE timestamp>=? AND timestamp<?");
+    let from = filter.from.unwrap_or(0);
+    let to = filter.to.unwrap_or(i64::MAX as u64);
+    let mut bind: Vec<&dyn ToSql> = vec![&from, &to];
+    let checkouts;
+    if let Some(project) = &filter.project {
+        bind.push(project);
+        if filter.checkouts.is_empty() {
+            pred.push_str(" AND project_path=?");
+        } else {
+            pred.push_str(
+                " AND project_path IN (SELECT ? UNION ALL SELECT value FROM json_each(?))",
+            );
+            checkouts = serde_json::to_string(&filter.checkouts).expect("checkout paths");
+            bind.push(&checkouts);
+        }
+    }
+    let provider = filter.provider.map(StatsProvider::name);
+    if provider.is_some() {
+        pred.push_str(" AND provider=?");
+        bind.push(&provider);
+    }
+    let bind = bind.as_slice();
+
+    // Duration always comes from local turns, even when the server owns
+    // OpenCode's range, sessions and token totals.
+    let bounds = if server {
+        "FILTER (WHERE provider!='OpenCode')"
     } else {
-        pred.to_owned()
+        ""
     };
-    let bind = params![
-        filter.from.unwrap_or(0),
-        filter.to.unwrap_or(i64::MAX as u64),
-        filter.project,
-        filter.provider.map(StatsProvider::name),
-        serde_json::json!(filter.checkouts).to_string()
-    ];
-    let (first, last): (Option<u64>, Option<u64>) = db.query_row(
-        &format!("SELECT min(timestamp),max(timestamp) {included}"),
-        bind,
-        |r| Ok((r.get(0)?, r.get(1)?)),
-    )?;
+    let (first, last, duration_ms) = db
+        .prepare_cached(&format!(
+            "SELECT min(timestamp) {bounds}, max(timestamp) {bounds},
+                    coalesce(sum(duration_ms),0) {pred}"
+        ))?
+        .query_row(bind, |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
     let mut stats = OpenCodeStats {
-        duration_ms: db.query_row(
-            &format!("SELECT coalesce(sum(duration_ms),0) {pred}"),
-            bind,
-            |r| r.get(0),
-        )?,
+        duration_ms,
         range: StatsRange {
             from: filter.from.or(first).unwrap_or_default() as f64,
             to: filter.to.or(last).unwrap_or_default() as f64,
         },
         ..Default::default()
     };
+    if server {
+        pred.push_str(" AND provider!='OpenCode'");
+    }
     // Session IDs are scoped to both a checkout and a provider. A session can
     // span multiple models and days, so count it before either grouping.
-    let mut sessions = db.prepare(&format!(
+    let mut sessions = db.prepare_cached(&format!(
         "SELECT provider, count(*) FROM (
-             SELECT DISTINCT provider,project_path,session_id {included}
+             SELECT DISTINCT provider,project_path,session_id {pred}
          ) GROUP BY provider"
     ))?;
     let mut rows = sessions.query(bind)?;
     while let Some(row) = rows.next()? {
-        let name: String = row.get(0)?;
+        let name = row.get_ref(0)?.as_str()?;
         let Some(provider) = StatsProvider::ALL.into_iter().find(|p| p.name() == name) else {
             continue;
         };
@@ -67,33 +84,40 @@ pub(super) fn read(
     // Base rates are linear. Keep NULL amounts in a separate group so we
     // can price their tokens once, without touching reported amounts (even
     // zero), prior estimates or partially priced multi-step turns.
-    let mut groups = db.prepare(&format!(
+    let mut groups = db.prepare_cached(&format!(
         "SELECT provider, model, sum(steps), sum(input_tokens), sum(output_tokens),
                 sum(reasoning_tokens), sum(cached_tokens), sum(cache_write_tokens),
                 sum(estimated_cost_usd), sum(unpriced_steps > 0), sum(estimated_tokens),
                 count(*), sum(unpriced_steps), date(timestamp/1000,'unixepoch') AS day
-         {included} GROUP BY provider,model,day,estimated_cost_usd IS NULL"
+         {pred} GROUP BY provider,model,day,estimated_cost_usd IS NULL
+                ORDER BY provider,model,day,estimated_cost_usd IS NULL"
     ))?;
     let mut rows = groups.query(bind)?;
-    let mut models = BTreeMap::new();
     let mut days = BTreeMap::<String, StatsActivity>::new();
     while let Some(r) = rows.next()? {
-        let key: (String, String) = (r.get(0)?, r.get(1)?);
-        let m = models.entry(key).or_insert_with_key(|(provider, id)| {
+        // All days of one model are adjacent; resolve its rates only once.
+        let provider = r.get_ref(0)?.as_str()?;
+        let id = r.get_ref(1)?.as_str()?;
+        if stats
+            .models
+            .last()
+            .is_none_or(|m| m.model.provider_id != provider || m.model.id != id)
+        {
             let model = StatsModelRef {
-                provider_id: provider.clone(),
-                id: id.clone(),
+                provider_id: provider.into(),
+                id: id.into(),
                 variant: None,
             };
-            StatsModelUsage {
+            stats.models.push(StatsModelUsage {
                 rates: prices.resolve(&model),
                 model,
                 steps: 0,
                 tokens: StatsTokens::default(),
                 cost: 0.,
                 unpriced: 0,
-            }
-        });
+            });
+        }
+        let m = stats.models.last_mut().unwrap();
         let steps: u64 = r.get(2)?;
         let tokens = StatsTokens {
             input: r.get(3)?,
@@ -123,12 +147,7 @@ pub(super) fn read(
         m.unpriced += unpriced_steps;
         add_tokens(&mut m.tokens, &tokens);
         let total = tokens.total();
-        let day = days
-            .entry(r.get(13)?)
-            .or_insert_with_key(|date| StatsActivity {
-                date: date.clone(),
-                ..Default::default()
-            });
+        let day = days.entry(r.get(13)?).or_default();
         day.steps += steps;
         day.tokens += total;
         day.cost += cost;
@@ -136,16 +155,18 @@ pub(super) fn read(
         if let Some(p) = stats
             .providers
             .iter_mut()
-            .find(|p| p.provider.name() == m.model.provider_id)
+            .find(|p| p.provider.name() == provider)
         {
             p.tokens += total;
             p.cost += cost;
             p.unpriced |= unpriced_turns > 0;
         }
     }
-    stats.models = models.into_values().collect();
     stats.models.sort_by_key(|m| std::cmp::Reverse(m.steps));
-    stats.activity = days.into_values().collect();
+    stats.activity = days
+        .into_iter()
+        .map(|(date, day)| StatsActivity { date, ..day })
+        .collect();
     activity(&mut stats);
     Ok(stats)
 }
@@ -245,17 +266,19 @@ pub(super) fn merge(local: &mut OpenCodeStats, mut server: OpenCodeStats) {
     local.providers.extend(server.providers);
     local.models.extend(server.models);
     local.models.sort_by_key(|m| std::cmp::Reverse(m.steps));
-    let mut days = BTreeMap::<String, StatsActivity>::new();
-    for d in local.activity.drain(..).chain(server.activity) {
-        let day = days.entry(d.date.clone()).or_default();
-        day.date = d.date;
+    local.activity.extend(server.activity);
+    local.activity.sort_by(|a, b| a.date.cmp(&b.date));
+    local.activity.dedup_by(|d, day| {
+        if d.date != day.date {
+            return false;
+        }
         day.steps += d.steps;
         day.tokens += d.tokens;
         day.cost += d.cost;
         day.estimated_cost |= d.estimated_cost;
         day.unpriced |= d.unpriced;
-    }
-    local.activity = days.into_values().collect();
+        true
+    });
     activity(local);
 }
 

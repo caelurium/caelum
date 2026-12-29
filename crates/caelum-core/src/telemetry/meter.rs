@@ -1,7 +1,7 @@
 use super::pricing;
 use serde_json::Value;
 
-#[derive(Debug, Clone, Default, PartialEq)]
+#[derive(Debug, Clone, Default)]
 pub(super) struct Meter {
     pub input: u64,
     pub output: u64,

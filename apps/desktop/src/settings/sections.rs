@@ -162,16 +162,16 @@ pub(super) fn worktrees(s: &Workspace, k: &Kit) -> El {
                 ),
         )
         .children({
-            let dirty = live(s).panels.directory.text != live(s).app.preferences.worktree_directory;
-            let custom = !live(s).app.preferences.worktree_directory.is_empty()
-                || !live(s).panels.directory.text.is_empty();
-            (dirty || custom).then(|| {
+            let l = live(s);
+            let directory = &l.panels.directory.text;
+            let saved = &l.app.preferences.worktree_directory;
+            (!saved.is_empty() || !directory.is_empty()).then(|| {
                 row()
                     .w_full()
                     .flex_wrap()
                     .gap(8.0)
                     .center_y()
-                    .children(custom.then(|| {
+                    .child(
                         Button::new("Use default location")
                             .variant(ButtonVariant::Neutral)
                             .on_press(|s: &mut Workspace| {
@@ -179,10 +179,10 @@ pub(super) fn worktrees(s: &Workspace, k: &Kit) -> El {
                                 l.panels.directory.clear();
                                 l.app.preferences.worktree_directory.clear();
                             })
-                            .build(k)
-                    }))
+                            .build(k),
+                    )
                     .child(rune::el().grow(1.0))
-                    .children(dirty.then(|| {
+                    .children((directory != saved).then(|| {
                         Button::new("Save directory")
                             .variant(ButtonVariant::Contrast)
                             .on_press(|s: &mut Workspace| {
@@ -280,14 +280,11 @@ pub(super) fn notifications(s: &Workspace, k: &Kit) -> El {
         (75, "75%"),
         (100, "100%"),
     ];
-    let stops: Vec<ui::slider::Stop> = VOLUME_STOPS
-        .iter()
-        .map(|(v, label)| ui::slider::Stop {
-            key: format!("notification-volume-{v}"),
-            label,
-            description: None,
-        })
-        .collect();
+    let stops = VOLUME_STOPS.map(|(v, label)| ui::slider::Stop {
+        key: format!("notification-volume-{v}"),
+        label,
+        description: None,
+    });
     let position = ((p.sound_volume as usize + 12) / 25).min(4);
     let volume_slider = ui::slider::stepped_slider(
         "Volume",
