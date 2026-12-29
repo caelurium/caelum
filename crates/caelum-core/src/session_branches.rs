@@ -1,16 +1,20 @@
-use std::{collections::HashMap, path::PathBuf, sync::Arc};
-
-use caelum_protocol::{
-    AntigravityEvent, CodexEvent, GitRepositoryStatus, OpenCodeEvent, SessionBranchUpdate,
-    SessionDetails,
+use std::{
+    collections::{hash_map::Entry, HashMap},
+    path::{Path, PathBuf},
+    sync::Arc,
 };
+
+use caelum_protocol::{GitRepositoryStatus, SessionBranchUpdate, SessionDetails};
 
 use crate::{
     blocking_actor::BlockingActor,
-    database::{SessionBranchHistory, WorkspaceDatabase},
-    git::GitClient,
+    database::WorkspaceDatabase,
+    git::{GitBranchContext, GitClient},
     projects::Project,
+    remote::native::Access,
 };
+
+use history::History;
 
 #[derive(Clone, Hash, PartialEq, Eq)]
 struct Key {
@@ -19,15 +23,20 @@ struct Key {
     session: String,
 }
 
+impl Key {
+    fn new(path: &str, provider: &str, id: &str) -> Self {
+        Self {
+            path: path.to_owned(),
+            provider: provider.to_owned(),
+            session: id.to_owned(),
+        }
+    }
+}
+
 struct Execution {
     root: PathBuf,
     identity: Identity,
-    attribution: Attribution,
-}
-
-enum Attribution {
-    Exclusive,
-    Ambiguous,
+    ambiguous: bool,
 }
 
 enum Identity {
@@ -53,16 +62,9 @@ impl Identity {
     }
 }
 
-enum ExecutionEvent {
-    Started(Identity),
-    Finished(Identity),
-}
-
-#[derive(Default)]
 struct Tracking {
-    vm: Option<Arc<crate::remote::native::Access>>,
-    database: Option<WorkspaceDatabase>,
-    branches: HashMap<Key, SessionBranchHistory>,
+    vm: Option<Arc<Access>>,
+    history: History,
     active: HashMap<Key, Execution>,
 }
 
@@ -78,22 +80,19 @@ impl SessionBranches {
         Self::with_vm(None, database)
     }
 
-    pub(crate) fn forwarded(vm: Arc<crate::remote::native::Access>) -> Self {
+    pub(crate) fn forwarded(vm: Arc<Access>) -> Self {
         let database = vm.metadata.as_ref().map(|m| m.branches.clone());
         Self::with_vm(Some(vm), database)
     }
 
-    fn with_vm(
-        vm: Option<Arc<crate::remote::native::Access>>,
-        database: Option<WorkspaceDatabase>,
-    ) -> Self {
+    fn with_vm(vm: Option<Arc<Access>>, database: Option<WorkspaceDatabase>) -> Self {
         Self {
             actor: BlockingActor::spawn(
                 "caelum-session-branches",
                 Tracking {
                     vm,
-                    database,
-                    ..Tracking::default()
+                    history: History::new(database),
+                    active: HashMap::new(),
                 },
             ),
         }
@@ -102,62 +101,10 @@ impl SessionBranches {
     pub(crate) fn reset(&self, database: WorkspaceDatabase) -> Result<(), String> {
         self.actor
             .call(move |tracking| {
-                let vm = tracking.vm.clone();
-                *tracking = Tracking {
-                    vm,
-                    database: Some(database),
-                    ..Tracking::default()
-                };
+                tracking.active.clear();
+                tracking.history = History::new(Some(database));
             })
             .ok_or_else(|| "Session branch worker stopped".into())
-    }
-
-    pub fn codex_event(&self, event: &CodexEvent) -> Option<SessionBranchUpdate> {
-        if event.method == "codex/processExited" {
-            self.disconnect(&event.project_path, "codex");
-        }
-        let id = event.params.get("threadId").and_then(|id| id.as_str())?;
-        let turn = event
-            .params
-            .pointer("/turn/id")?
-            .as_str()
-            .filter(|id| !id.is_empty())?;
-        let identity = Identity::Codex(turn.into());
-        let change = match event.method.as_str() {
-            "turn/started" => ExecutionEvent::Started(identity),
-            "turn/completed" => ExecutionEvent::Finished(identity),
-            _ => return None,
-        };
-        self.execution(&event.project_path, "codex", id, change)
-    }
-
-    pub fn opencode_event(&self, event: &OpenCodeEvent) -> Option<SessionBranchUpdate> {
-        if event.event_type == "server.disconnected" {
-            self.disconnect(&event.project_path, "opencode");
-        }
-        let id = event.data.get("sessionID").and_then(|id| id.as_str())?;
-        let identity = Identity::OpenCode(event.created);
-        let change = match event.event_type.as_str() {
-            "session.execution.started" => ExecutionEvent::Started(identity),
-            "session.execution.succeeded"
-            | "session.execution.failed"
-            | "session.execution.interrupted" => ExecutionEvent::Finished(identity),
-            _ => return None,
-        };
-        self.execution(&event.project_path, "opencode", id, change)
-    }
-
-    pub fn antigravity_event(&self, event: &AntigravityEvent) -> Option<SessionBranchUpdate> {
-        if event.method == "antigravity/processExited" {
-            self.disconnect(&event.project_path, "antigravity");
-        }
-        let id = event.session_id.as_deref()?;
-        let change = match event.method.as_str() {
-            "antigravity/turnStarted" => ExecutionEvent::Started(Identity::Antigravity),
-            "antigravity/turnCompleted" => ExecutionEvent::Finished(Identity::Antigravity),
-            _ => return None,
-        };
-        self.execution(&event.project_path, "antigravity", id, change)
     }
 
     pub fn details(
@@ -169,7 +116,10 @@ impl SessionBranches {
     ) -> SessionDetails {
         let key = Key::new(path, provider, id);
         self.actor
-            .call(move |tracking| tracking.details(key, details))
+            .call(move |tracking| match tracking.resolve_key(key) {
+                Some(key) => tracking.history.details(key, details),
+                None => details,
+            })
             .expect("session branch worker stopped")
     }
 
@@ -181,35 +131,15 @@ impl SessionBranches {
         };
         let path = status.project_path.clone();
         self.actor
-            .call(move |tracking| tracking.refresh_checkout(&path, root))
-            .unwrap_or_default()
-    }
-
-    fn execution(
-        &self,
-        path: &str,
-        provider: &str,
-        id: &str,
-        event: ExecutionEvent,
-    ) -> Option<SessionBranchUpdate> {
-        let key = Key::new(path, provider, id);
-        self.actor
-            .call(move |tracking| tracking.execution(key, event))
+            .call(move |tracking| tracking.refresh_checkout(&path, &root))
             .flatten()
-    }
-
-    fn disconnect(&self, path: &str, provider: &'static str) {
-        let path = path.to_owned();
-        let _ = self.actor.call(move |tracking| {
-            tracking
-                .active
-                .retain(|key, _| key.path != path || key.provider != provider);
-        });
+            .into_iter()
+            .collect()
     }
 }
 
 impl Tracking {
-    fn context(&self, path: &str) -> Option<crate::git::GitBranchContext> {
+    fn context(&self, path: &str) -> Option<GitBranchContext> {
         match &self.vm {
             Some(vm) if path == vm.root => vm.io.block_on(vm.branch_context()).ok(),
             Some(_) => None,
@@ -221,76 +151,24 @@ impl Tracking {
         if key.session.is_empty() {
             return None;
         }
-        key.path = Project::for_provider(&key.path, self.vm.as_deref())
-            .ok()?
-            .path()
-            .to_string_lossy()
-            .into_owned();
+        let project = Project::for_provider(&key.path, self.vm.as_deref()).ok()?;
+        if project.path().as_os_str() != key.path.as_str() {
+            key.path = project.path().to_string_lossy().into_owned();
+        }
         Some(key)
     }
 
-    fn details(&mut self, key: Key, mut details: SessionDetails) -> SessionDetails {
-        let Some(key) = self.resolve_key(key) else {
-            return details;
-        };
-        if let Some(saved) = self.recorded(&key) {
-            details.branch = saved.branch;
-            details.branches = saved.branches;
-        } else if details.branch_is_current {
-            details.branch = None;
-            details.branches.clear();
-        } else if let Some(branch) = &details.branch {
-            self.record(key, Some(branch.clone()));
-            details.branches = vec![branch.clone()];
-        }
-        details.branch_is_current = false;
-        details
-    }
-
-    fn refresh_checkout(&mut self, path: &str, root: PathBuf) -> Vec<SessionBranchUpdate> {
-        let keys: Vec<_> = self
+    fn refresh_checkout(&mut self, path: &str, root: &Path) -> Option<SessionBranchUpdate> {
+        // A second execution makes both ambiguous, so at most one can own this root.
+        let (key, _) = self
             .active
             .iter()
-            .filter(|(_, execution)| {
-                matches!(execution.attribution, Attribution::Exclusive) && execution.root == root
-            })
-            .map(|(key, _)| key.clone())
-            .collect();
-        if keys.is_empty() {
-            return Vec::new();
-        }
-        let Some(context) = self.context(path) else {
-            return Vec::new();
-        };
-        if context.root != root {
-            return Vec::new();
-        }
-        keys.into_iter()
-            .filter_map(|key| self.record(key, context.branch.clone()))
-            .collect()
+            .find(|(_, active)| !active.ambiguous && active.root == root)?;
+        let context = self.context(path).filter(|context| context.root == root)?;
+        self.history.record(key, context.branch)
     }
 
-    fn execution(&mut self, key: Key, event: ExecutionEvent) -> Option<SessionBranchUpdate> {
-        let key = self.resolve_key(key)?;
-        let identity = match event {
-            ExecutionEvent::Started(identity) => identity,
-            ExecutionEvent::Finished(identity) => {
-                let active = self.active.get(&key)?;
-                if !active.identity.accepts_end(&identity) {
-                    return None;
-                }
-                let active = self.active.remove(&key).unwrap();
-                if matches!(active.attribution, Attribution::Ambiguous) {
-                    return None;
-                }
-                if let Some(context) = self.context(&key.path) {
-                    if context.root == active.root {
-                        return self.record(key, context.branch);
-                    }
-                }
-                return None;
-            }
-        };
+    fn start(&mut self, key: Key, identity: Identity) -> Option<SessionBranchUpdate> {
         if self
             .active
             .get(&key)
@@ -299,137 +177,255 @@ impl Tracking {
             return None;
         }
         let context = self.context(&key.path)?;
-        let mut attribution = Attribution::Exclusive;
+        let mut ambiguous = false;
         for (other, active) in &mut self.active {
-            if other != &key && active.root == context.root {
-                active.attribution = Attribution::Ambiguous;
-                attribution = Attribution::Ambiguous;
+            if active.root == context.root && other != &key {
+                active.ambiguous = true;
+                ambiguous = true;
             }
         }
-        let exclusive = matches!(attribution, Attribution::Exclusive);
+        let update = if ambiguous {
+            None
+        } else {
+            self.history.record(&key, context.branch)
+        };
         self.active.insert(
-            key.clone(),
+            key,
             Execution {
                 root: context.root,
                 identity,
-                attribution,
+                ambiguous,
             },
         );
-
-        if exclusive {
-            return self.record(key, context.branch);
-        }
-        None
+        update
     }
 
-    fn recorded(&mut self, key: &Key) -> Option<SessionBranchHistory> {
-        if let Some(saved) = self.branches.get(key) {
-            return Some(saved.clone());
-        }
-        let saved = self
-            .database
-            .as_ref()?
-            .session_branch(&key.path, &key.provider, &key.session)
-            .ok()??;
-        self.branches.insert(key.clone(), saved.clone());
-        Some(saved)
-    }
-
-    fn record(&mut self, key: Key, branch: Option<String>) -> Option<SessionBranchUpdate> {
-        let saved = self.recorded(&key);
-        if saved.as_ref().is_some_and(|saved| saved.branch == branch) {
+    fn finish(&mut self, key: Key, identity: Identity) -> Option<SessionBranchUpdate> {
+        let Entry::Occupied(entry) = self.active.entry(key) else {
+            return None;
+        };
+        if !entry.get().identity.accepts_end(&identity) {
             return None;
         }
-        let mut branches = saved.map(|saved| saved.branches).unwrap_or_default();
-        if let Some(branch) = &branch {
-            if !branches.contains(branch) {
-                branches.push(branch.clone());
-            }
+        let (key, active) = entry.remove_entry();
+        if active.ambiguous {
+            return None;
         }
-        if let Some(database) = &self.database {
-            let _ = database.record_session_branch(
-                &key.path,
-                &key.provider,
-                &key.session,
-                branch.as_deref(),
-            );
-        }
-        let update = SessionBranchUpdate {
-            project_path: key.path.clone(),
-            provider: key.provider.clone(),
-            session_id: key.session.clone(),
-            branch: branch.clone(),
-            branches: branches.clone(),
-        };
-        self.branches
-            .insert(key, SessionBranchHistory { branch, branches });
-        Some(update)
+        let context = self
+            .context(&key.path)
+            .filter(|context| context.root == active.root)?;
+        self.history.record(&key, context.branch)
     }
 }
 
-impl Key {
-    fn new(path: &str, provider: &str, id: &str) -> Self {
-        Self {
-            path: path.to_owned(),
-            provider: provider.to_owned(),
-            session: id.to_owned(),
+mod events {
+    use super::{Identity, Key, SessionBranches};
+    use caelum_protocol::{AntigravityEvent, CodexEvent, OpenCodeEvent, SessionBranchUpdate};
+
+    enum ExecutionEvent {
+        Started(Identity),
+        Finished(Identity),
+    }
+
+    impl SessionBranches {
+        pub fn codex_event(&self, event: &CodexEvent) -> Option<SessionBranchUpdate> {
+            let change = match event.method.as_str() {
+                "codex/processExited" => {
+                    self.disconnect(&event.project_path, "codex");
+                    return None;
+                }
+                "turn/started" => ExecutionEvent::Started,
+                "turn/completed" => ExecutionEvent::Finished,
+                _ => return None,
+            };
+            let id = event.params.get("threadId")?.as_str()?;
+            let turn = event
+                .params
+                .pointer("/turn/id")?
+                .as_str()
+                .filter(|id| !id.is_empty())?;
+            let key = Key::new(&event.project_path, "codex", id);
+            self.execution(key, change(Identity::Codex(turn.into())))
+        }
+
+        pub fn opencode_event(&self, event: &OpenCodeEvent) -> Option<SessionBranchUpdate> {
+            let change = match event.event_type.as_str() {
+                "server.disconnected" => {
+                    self.disconnect(&event.project_path, "opencode");
+                    return None;
+                }
+                "session.execution.started" => ExecutionEvent::Started,
+                "session.execution.succeeded"
+                | "session.execution.failed"
+                | "session.execution.interrupted" => ExecutionEvent::Finished,
+                _ => return None,
+            };
+            let id = event.data.get("sessionID")?.as_str()?;
+            let key = Key::new(&event.project_path, "opencode", id);
+            self.execution(key, change(Identity::OpenCode(event.created)))
+        }
+
+        pub fn antigravity_event(&self, event: &AntigravityEvent) -> Option<SessionBranchUpdate> {
+            let change = match event.method.as_str() {
+                "antigravity/processExited" => {
+                    self.disconnect(&event.project_path, "antigravity");
+                    return None;
+                }
+                "antigravity/turnStarted" => ExecutionEvent::Started,
+                "antigravity/turnCompleted" => ExecutionEvent::Finished,
+                _ => return None,
+            };
+            let id = event.session_id.as_deref()?;
+            let key = Key::new(&event.project_path, "antigravity", id);
+            self.execution(key, change(Identity::Antigravity))
+        }
+
+        fn execution(&self, key: Key, event: ExecutionEvent) -> Option<SessionBranchUpdate> {
+            self.actor
+                .call(move |tracking| {
+                    let key = tracking.resolve_key(key)?;
+                    match event {
+                        ExecutionEvent::Started(identity) => tracking.start(key, identity),
+                        ExecutionEvent::Finished(identity) => tracking.finish(key, identity),
+                    }
+                })
+                .flatten()
+        }
+
+        fn disconnect(&self, path: &str, provider: &'static str) {
+            let path = path.to_owned();
+            let _ = self.actor.call(move |tracking| {
+                tracking
+                    .active
+                    .retain(|key, _| key.path != path || key.provider != provider);
+            });
         }
     }
 }
+
+mod history {
+    use super::Key;
+    use crate::database::{SessionBranchHistory, WorkspaceDatabase};
+    use caelum_protocol::{SessionBranchUpdate, SessionDetails};
+    use std::collections::HashMap;
+
+    pub(super) struct History {
+        database: Option<WorkspaceDatabase>,
+        saved: HashMap<Key, SessionBranchHistory>,
+    }
+
+    impl History {
+        pub(super) fn new(database: Option<WorkspaceDatabase>) -> Self {
+            Self {
+                database,
+                saved: HashMap::new(),
+            }
+        }
+
+        pub(super) fn details(&mut self, key: Key, mut details: SessionDetails) -> SessionDetails {
+            if let Some(saved) = self.get(&key) {
+                details.branch.clone_from(&saved.branch);
+                details.branches.clone_from(&saved.branches);
+            } else if details.branch_is_current {
+                details.branch = None;
+                details.branches.clear();
+            } else if let Some(branch) = &details.branch {
+                let saved = self.store(key, Some(branch.clone()));
+                details.branches.clone_from(&saved.branches);
+            }
+            details.branch_is_current = false;
+            details
+        }
+
+        pub(super) fn record(
+            &mut self,
+            key: &Key,
+            branch: Option<String>,
+        ) -> Option<SessionBranchUpdate> {
+            if self.get(key).is_some_and(|saved| saved.branch == branch) {
+                return None;
+            }
+            let saved = self.store(key.clone(), branch);
+            Some(SessionBranchUpdate {
+                project_path: key.path.clone(),
+                provider: key.provider.clone(),
+                session_id: key.session.clone(),
+                branch: saved.branch.clone(),
+                branches: saved.branches.clone(),
+            })
+        }
+
+        fn get(&mut self, key: &Key) -> Option<&SessionBranchHistory> {
+            if !self.saved.contains_key(key) {
+                let saved = self
+                    .database
+                    .as_ref()?
+                    .session_branch(&key.path, &key.provider, &key.session)
+                    .ok()??;
+                self.saved.insert(key.clone(), saved);
+            }
+            self.saved.get(key)
+        }
+
+        fn store(&mut self, key: Key, branch: Option<String>) -> &SessionBranchHistory {
+            if let Some(database) = &self.database {
+                let _ = database.record_session_branch(
+                    &key.path,
+                    &key.provider,
+                    &key.session,
+                    branch.as_deref(),
+                );
+            }
+            let saved = self
+                .saved
+                .entry(key)
+                .or_insert_with(|| SessionBranchHistory {
+                    branch: None,
+                    branches: Vec::new(),
+                });
+            if let Some(name) = &branch {
+                if !saved.branches.contains(name) {
+                    saved.branches.push(name.clone());
+                }
+            }
+            saved.branch = branch;
+            saved
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use caelum_protocol::LineChanges;
+    use caelum_protocol::{AntigravityEvent, CodexEvent, LineChanges, OpenCodeEvent};
     use serde_json::json;
-    use std::{
-        fs,
-        path::Path,
-        process::Command,
-        sync::atomic::{AtomicU64, Ordering},
-    };
+    use std::{fs, process::Command};
+    use tempfile::TempDir;
 
-    struct Fixture(PathBuf);
+    struct Fixture(TempDir);
+
     impl Fixture {
         fn new() -> Self {
-            static NEXT: AtomicU64 = AtomicU64::new(0);
-            let path = std::env::temp_dir().join(format!(
-                "caelum-session-branches-{}-{}",
-                std::process::id(),
-                NEXT.fetch_add(1, Ordering::Relaxed)
-            ));
-            fs::create_dir_all(&path).unwrap();
-            let fixture = Self(path.canonicalize().unwrap());
+            let parent = std::env::temp_dir().canonicalize().unwrap();
+            let fixture = Self(tempfile::tempdir_in(parent).unwrap());
             git(&fixture.0, &["init", "-b", "main"]);
-            git(
-                &fixture.0,
-                &[
-                    "-c",
-                    "user.name=Test",
-                    "-c",
-                    "user.email=test@example.com",
-                    "commit",
-                    "--allow-empty",
-                    "-m",
-                    "Initial",
-                ],
-            );
+            git(&fixture.0, &["commit", "--allow-empty", "-m", "Initial"]);
             fixture
         }
+
         fn database(&self) -> WorkspaceDatabase {
-            WorkspaceDatabase::open(self.0.join("workspace.sqlite3")).unwrap()
+            WorkspaceDatabase::open(self.0.path().join("workspace.sqlite3")).unwrap()
         }
+
         fn path(&self) -> &str {
-            self.0.to_str().unwrap()
+            self.0.path().to_str().unwrap()
         }
     }
-    impl Drop for Fixture {
-        fn drop(&mut self) {
-            let _ = fs::remove_dir_all(&self.0);
-        }
-    }
-    fn git(path: &Path, args: &[&str]) {
+
+    fn git(path: impl AsRef<Path>, args: &[&str]) {
         let result = Command::new("git")
             .current_dir(path)
+            .args(["-c", "user.name=Test", "-c", "user.email=test@example.com"])
             .args(args)
             .output()
             .unwrap();
@@ -439,6 +435,7 @@ mod tests {
             String::from_utf8_lossy(&result.stderr)
         );
     }
+
     fn native(branch: Option<&str>, current: bool) -> SessionDetails {
         SessionDetails {
             branch: branch.map(str::to_owned),
@@ -450,23 +447,76 @@ mod tests {
             }),
         }
     }
-    fn codex(tracker: &SessionBranches, path: &str, session: &str, turn: &str, method: &str) {
-        let _ = tracker.codex_event(&CodexEvent {
+
+    fn codex(
+        tracker: &SessionBranches,
+        path: &str,
+        session: &str,
+        turn: &str,
+        method: &str,
+    ) -> Option<SessionBranchUpdate> {
+        tracker.codex_event(&CodexEvent {
             project_path: path.into(),
             method: method.into(),
             params: json!({"threadId": session, "turn": {"id": turn}}),
             request_id: None,
-        });
+        })
     }
-    fn opencode(tracker: &SessionBranches, path: &str, session: &str, event: &str) {
-        let _ = tracker.opencode_event(&OpenCodeEvent {
+
+    fn opencode(
+        tracker: &SessionBranches,
+        path: &str,
+        session: &str,
+        event: &str,
+    ) -> Option<SessionBranchUpdate> {
+        tracker.opencode_event(&OpenCodeEvent {
             project_path: path.into(),
             event_type: event.into(),
             data: json!({"sessionID": session}),
             id: None,
             created: None,
             location: None,
-        });
+        })
+    }
+
+    fn turn(
+        tracker: &SessionBranches,
+        path: &str,
+        provider: &str,
+        starting: bool,
+    ) -> Option<SessionBranchUpdate> {
+        match provider {
+            "codex" => {
+                let method = if starting {
+                    "turn/started"
+                } else {
+                    "turn/completed"
+                };
+                codex(tracker, path, "session", "turn", method)
+            }
+            "opencode" => {
+                let event = if starting {
+                    "session.execution.started"
+                } else {
+                    "session.execution.succeeded"
+                };
+                opencode(tracker, path, "session", event)
+            }
+            "antigravity" => {
+                let method = if starting {
+                    "antigravity/turnStarted"
+                } else {
+                    "antigravity/turnCompleted"
+                };
+                tracker.antigravity_event(&AntigravityEvent {
+                    project_path: path.into(),
+                    session_id: Some("session".into()),
+                    method: method.into(),
+                    params: json!({}),
+                })
+            }
+            _ => unreachable!(),
+        }
     }
 
     #[test]
@@ -483,12 +533,8 @@ mod tests {
         tracker.reset(database).unwrap();
         git(&fixture.0, &["checkout", "-b", "unowned"]);
         codex(&clone, path, "session", "old", "turn/completed");
-        assert_eq!(
-            clone
-                .details(path, "codex", "session", native(None, false))
-                .branches,
-            ["restored"]
-        );
+        let details = clone.details(path, "codex", "session", native(None, false));
+        assert_eq!(details.branches, ["restored"]);
     }
 
     #[test]
@@ -497,19 +543,10 @@ mod tests {
         let database = fixture.database();
         let tracker = SessionBranches::new(Some(database.clone()));
         let path = fixture.path();
-        assert_eq!(
-            tracker
-                .details(path, "codex", "same-id", native(Some("recorded"), false))
-                .branch
-                .as_deref(),
-            Some("recorded")
-        );
-        assert_eq!(
-            tracker
-                .details(path, "opencode", "same-id", native(Some("main"), true))
-                .branch,
-            None
-        );
+        let recorded = tracker.details(path, "codex", "same-id", native(Some("recorded"), false));
+        assert_eq!(recorded.branch.as_deref(), Some("recorded"));
+        let live = tracker.details(path, "opencode", "same-id", native(Some("main"), true));
+        assert_eq!(live.branch, None);
         codex(&tracker, path, "same-id", "turn-1", "turn/started");
         git(
             &fixture.0,
@@ -544,38 +581,14 @@ mod tests {
         drop(database);
         git(&fixture.0, &["checkout", "main"]);
         let restored = SessionBranches::new(Some(fixture.database()));
-        assert_eq!(
-            restored
-                .details(path, "codex", "same-id", native(Some("main"), false))
-                .branch
-                .as_deref(),
-            Some("feature/created-during-turn")
-        );
-        assert_eq!(
-            restored
-                .details(path, "opencode", "same-id", native(Some("main"), true))
-                .branch
-                .as_deref(),
-            Some("feature/other-session")
-        );
-        assert_eq!(
-            restored
-                .details(path, "codex", "same-id", native(None, false))
-                .branches,
-            ["recorded", "main", "feature/created-during-turn"]
-        );
-        assert_eq!(
-            restored
-                .details(path, "opencode", "same-id", native(None, false))
-                .branches,
-            ["feature/other-session"]
-        );
-        assert_eq!(
-            restored
-                .details(path, "opencode", "unobserved", native(Some("main"), true))
-                .branch,
-            None
-        );
+        let first = restored.details(path, "codex", "same-id", native(Some("main"), false));
+        assert_eq!(first, details);
+        let second = restored.details(path, "opencode", "same-id", native(Some("main"), true));
+        assert_eq!(second.branch.as_deref(), Some("feature/other-session"));
+        assert_eq!(second.branches, ["feature/other-session"]);
+        let unobserved =
+            restored.details(path, "opencode", "unobserved", native(Some("main"), true));
+        assert_eq!(unobserved.branch, None);
     }
 
     #[test]
@@ -604,39 +617,11 @@ mod tests {
 
     #[test]
     fn git_refresh_publishes_active_branch_changes_before_execution_finishes() {
-        for provider in ["codex", "opencode"] {
+        for provider in ["codex", "opencode", "antigravity"] {
             let fixture = Fixture::new();
             let tracker = SessionBranches::new(Some(fixture.database()));
             let path = fixture.path();
-            let event = |starting| {
-                if provider == "codex" {
-                    tracker.codex_event(&CodexEvent {
-                        project_path: path.into(),
-                        method: if starting {
-                            "turn/started"
-                        } else {
-                            "turn/completed"
-                        }
-                        .into(),
-                        params: json!({"threadId": "session", "turn": {"id": "turn"}}),
-                        request_id: None,
-                    })
-                } else {
-                    tracker.opencode_event(&OpenCodeEvent {
-                        project_path: path.into(),
-                        event_type: if starting {
-                            "session.execution.started"
-                        } else {
-                            "session.execution.succeeded"
-                        }
-                        .into(),
-                        data: json!({"sessionID": "session"}),
-                        id: None,
-                        created: None,
-                        location: None,
-                    })
-                }
-            };
+            let event = |starting| turn(&tracker, path, provider, starting);
             assert_eq!(event(true).unwrap().branch.as_deref(), Some("main"));
             let stale_status = GitClient::new().repository_status(path).unwrap();
             git(&fixture.0, &["checkout", "-b", "feature/live"]);
@@ -651,20 +636,12 @@ mod tests {
                 }]
             );
             assert!(tracker.refresh_checkout(&stale_status).is_empty());
-            assert_eq!(
-                tracker
-                    .details(path, provider, "session", native(Some("main"), false))
-                    .branch
-                    .as_deref(),
-                Some("feature/live")
-            );
+            let live = tracker.details(path, provider, "session", native(Some("main"), false));
+            assert_eq!(live.branch.as_deref(), Some("feature/live"));
             let restored = SessionBranches::new(Some(fixture.database()));
             assert_eq!(
-                restored
-                    .details(path, provider, "session", native(None, false))
-                    .branch
-                    .as_deref(),
-                Some("feature/live")
+                restored.details(path, provider, "session", native(None, false)),
+                live
             );
             git(&fixture.0, &["checkout", "--detach"]);
             assert_eq!(tracker.refresh_checkout(&stale_status)[0].branch, None);
@@ -675,30 +652,18 @@ mod tests {
             );
             git(&fixture.0, &["checkout", "main"]);
             assert!(tracker.refresh_checkout(&stale_status).is_empty());
-            assert_eq!(
-                tracker
-                    .details(path, provider, "session", native(Some("main"), false))
-                    .branch
-                    .as_deref(),
-                Some("feature/finished")
-            );
+            let finished = tracker.details(path, provider, "session", native(Some("main"), false));
+            assert_eq!(finished.branch.as_deref(), Some("feature/finished"));
         }
     }
 
     #[test]
     fn one_execution_keeps_multiple_branches_through_detach_and_a_cold_restart() {
-        for provider in ["codex", "opencode"] {
+        for provider in ["codex", "opencode", "antigravity"] {
             let fixture = Fixture::new();
             let tracker = SessionBranches::new(Some(fixture.database()));
             let path = fixture.path();
-            let start = |tracker: &SessionBranches| {
-                if provider == "codex" {
-                    codex(tracker, path, "session", "turn", "turn/started");
-                } else {
-                    opencode(tracker, path, "session", "session.execution.started");
-                }
-            };
-            start(&tracker);
+            turn(&tracker, path, provider, true).unwrap();
             let status = GitClient::new().repository_status(path).unwrap();
             for branch in ["feature/first", "feature/second", "feature/third"] {
                 git(&fixture.0, &["checkout", "-b", branch]);
@@ -719,7 +684,7 @@ mod tests {
 
             let tracker = SessionBranches::new(Some(fixture.database()));
             git(&fixture.0, &["checkout", "-b", "feature/after-restart"]);
-            start(&tracker);
+            turn(&tracker, path, provider, true).unwrap();
             let details = tracker.details(
                 path,
                 provider,
@@ -748,7 +713,7 @@ mod tests {
     fn overlapping_sessions_in_the_same_checkout_do_not_claim_each_others_branch() {
         let fixture = Fixture::new();
         let tracker = SessionBranches::new(Some(fixture.database()));
-        let nested = fixture.0.join("nested");
+        let nested = fixture.0.path().join("nested");
         fs::create_dir_all(&nested).unwrap();
         let nested = nested.to_str().unwrap();
         codex(&tracker, fixture.path(), "first", "turn-1", "turn/started");
@@ -764,44 +729,22 @@ mod tests {
             "turn/completed",
         );
         opencode(&tracker, nested, "second", "session.execution.succeeded");
-        assert_eq!(
-            tracker
-                .details(fixture.path(), "codex", "first", native(None, false))
-                .branch
-                .as_deref(),
-            Some("main")
-        );
-        assert_eq!(
-            tracker
-                .details(nested, "opencode", "second", native(None, false))
-                .branch,
-            None
-        );
-        assert_eq!(
-            tracker
-                .details(fixture.path(), "codex", "first", native(None, false))
-                .branches,
-            ["main"]
-        );
-        assert!(tracker
-            .details(nested, "opencode", "second", native(None, false))
-            .branches
-            .is_empty());
+        let first = tracker.details(fixture.path(), "codex", "first", native(None, false));
+        let second = tracker.details(nested, "opencode", "second", native(None, false));
+        assert_eq!(first.branch.as_deref(), Some("main"));
+        assert_eq!(first.branches, ["main"]);
+        assert_eq!(second.branch, None);
+        assert!(second.branches.is_empty());
         opencode(&tracker, nested, "second", "session.execution.started");
         opencode(&tracker, nested, "second", "session.execution.failed");
-        assert_eq!(
-            tracker
-                .details(nested, "opencode", "second", native(None, false))
-                .branch
-                .as_deref(),
-            Some("feature/ambiguous")
-        );
+        let second = tracker.details(nested, "opencode", "second", native(None, false));
+        assert_eq!(second.branch.as_deref(), Some("feature/ambiguous"));
     }
 
     #[test]
     fn linked_worktrees_are_independent_even_with_the_same_provider_session_id() {
         let fixture = Fixture::new();
-        let checkout = fixture.0.join("checkout");
+        let checkout = fixture.0.path().join("checkout");
         git(
             &fixture.0,
             &[
@@ -823,41 +766,16 @@ mod tests {
         assert_eq!(updates.len(), 1);
         assert_eq!(updates[0].project_path, path);
         assert_eq!(updates[0].branch.as_deref(), Some("feature/checkout"));
-        assert_eq!(
-            tracker
-                .details(fixture.path(), "codex", "same-id", native(None, false))
-                .branch
-                .as_deref(),
-            Some("main")
-        );
+        let root = tracker.details(fixture.path(), "codex", "same-id", native(None, false));
+        assert_eq!(root.branch.as_deref(), Some("main"));
         codex(&tracker, fixture.path(), "same-id", "a", "turn/completed");
         codex(&tracker, path, "same-id", "b", "turn/completed");
-        assert_eq!(
-            tracker
-                .details(fixture.path(), "codex", "same-id", native(None, false))
-                .branch
-                .as_deref(),
-            Some("feature/root")
-        );
-        assert_eq!(
-            tracker
-                .details(path, "codex", "same-id", native(None, false))
-                .branch
-                .as_deref(),
-            Some("feature/checkout")
-        );
-        assert_eq!(
-            tracker
-                .details(fixture.path(), "codex", "same-id", native(None, false))
-                .branches,
-            ["main", "feature/root"]
-        );
-        assert_eq!(
-            tracker
-                .details(path, "codex", "same-id", native(None, false))
-                .branches,
-            ["feature/worktree", "feature/checkout"]
-        );
+        let root = tracker.details(fixture.path(), "codex", "same-id", native(None, false));
+        let linked = tracker.details(path, "codex", "same-id", native(None, false));
+        assert_eq!(root.branch.as_deref(), Some("feature/root"));
+        assert_eq!(root.branches, ["main", "feature/root"]);
+        assert_eq!(linked.branch.as_deref(), Some("feature/checkout"));
+        assert_eq!(linked.branches, ["feature/worktree", "feature/checkout"]);
     }
 
     #[test]
@@ -869,34 +787,21 @@ mod tests {
         codex(&tracker, path, "session", "new", "turn/started");
         git(&fixture.0, &["checkout", "-b", "feature/new"]);
         codex(&tracker, path, "session", "old", "turn/completed");
-        assert_eq!(
-            tracker
-                .details(path, "codex", "session", native(None, false))
-                .branch
-                .as_deref(),
-            Some("main")
-        );
+        let previous = tracker.details(path, "codex", "session", native(None, false));
+        assert_eq!(previous.branch.as_deref(), Some("main"));
         codex(&tracker, path, "session", "new", "turn/completed");
         codex(&tracker, path, "session", "error", "turn/started");
-        fs::rename(fixture.0.join(".git"), fixture.0.join("hidden-git")).unwrap();
+        let root = fixture.0.path();
+        fs::rename(root.join(".git"), root.join("hidden-git")).unwrap();
         codex(&tracker, path, "session", "error", "turn/completed");
-        assert_eq!(
-            tracker
-                .details(path, "codex", "session", native(None, false))
-                .branch
-                .as_deref(),
-            Some("feature/new")
-        );
-        fs::rename(fixture.0.join("hidden-git"), fixture.0.join(".git")).unwrap();
+        let current = tracker.details(path, "codex", "session", native(None, false));
+        assert_eq!(current.branch.as_deref(), Some("feature/new"));
+        fs::rename(root.join("hidden-git"), root.join(".git")).unwrap();
         codex(&tracker, path, "session", "detach", "turn/started");
         git(&fixture.0, &["checkout", "--detach"]);
         codex(&tracker, path, "session", "detach", "turn/completed");
         let restored = SessionBranches::new(Some(fixture.database()));
-        assert_eq!(
-            restored
-                .details(path, "codex", "session", native(Some("main"), false))
-                .branch,
-            None
-        );
+        let detached = restored.details(path, "codex", "session", native(Some("main"), false));
+        assert_eq!(detached.branch, None);
     }
 }
