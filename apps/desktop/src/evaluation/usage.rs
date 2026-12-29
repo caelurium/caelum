@@ -12,10 +12,7 @@ use serde_json::json;
 
 pub(super) fn scene(s: &mut Workspace, project: &str, name: &str) {
     let l = live_mut(s);
-    if name == "vercel-stats" {
-        l.app.preferences.theme_family = "vercel".into();
-        l.app.preferences.accent_color = "theme".into();
-    }
+    super::vercel_theme(l, name == "vercel-stats");
     for (path, name) in [
         ("/projects/website", "website"),
         ("/projects/rune", "rune"),

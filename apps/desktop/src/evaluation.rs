@@ -15,7 +15,7 @@ mod work;
 mod worktrees;
 
 use crate::Workspace;
-use caelum_core::application::{Event, Provider, Scope};
+use caelum_core::application::{Attachment, Event, Provider, Scope};
 pub(super) use scenes::SCENES;
 use serde_json::json;
 
@@ -52,6 +52,23 @@ pub fn tick(app: &mut caelum_core::application::Workspace) {
     }
 }
 
+fn vercel_theme(l: &mut crate::live::Live, enabled: bool) {
+    if enabled {
+        l.app.preferences.theme_family = "vercel".into();
+        l.app.preferences.accent_color = "theme".into();
+    }
+}
+
+fn restore_hunks() -> String {
+    (0..24)
+        .map(|i| format!("-    restore_slot({i});\n+    restore_owned_slot(session, {i});\n"))
+        .collect()
+}
+
+fn caelum_image() -> Attachment {
+    Attachment::image("Caelum.png".into(), include_bytes!("../assets/icon.png")).unwrap()
+}
+
 fn polish_scene(state: &mut Workspace, name: &str) -> bool {
     if files::scene(state, name) {
         return true;
@@ -60,9 +77,9 @@ fn polish_scene(state: &mut Workspace, name: &str) -> bool {
         return false;
     };
     let project = "/projects/caelum";
-    let activity = name.strip_prefix("vercel-").unwrap_or(name);
+    let base = name.strip_prefix("vercel-").unwrap_or(name);
     if matches!(
-        activity,
+        base,
         "tool-running"
             | "tool-failure"
             | "tool-output-long"
@@ -73,17 +90,14 @@ fn polish_scene(state: &mut Workspace, name: &str) -> bool {
             | "compaction-error"
             | "compaction-interrupted"
     ) {
-        if name.starts_with("vercel-") {
-            l.app.preferences.theme_family = "vercel".into();
-            l.app.preferences.accent_color = "theme".into();
-        }
+        vercel_theme(l, name.starts_with("vercel-"));
         let conversation = &mut l.app.sessions[0].conversation;
         *conversation = Default::default();
         conversation.history(Provider::OpenCode, &[json!({"id":"prompt","type":"user","text":"Refine the tool calls and keep the conversation easy to follow."})], false);
-        if activity.starts_with("tool-") {
-            let failed = activity == "tool-failure";
-            let running = activity == "tool-running";
-            let output = match activity {
+        if base.starts_with("tool-") {
+            let failed = base == "tool-failure";
+            let running = base == "tool-running";
+            let output = match base {
                 "tool-output-long" => format!(
                     "Running workspace tests…\n{}\ntest result: ok. 320 passed; 0 failed\n",
                     (0..320).map(|i| format!("test application::session_{i:03}::restores_café_draft ... ok\n")).collect::<String>()
@@ -92,7 +106,7 @@ fn polish_scene(state: &mut Workspace, name: &str) -> bool {
                 "tool-search" => "Found 3 matches\n\nsrc/workspace.rs:42:    session.restore_draft();\nsrc/session.rs:128:    pub fn restore_draft(&mut self) {\ntests/session.rs:86:    fn restores_draft_after_switching_sessions() {".into(),
                 _ => "Compiling caelum-desktop…\nRunning workspace tests…".into(),
             };
-            let search = activity == "tool-search";
+            let search = base == "tool-search";
             conversation.history(Provider::OpenCode, &[json!({"id":"work","type":"assistant","content":[
                 {"id":"run","type":"tool","name":if search {"grep"} else {"bash"},"state":{"status":if failed {"error"} else if running {"running"} else {"completed"},"input":if search {json!({"pattern":"restore_draft"})} else {json!({"command":"cargo test --workspace","timeout":120000,"description":"Run the workspace tests"})},"metadata":{"durationMs":2500,"exit":if failed {Some(101)} else {None}},"error":if failed {Some("A workspace test failed. Open the output for details.")} else {None},"content":[{"type":"text","text":output}]}}
             ]})], false);
@@ -101,13 +115,13 @@ fn polish_scene(state: &mut Workspace, name: &str) -> bool {
                 l.expanded.insert((0, "opencode-tool-run".into()));
             }
         } else {
-            let status = match activity {
+            let status = match base {
                 "compaction-running" => "running",
                 "compaction-error" => "failed",
                 "compaction-interrupted" => "interrupted",
                 _ => "completed",
             };
-            let summary = if activity == "compaction" {
+            let summary = if base == "compaction" {
                 "## Working context\n\nRefine the native workspace while preserving **session ownership**.\n\n- Tool calls use compact headers and output-first details.\n- Successful commands show a tick.\n- Keep drafts and reading position when switching sessions.\n\n### Next step\n\nReview `apps/desktop/src/activity.rs` and capture the light and dark layouts."
             } else {
                 ""
@@ -120,20 +134,12 @@ fn polish_scene(state: &mut Workspace, name: &str) -> bool {
         }
         return true;
     }
-    let patch_scene = name.strip_prefix("vercel-").unwrap_or(name);
-    if matches!(patch_scene, "patch-short" | "patch-long" | "patch-multi") {
-        if name.starts_with("vercel-") {
-            l.app.preferences.theme_family = "vercel".into();
-            l.app.preferences.accent_color = "theme".into();
-        }
-        let patch = match patch_scene {
+    if matches!(base, "patch-short" | "patch-long" | "patch-multi") {
+        vercel_theme(l, name.starts_with("vercel-"));
+        let patch = match base {
             "patch-long" => format!(
                 "--- a/src/session.rs\n+++ b/src/session.rs\n@@ -40,24 +40,24 @@\n{}",
-                (0..24)
-                    .map(|i| format!(
-                        "-    restore_slot({i});\n+    restore_owned_slot(session, {i});\n"
-                    ))
-                    .collect::<String>()
+                restore_hunks()
             ),
             "patch-multi" => turns::MULTI_PATCH.into(),
             _ => "@@ -1 +1 @@\n-restore();\n+restore_owned_draft();\n".into(),
@@ -157,10 +163,7 @@ fn polish_scene(state: &mut Workspace, name: &str) -> bool {
             | "project-destinations"
             | "worktree-manager"
     ) {
-        if name == "sidebar-worktrees-vercel" {
-            l.app.preferences.theme_family = "vercel".into();
-            l.app.preferences.accent_color = "theme".into();
-        }
+        vercel_theme(l, name == "sidebar-worktrees-vercel");
         let mut trees = vec![
             json!({"path":project,"project":{"path":project,"name":"caelum"},"branch":"main","main":true,"locked":null,"prunable":null,"available":true}),
             json!({"path":"/projects/caelum-native","project":{"path":"/projects/caelum-native","name":"caelum-native"},"branch":"feat/native-workspace","main":false,"locked":null,"prunable":null,"available":true}),
@@ -238,16 +241,14 @@ fn polish_scene(state: &mut Workspace, name: &str) -> bool {
         return true;
     }
     if matches!(name, "vercel" | "vercel-settings") {
-        l.app.preferences.theme_family = "vercel".into();
-        l.app.preferences.accent_color = "theme".into();
+        vercel_theme(l, true);
         if name == "vercel-settings" {
             crate::panels::show(state, crate::panels::Screen::Settings);
         }
         return true;
     }
-    let about = name.strip_prefix("vercel-").unwrap_or(name);
     if matches!(
-        about,
+        base,
         "about"
             | "about-checking"
             | "about-current"
@@ -256,14 +257,11 @@ fn polish_scene(state: &mut Workspace, name: &str) -> bool {
             | "about-ahead"
             | "about-error"
     ) {
-        if name.starts_with("vercel-") {
-            l.app.preferences.theme_family = "vercel".into();
-            l.app.preferences.accent_color = "theme".into();
-        }
+        vercel_theme(l, name.starts_with("vercel-"));
         l.panels.settings_page = crate::settings::Page::About;
-        if about != "about" {
+        if base != "about" {
             use caelum_protocol::{UpdateCheck, UpdateStatus};
-            let (status, latest) = match about {
+            let (status, latest) = match base {
                 "about-current" => (UpdateStatus::UpToDate, env!("CARGO_PKG_VERSION")),
                 "about-ahead" => (UpdateStatus::Ahead, "0.1.0"),
                 _ => (UpdateStatus::Available, "0.2.0"),
@@ -273,7 +271,7 @@ fn polish_scene(state: &mut Workspace, name: &str) -> bool {
                 latest_version: latest.into(),
                 status,
                 release_url: format!("{}/tag/v{latest}", caelum_core::updates::RELEASES_URL),
-                download_url: (about != "about-release").then(|| {
+                download_url: (base != "about-release").then(|| {
                     format!(
                         "{}/download/v{latest}/Caelum-v{latest}-aarch64.dmg",
                         caelum_core::updates::RELEASES_URL
@@ -281,9 +279,9 @@ fn polish_scene(state: &mut Workspace, name: &str) -> bool {
                 }),
             });
         }
-        if matches!(about, "about-checking" | "about-error") {
+        if matches!(base, "about-checking" | "about-error") {
             l.app.task(caelum_core::application::Task::Updates);
-            if about == "about-error" {
+            if base == "about-error" {
                 for (id, command) in l.app.commands() {
                     if matches!(
                         command,
@@ -342,9 +340,8 @@ fn polish_scene(state: &mut Workspace, name: &str) -> bool {
         crate::panels::show(state, crate::panels::Screen::Session);
         return true;
     }
-    let worktrees = name.strip_prefix("vercel-").unwrap_or(name);
     if matches!(
-        worktrees,
+        base,
         "worktrees"
             | "worktrees-loading"
             | "worktrees-error"
@@ -352,13 +349,10 @@ fn polish_scene(state: &mut Workspace, name: &str) -> bool {
             | "worktree-discard"
             | "worktree-create"
     ) {
-        if name.starts_with("vercel-") {
-            l.app.preferences.theme_family = "vercel".into();
-            l.app.preferences.accent_color = "theme".into();
-        }
+        vercel_theme(l, name.starts_with("vercel-"));
         crate::panels::show(state, crate::panels::Screen::Worktrees);
         let l = state.live.as_mut().unwrap();
-        if worktrees == "worktrees-loading" {
+        if base == "worktrees-loading" {
             return true;
         }
         let mut listing: caelum_protocol::GitWorktrees = serde_json::from_value(json!({
@@ -368,7 +362,7 @@ fn polish_scene(state: &mut Workspace, name: &str) -> bool {
                 {"path":"/Users/oscar/.caelum/worktrees/caelum-7d0420ab/feat-native","project":{"path":"/Users/oscar/.caelum/worktrees/caelum-7d0420ab/feat-native","name":"Caelum"},"branch":"feat/native","main":false,"locked":null,"prunable":null,"available":true}
             ]
         })).unwrap();
-        if worktrees == "worktrees-empty" {
+        if base == "worktrees-empty" {
             listing.worktrees.retain(|tree| tree.main);
         }
         worktrees::seed(l, listing);
@@ -386,14 +380,14 @@ fn polish_scene(state: &mut Workspace, name: &str) -> bool {
             )],
         );
         finish_fixture_reads(l);
-        if worktrees == "worktree-discard" {
+        if base == "worktree-discard" {
             worktrees::discard(l, project);
         }
-        if worktrees == "worktrees-error" {
+        if base == "worktrees-error" {
             l.app.services.checkouts.get_mut(project).unwrap().error =
                 Some("This worktree is locked. Unlock it in Git before removing it.".into());
         }
-        if worktrees == "worktree-create" {
+        if base == "worktree-create" {
             crate::worktree::open(state, project.into(), Provider::OpenCode);
         }
         return true;
@@ -574,11 +568,7 @@ fn polish_scene(state: &mut Workspace, name: &str) -> bool {
         return true;
     }
     if name == "messages" {
-        let attachment = caelum_core::application::Attachment::image(
-            "Caelum.png".into(),
-            include_bytes!("../assets/icon.png"),
-        )
-        .unwrap();
+        let attachment = caelum_image();
         let files = json!({"version":1,"files":[
             {"id":"session-source","path":"src/session.rs","content":"let owner = session.key();","startLine":12,"endLine":12,"truncated":false},
             {"id":"session-fixture","path":"tests/fixtures/independent-session-drafts/input.json","content":"{}","truncated":true}
@@ -669,6 +659,18 @@ pub fn design() -> Workspace {
     state
 }
 
+pub(crate) fn delivery_git(state: &mut Workspace) -> &mut caelum_protocol::GitRepositoryStatus {
+    let checkout = crate::live::live_mut(state)
+        .app
+        .services
+        .checkouts
+        .get_mut("/projects/caelum")
+        .unwrap();
+    let git = checkout.git.as_mut().unwrap();
+    git.branch = Some("feat/session-navigation".into());
+    git
+}
+
 pub(crate) fn density_scene(
     state: &mut Workspace,
     density: caelum_core::application::TranscriptDensity,
@@ -742,10 +744,7 @@ pub fn scene(state: &mut Workspace, name: &str) {
         return;
     }
     if matches!(name, "tools" | "tools-collapsed" | "vercel-tools") {
-        if name == "vercel-tools" {
-            l.app.preferences.theme_family = "vercel".into();
-            l.app.preferences.accent_color = "theme".into();
-        }
+        vercel_theme(l, name == "vercel-tools");
         let session = &mut l.app.sessions[0];
         session.conversation = Default::default();
         session.conversation.history(Provider::OpenCode,&[json!({"id":"prompt","type":"user","text":"Restore native workspace parity and verify the interactions."}),json!({"id":"work","type":"assistant","content":[
@@ -764,11 +763,7 @@ pub fn scene(state: &mut Workspace, name: &str) {
         return;
     }
     if matches!(name, "images" | "image-preview") {
-        let attachment = caelum_core::application::Attachment::image(
-            "Caelum.png".into(),
-            include_bytes!("../assets/icon.png"),
-        )
-        .unwrap();
+        let attachment = caelum_image();
         l.app.attach(0, attachment.clone());
         l.app.sessions[0].conversation.history(Provider::OpenCode,&[json!({"id":"image","type":"user","text":"Use this icon in the native app.","files":[{"mime":"image/png","uri":attachment.content,"name":"Caelum.png"}]})],false);
         if name == "image-preview" {

@@ -1029,7 +1029,10 @@ def check_expectations(tree, expect):
             element.get("role") == "code" and visible(element)
             for element in elements
         )
-        or not any(expect.source in (element.get("text") or "") for element in elements)
+        or not any(
+            expect.source in (element.get("text") or "") and visible(element)
+            for element in elements
+        )
     ):
         raise NotReady("native preview is not settled: raw source block is missing")
 
