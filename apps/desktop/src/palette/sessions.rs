@@ -1,28 +1,36 @@
 use super::{Action, BadgeTone, Entry, Section, title_rank};
 use crate::{checkouts, live::Live};
 use caelum_core::{application::FeedSession, remote::Turn};
-use std::cmp::Reverse;
+use std::{cmp::Reverse, collections::BinaryHeap};
 
 /// Returns the number of additional matches outside the short list.
 pub(super) fn append(l: &Live, query: &str, split: bool, entries: &mut Vec<Entry>) -> usize {
-    // Rank across the entire history before building any of the displayed rows.
+    // Keep only the best rows while ranking the entire history. The worst
+    // retained match sits at the root, including recency and identity ties.
     let app = &l.app;
     let limit = if query.is_empty() { 8 } else { 24 };
-    let mut matches: Vec<_> = app
+    let mut matches = BinaryHeap::with_capacity(limit);
+    let mut more = 0;
+    for (id, title, at) in app
         .switcher_sessions(query)
         .filter(|(id, _, _)| !split || super::splits::session_allowed(l, id))
-        .map(|(id, title, at)| (title_rank(title, query), Reverse(at), Reverse(id), title))
-        .collect();
-    let more = matches.len().saturating_sub(limit);
-    if matches.len() > limit {
-        matches.select_nth_unstable(limit);
-        matches.truncate(limit);
+    {
+        let candidate = (title_rank(title, query), Reverse(at), Reverse(id), title);
+        if matches.len() < limit {
+            matches.push(candidate);
+        } else {
+            more += 1;
+            if let Some(mut worst) = matches.peek_mut()
+                && candidate < *worst
+            {
+                *worst = candidate;
+            }
+        }
     }
-    matches.sort_unstable();
     let selected = crate::split::composer_target(l)
         .map(FeedSession::Local)
         .or_else(|| app.selected_feed_session());
-    for (_, _, Reverse(id), title) in matches {
+    for (_, _, Reverse(id), title) in matches.into_sorted_vec() {
         let (location, provider, working, archived) = match &id {
             FeedSession::Local(i) => {
                 let session = &app.sessions[*i];
@@ -56,7 +64,7 @@ pub(super) fn append(l: &Live, query: &str, split: bool, entries: &mut Vec<Entry
         };
         entries.push(Entry::new(
             Section::Sessions,
-            title,
+            title.to_owned(),
             format!("{location} · {provider}"),
             None,
             badge,

@@ -16,6 +16,7 @@ fn terminal(bytes: &str, cols: u16, rows: u16, scale: f32) -> (Runtime<Tab>, f32
         title: String::new(),
         scrollback_rows: 0.0,
         session: PtySession::fixture(cols, rows, bytes.as_bytes()),
+        viewport: Default::default(),
     };
     let mut rt = Runtime::with_text(
         tab,
