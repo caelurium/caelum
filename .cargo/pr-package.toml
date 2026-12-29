@@ -11,7 +11,3 @@ codegen-units = 16
 [profile.release.package.caelum-cli]
 opt-level = 1
 codegen-units = 16
-
-# The updater harness builds the core test binary for one ignored test.
-[profile.test.package.caelum-core]
-opt-level = 0

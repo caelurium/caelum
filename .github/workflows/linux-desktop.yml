@@ -72,6 +72,10 @@ jobs:
           exit "$(cat "$RUNNER_TEMP/apt.status")"
       - name: Lint Linux desktop and tests
         run: cargo clippy --locked --timings -p caelum-desktop --all-targets -- -D warnings
+      - &ci-profile
+        name: configure-ci-profile
+        if: hashFiles('.cargo/ci.toml') != ''
+        run: cat .cargo/ci.toml >> "$CARGO_HOME/config.toml"
       - name: Run Linux desktop interaction tests
         run: dbus-run-session -- cargo test --locked --timings -p caelum-desktop -- --test-threads=4
       - name: Upload Cargo build timings
@@ -114,6 +118,7 @@ jobs:
           TARGET: ${{ matrix.arch }}-unknown-linux-gnu
           RELEASE_TAG: ${{ inputs.release_tag }}
         run: bash scripts/release/package_linux_assets.sh
+      - *ci-profile
       - name: Verify X11, Wayland and update relaunch on the packaged AppImage
         run: bash scripts/release/smoke_linux_package.sh "$RUNNER_TEMP"/release/*.AppImage
       - name: Upload Linux AppImage

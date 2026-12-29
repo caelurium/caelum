@@ -12,10 +12,13 @@ cold/warm URL handling, hidden-window reopening, draft restoration, quit and
 updater installation/rollback. The release workflow uses this same path on
 native Apple Silicon hosts and retains Cargo build timing reports.
 
-PR package jobs use [workspace profile overrides](../../.cargo/pr-package.toml).
+CI [skips optimization](../../.cargo/ci.toml) for the core and desktop crates
+when compiling tests, the updater harness and the preview executable. These
+crates rebuild on each runner; dependencies keep their cached optimization level.
+
+PR package jobs use [release profile overrides](../../.cargo/pr-package.toml).
 They keep the cached release dependencies and thin LTO, but split the core, CLI
-and desktop crates into 16 codegen units at optimization level 1. The separate
-updater test harness skips optimizing the core crate. On a cold cache, the
+and desktop crates into 16 codegen units at optimization level 1. On a cold cache, the
 [PR setup](../../scripts/release/configure_pr_package.sh) applies the cheaper
 settings to dependencies for the missing profile too. Manual and release builds
 use the shipping profile; measure binary size and runtime on those artifacts.
