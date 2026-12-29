@@ -70,6 +70,16 @@ fn bare_declarations_must_open_a_closed_unlabelled_fence() {
 }
 
 #[test]
+fn decoded_info_never_mislabels_raw_source_or_extends_bare_to_comma_info() {
+    for source in [
+        "```merm&#97;id\nflowchart LR\nA --> B\n```\n",
+        "```,foo\nflowchart LR\nA --> B\n```\n",
+    ] {
+        assert!(plan(source).is_none(), "{source}");
+    }
+}
+
+#[test]
 fn bare_fence_detection_recovers_after_an_implicit_quote_boundary() {
     let source = "> ```text\n> flowchart LR\n>\noutside\n\n\
                   ```\nsequenceDiagram\nA->>B: Hi\n```\n";

@@ -481,6 +481,7 @@ mod tests {
             assert_visible(&mut rt, key);
         }
         let browse = element(&rt, "ssh-browse");
+        assert_eq!(browse.label.as_deref(), Some("Browse…"));
         assert!(browse.focusable);
 
         click(&mut rt, "ssh-browse");
