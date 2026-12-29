@@ -259,6 +259,39 @@ fn content_search_distinguishes_empty_and_limited_results_from_git_errors() {
     assert_eq!(result["matches"].as_array().unwrap().len(), 200);
     assert_eq!(result["truncated"], true);
 
-    fs::write(root.join(".git/index"), "corrupt").unwrap();
-    assert!(!search(&root).status.success());
+    // Some Git versions ignore a corrupt index when searching untracked files.
+    // Keep the real root check and fail only the search subprocess.
+    let bin = tempfile::tempdir().unwrap();
+    crate::test_support::write_executable(
+        &bin.path().join("git"),
+        r#"#!/bin/sh
+export PATH="$FIXTURE_PATH"
+for arg do
+    if [ "$arg" = grep ]; then
+        echo "simulated grep failure" >&2
+        exit 2
+    fi
+done
+exec git "$@"
+"#,
+    );
+    let original = std::env::var_os("PATH").unwrap();
+    let path = std::env::join_paths(
+        std::iter::once(bin.path().to_owned()).chain(std::env::split_paths(&original)),
+    )
+    .unwrap();
+    let failed = Command::new("sh")
+        .arg("-c")
+        .arg(content_search(root.to_str().unwrap(), "it's here"))
+        .env("PATH", path)
+        .env("FIXTURE_PATH", original)
+        .output()
+        .unwrap();
+    assert!(!failed.status.success(), "{failed:?}");
+    let diagnostic = String::from_utf8_lossy(&failed.stderr);
+    assert!(
+        diagnostic.contains("simulated grep failure"),
+        "{diagnostic}"
+    );
+    assert!(diagnostic.contains("git grep failed"), "{diagnostic}");
 }
