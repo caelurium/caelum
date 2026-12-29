@@ -1,17 +1,47 @@
-//! The shared personal-host detail: path input, one contextual primary action,
-//! source/default hint and the saved checkout rows.
+//! Shared personal-host detail for Settings and the checkout picker.
+mod controls;
+
+use super::{active, active_mut, checkout, in_picker};
 use crate::{
     Workspace,
     live::{Live, live, live_mut},
-    ui,
+    remote::{machine_identity, ssh_stats},
+    settings, ui,
 };
-use rune::{El, Key, col, icon, row, text};
-use rune_kit::{ButtonVariant, Kit, glyphs};
+use caelum_core::remote::SshMachine;
+use rune::{El, col, icon, row, text};
+use rune_kit::{ButtonVariant, Kit};
 
-fn header(l: &Live, k: &Kit, id: &str, machine: &caelum_core::remote::SshMachine) -> El {
-    let picker = super::in_picker(l);
-    let stats = super::active(l).show_stats;
-    let identity = super::super::machine_identity(
+pub(super) fn folder_row(label: El, focused: bool, k: &Kit) -> El {
+    k.interactive(
+        row()
+            .w_full()
+            .px(8.)
+            .center_y()
+            .radius(k.radius.md)
+            .fill(if focused {
+                k.c.hover
+            } else {
+                rune::Color::TRANSPARENT
+            })
+            .child(icon(&ui::FOLDER, 14.).color(k.c.icon_muted).a11y_hidden())
+            .child(
+                label
+                    .color(k.c.text_base)
+                    .min_w(0.)
+                    .grow(1.)
+                    .truncate_middle(),
+            ),
+    )
+    .role("button")
+    .focusable(true)
+    .focus_ring(1.5, -1.5, k.c.border_focus)
+}
+
+fn header(l: &Live, k: &Kit, id: &str, machine: &SshMachine) -> El {
+    let picker = in_picker(l);
+    let stats = active(l).show_stats;
+    let identity = machine_identity(
         &machine.name,
         &machine.display_address(),
         if picker {
@@ -36,7 +66,7 @@ fn header(l: &Live, k: &Kit, id: &str, machine: &caelum_core::remote::SshMachine
             ui::Button::new("Machine stats")
                 .variant(ButtonVariant::GhostMuted)
                 .on_press(|s: &mut Workspace| {
-                    let state = super::active_mut(live_mut(s));
+                    let state = active_mut(live_mut(s));
                     state.show_stats = !state.show_stats;
                 })
                 .build(k)
@@ -73,98 +103,22 @@ pub(super) fn folders(s: &Workspace, k: &Kit, id: &str) -> El {
     let Some(machine) = l.app.remote.saved.ssh_machines.get(id) else {
         return ui::caption("Saved SSH machine removed.", k);
     };
-    let owner = id.to_owned();
-    let enter_owner = owner.clone();
-    let browse_owner = owner.clone();
-    let p = super::active(l);
-    let browsing = p.browse.is_open(id);
-    let pending = p.browse.pending(id);
-    let creating = p.create.pending();
-    let action = super::create::action(&p.path.text);
-    let (label, key) = match action {
-        super::create::Action::Clone => ("Clone repository", "ssh-create-checkout"),
-        super::create::Action::Create => ("Create checkout", "ssh-create-checkout"),
-        super::create::Action::Open => ("Open checkout", "ssh-open-checkout"),
-    };
-    let picker = super::in_picker(l);
-    let mut view = col()
+    let p = active(l);
+    let picker = in_picker(l);
+    let view = col()
         .w_full()
         .gap(if picker { 16.0 } else { 10.0 })
         .child(header(l, k, id, machine))
-        .children(
-            p.show_stats
-                .then(|| super::super::ssh_stats::details(l, id, k)),
-        );
-    let harness = super::harness(s, k, id);
-    let path = col()
-        .w_full()
-        .gap(4.0)
-        .child(
-            row()
-                .w_full()
-                .flex_wrap()
-                .gap(8.0)
-                .center_y()
-                .child(
-                    ui::field(
-                        &p.path,
-                        "Checkout folder or Git URL",
-                        "Folder or Git URL",
-                        k,
-                    )
-                    .grow(1.0)
-                    .min_w(160.0)
-                    .key("ssh-checkout-path")
-                    .help(p.path.text.clone())
-                    .on_edit(|s: &mut Workspace| &mut super::active_mut(live_mut(s)).path)
-                    .on_input_change(|s: &mut Workspace, _| {
-                        super::browse::path_edited(s);
-                        super::create::cancel(s);
-                    })
-                    .on_input_key(move |s: &mut Workspace, event, _| {
-                        if event.key != Key::Enter {
-                            return false;
-                        }
-                        super::create::start(s, &enter_owner);
-                        true
-                    }),
-                )
-                .children((action != super::create::Action::Clone).then(|| {
-                    ui::Button::new(if browsing { "Close" } else { "Browse…" })
-                        .variant(ButtonVariant::Neutral)
-                        .disabled(creating)
-                        .on_press(move |s: &mut Workspace| super::browse::toggle(s, &browse_owner))
-                        .build(k)
-                        .expanded(browsing)
-                        .key("ssh-browse")
-                }))
-                .child(if creating {
-                    ui::Button::new("Cancel")
-                        .variant(ButtonVariant::GhostMuted)
-                        .on_press(super::create::cancel)
-                        .build(k)
-                        .key("ssh-create-checkout")
-                } else {
-                    ui::Button::new(label)
-                        .variant(ButtonVariant::Contrast)
-                        .disabled(pending)
-                        .on_press(move |s: &mut Workspace| super::create::start(s, &owner))
-                        .build(k)
-                        .key(key)
-                }),
-        )
-        .children(create_hint(s, k));
-    view = if picker {
+        .children(p.show_stats.then(|| ssh_stats::details(l, id, k)));
+    let harness = controls::harness(&l.app, p, id, k);
+    let path = controls::path(p, id, k);
+    let view = if picker {
         view.child(ui::divider(k)).child(harness).child(path)
     } else {
-        view.child(crate::settings::group(
-            "Checkout",
-            [harness, path.py(10.)],
-            k,
-        ))
+        view.child(settings::group("Checkout", [harness, path.py(10.)], k))
     };
-    view = view
-        .children(super::browse::view(s, k, id))
+    let view = view
+        .children(p.browser(id).map(|browser| browser.view(k)))
         .children(p.create.error.as_ref().map(|error| {
             ui::notice("Couldn’t create the SSH checkout", error, k)
                 .role("alert")
@@ -175,151 +129,18 @@ pub(super) fn folders(s: &Workspace, k: &Kit, id: &str) -> El {
                 .as_ref()
                 .map(|error| ui::notice("Couldn’t open the SSH checkout", error, k).role("alert")),
         );
-    let mut checkouts: Vec<_> = l
-        .app
-        .remote
-        .saved
-        .checkouts
-        .iter()
-        .filter(|(_, checkout)| checkout.ssh_machine_id() == Some(id))
-        .collect();
-    checkouts.sort_by_key(|(_, c)| c.root.as_deref().unwrap_or(&c.source.repository));
-    if !checkouts.is_empty() {
-        let mut rows = col()
-            .w_full()
-            .focus_group()
-            .role("list")
-            .label("Saved checkouts");
-        for (index, (checkout_id, checkout)) in checkouts.into_iter().enumerate() {
-            if index > 0 {
-                rows = rows.child(ui::divider(k));
-            }
-            let root = checkout
-                .root
-                .as_deref()
-                .unwrap_or(&checkout.source.repository);
-            let provider = super::checkout_provider(&l.app, Some(checkout_id), p.provider);
-            let lane = crate::remote::native::personal_lane(&l.app, checkout_id, Some(provider));
-            let branch = crate::checkouts::branch_label(
-                &l.app,
-                &caelum_core::remote::native::project_key(&lane),
-            )
-            .or_else(|| checkout.branch())
-            .filter(|b| Some(*b) != checkout.personal_folder());
-            let connection = l.native.status(&lane);
-            let owner = checkout_id.clone();
-            let key = format!("ssh-checkout-{checkout_id}");
-            let focused = l.focus_key.as_deref() == Some(&key);
-            rows = rows.child(
-                k.interactive(
-                    row()
-                        .w_full()
-                        .min_h(40.0)
-                        .py(7.0)
-                        .px(8.0)
-                        .radius(k.radius.md)
-                        .fill(if focused {
-                            k.c.hover
-                        } else {
-                            rune::Color::TRANSPARENT
-                        })
-                        .hover_group()
-                        .gap(10.0)
-                        .center_y()
-                        .child(icon(&ui::FOLDER, 14.0).color(k.c.icon_muted).a11y_hidden())
-                        .child(
-                            text(root)
-                                .font(k.ty.mono)
-                                .color(k.c.text_base)
-                                .min_w(0.0)
-                                .grow(1.0)
-                                .truncate_middle()
-                                .help_when_truncated(root),
-                        )
-                        .children(branch.map(|branch| {
-                            ui::metadata(branch, k)
-                                .max_w(144.)
-                                .min_w(0.)
-                                .shrink()
-                                .truncate_middle()
-                                .help_when_truncated(branch)
-                        }))
-                        .children(connection.map(|status| {
-                            crate::remote::status::status_with(
-                                &l.app.remote,
-                                checkout_id,
-                                checkout,
-                                Some(status),
-                            )
-                            .view(k)
-                        }))
-                        .child(ui::caption(provider.name(), k))
-                        .child(
-                            icon(&glyphs::CARET_RIGHT, 12.0)
-                                .color(k.c.icon_muted)
-                                .group_color(k.c.icon_base)
-                                .a11y_hidden(),
-                        ),
-                )
-                .role("button")
-                .label(format!("Open {root} with {}", provider.name()))
-                .description(branch.map_or_else(|| root.to_owned(), |b| format!("{root} · {b}")))
-                .focusable(true)
-                .focus_ring(1.5, -1.5, k.c.border_focus)
-                .key(key)
-                .on_press(move |s: &mut Workspace| super::open_saved(s, &owner)),
-            );
-        }
-        view = if picker {
-            view.child(ui::divider(k))
-                .child(
-                    text("Saved checkouts")
-                        .font(crate::theme::row_title(k))
-                        .color(k.c.text_base),
-                )
-                .child(rows)
-        } else {
-            view.child(crate::settings::group("Saved checkouts", [rows], k))
-        };
-    }
-    view
-}
-
-fn create_hint(s: &Workspace, k: &Kit) -> Option<El> {
-    let p = super::active(live(s));
-    let action = super::create::action(&p.path.text);
-    if action == super::create::Action::Open {
-        return None;
-    }
-    if p.create.pending() {
-        let busy = if action == super::create::Action::Clone {
-            "Cloning repository…"
-        } else {
-            "Creating checkout…"
-        };
-        return Some(
-            ui::busy_text(busy, k.ty.small, k)
-                .role("status")
-                .key("ssh-create-hint"),
-        );
-    }
-    if action == super::create::Action::Clone {
-        return None;
-    }
-    let (hint, help) = match &p.source {
-        Some(source) => (
-            format!("Checkout for {}", source.label),
-            format!("{} · ~/.caelum/checkouts", source.path),
-        ),
-        None => (
-            "Default workspace".into(),
-            "Creates or reopens the workspace on this machine.".into(),
-        ),
+    let Some(rows) = checkout::saved(l, id, p.provider, k) else {
+        return view;
     };
-    Some(
-        ui::caption(&hint, k)
-            .wrap()
-            .help(help)
-            .key("ssh-create-hint"),
-    )
+    if picker {
+        view.child(ui::divider(k))
+            .child(
+                text("Saved checkouts")
+                    .font(crate::theme::row_title(k))
+                    .color(k.c.text_base),
+            )
+            .child(rows)
+    } else {
+        view.child(settings::group("Saved checkouts", [rows], k))
+    }
 }

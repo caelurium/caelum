@@ -1,7 +1,7 @@
 use crate::{Workspace, live::live_mut, panels::Screen, settings::Page};
 use caelum_core::{
     application::Provider,
-    remote::{Connection, SshMachine},
+    remote::{Connection, SshMachine, native::SshDirectory},
 };
 
 pub(crate) fn scene(s: &mut Workspace, name: &str) {
@@ -153,7 +153,26 @@ pub(crate) fn scene(s: &mut Workspace, name: &str) {
         }
         "ssh-folders" => {
             super::select(s, &first);
-            super::browse::scene(live_mut(s), &first);
+            let l = live_mut(s);
+            let target = super::Target::capture(l, &first).unwrap();
+            let directory = SshDirectory {
+                path: "/srv/projects".into(),
+                folders: [
+                    "api",
+                    "caelum",
+                    "caelum-desktop",
+                    "caelum-web",
+                    "docs",
+                    "rune",
+                    "tools",
+                ]
+                .map(String::from)
+                .into(),
+                truncated: false,
+            };
+            let p = super::active_mut(l);
+            p.path.replace_text(&directory.path);
+            p.browser = Some(super::browse::Browser::ready(target, directory));
         }
         "ssh-machine-detail" => {
             super::select(s, &first);

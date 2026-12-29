@@ -218,7 +218,7 @@ fn ssh_details(s: &Workspace, k: &Kit, id: &str, c: &Checkout, machine_id: &str)
         .gap(6.)
         .child(status.view(k))
         .children(action.map(|a| a.key("ssh-reconnect")));
-    let path = c.root.as_deref().unwrap_or(&c.source.repository);
+    let path = super::personal::checkout_root(c);
     let copy_key = crate::code_view::source_key(id, "ssh-copy-root");
     let copy = crate::copy_feedback::button(s, &copy_key, "Copy checkout path")
         .on_press({

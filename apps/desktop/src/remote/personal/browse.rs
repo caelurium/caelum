@@ -1,50 +1,24 @@
-//! Inline remote folder browser for saved personal SSH machines. The SSH work
-//! stays in caelum-core; this module only keeps the transient picker state.
+//! Transient SSH directory navigation. Only a successful read updates the path field.
 mod folders;
+mod panel;
+#[cfg(test)]
+mod tests;
 
-use crate::{
-    Workspace,
-    live::{Live, live, live_mut},
-    panels::Screen,
-    settings::Page,
-    ui,
-};
+use super::{State, Surface, Target, active, active_mut};
+use crate::{Workspace, live::live_mut};
+use caelum_core::application::Workspace as Application;
 #[cfg(not(test))]
 use caelum_core::remote::native::{SshDirectoryRequest as Request, browse_ssh_directory};
 use caelum_core::remote::{SshMachine, native::SshDirectory};
-use rune::{El, Tx, Waker, col, row, text};
-use rune_kit::{ButtonVariant, Kit};
+use rune::{Tx, Waker};
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(super) enum Surface {
-    Settings(Option<u64>),
-    Setup(Option<u64>),
-}
+#[cfg(test)]
+type Request = super::test_support::Request<SshDirectory>;
 
-impl Surface {
-    pub(super) fn current(l: &Live) -> Option<Self> {
-        match l.panels.overlay() {
-            Some(Screen::VmSetup) if super::in_picker(l) => Some(Self::Setup(l.panels.route_id())),
-            Some(Screen::Settings) if l.panels.settings_page == Page::Remote => {
-                Some(Self::Settings(l.panels.route_id()))
-            }
-            _ => None,
-        }
-    }
-}
-
-#[derive(Default)]
-pub(crate) struct State {
-    browser: Option<Browser>,
-}
-
-struct Browser {
-    machine_id: String,
-    machine: SshMachine,
-    surface: Surface,
+pub(super) struct Browser {
+    target: Target,
     phase: Phase,
-    /// The path field text this browser is allowed to replace. Any manual edit
-    /// closes the browser before a result can land.
+    /// Exact field text this browser may replace, including trailing spaces.
     expected: String,
 }
 
@@ -61,72 +35,52 @@ enum Phase {
     },
 }
 
-#[cfg(test)]
-struct Request(Option<Result<SshDirectory, String>>);
-
-#[cfg(test)]
-impl Request {
-    fn try_recv(&mut self) -> Option<Result<SshDirectory, String>> {
-        self.0.take()
-    }
-}
-
 impl State {
-    pub(super) fn close(&mut self) -> bool {
-        self.browser.take().is_some()
-    }
-
-    pub(super) fn is_open(&self, machine_id: &str) -> bool {
+    pub(super) fn browser(&self, machine_id: &str) -> Option<&Browser> {
         self.browser
             .as_ref()
-            .is_some_and(|browser| browser.machine_id == machine_id)
-    }
-
-    pub(super) fn pending(&self, machine_id: &str) -> bool {
-        self.browser.as_ref().is_some_and(|browser| {
-            browser.machine_id == machine_id && matches!(browser.phase, Phase::Loading { .. })
-        })
-    }
-
-    fn open(
-        &mut self,
-        machine_id: &str,
-        machine: SshMachine,
-        field: String,
-        surface: Surface,
-        wake: Option<Waker>,
-    ) {
-        self.close();
-        let phase = match start_directory(&field) {
-            Ok(directory) => start_phase(machine.clone(), directory, wake),
-            Err(error) => Phase::Failed {
-                requested: None,
-                error,
-                retry: false,
-            },
-        };
-        self.browser = Some(Browser {
-            machine_id: machine_id.to_owned(),
-            machine,
-            surface,
-            phase,
-            expected: field,
-        });
+            .filter(|b| b.target.machine_id == machine_id)
     }
 }
 
-fn start_phase(machine: SshMachine, directory: Option<String>, wake: Option<Waker>) -> Phase {
-    match request(machine, directory.clone(), wake) {
-        Ok(request) => Phase::Loading {
-            request,
-            requested: directory,
-        },
+impl Browser {
+    pub(super) fn pending(&self) -> bool {
+        matches!(self.phase, Phase::Loading { .. })
+    }
+
+    pub(super) fn ready(target: Target, directory: SshDirectory) -> Self {
+        Self {
+            expected: directory.path.clone(),
+            phase: Phase::Ready(folders::Listing::new(&target.machine_id, directory)),
+            target,
+        }
+    }
+}
+
+fn start_phase(machine: &SshMachine, requested: Option<String>, wake: Option<Waker>) -> Phase {
+    match request(machine, requested.clone(), wake) {
+        Ok(request) => Phase::Loading { request, requested },
         Err(error) => Phase::Failed {
-            requested: directory,
+            requested,
             error,
             retry: true,
         },
     }
+}
+
+#[cfg(not(test))]
+fn request(
+    machine: &SshMachine,
+    directory: Option<String>,
+    wake: Option<Waker>,
+) -> Result<Request, String> {
+    let wake = wake.ok_or("Folder browsing needs the desktop runtime.")?;
+    browse_ssh_directory(machine.clone(), directory, move || wake())
+}
+
+#[cfg(test)]
+fn request(_: &SshMachine, _: Option<String>, _: Option<Waker>) -> Result<Request, String> {
+    Ok(super::test_support::Request(None))
 }
 
 fn start_directory(field: &str) -> Result<Option<String>, String> {
@@ -143,109 +97,60 @@ fn start_directory(field: &str) -> Result<Option<String>, String> {
     }
 }
 
-#[cfg(not(test))]
-fn request(
-    machine: SshMachine,
-    directory: Option<String>,
-    wake: Option<Waker>,
-) -> Result<Request, String> {
-    let wake = wake.ok_or("Folder browsing needs the desktop runtime.")?;
-    browse_ssh_directory(machine, directory, move || wake())
-}
-
-#[cfg(test)]
-fn request(_: SshMachine, _: Option<String>, _: Option<Waker>) -> Result<Request, String> {
-    Ok(Request(None))
-}
-
 pub(super) fn toggle(s: &mut Workspace, machine_id: &str) {
     let l = live_mut(s);
-    if super::active(l).browse.is_open(machine_id) {
-        super::active_mut(l).browse.close();
+    if active(l).browser(machine_id).is_some() {
+        active_mut(l).browser = None;
         return;
     }
-    let Some(machine) = l.app.remote.saved.ssh_machines.get(machine_id).cloned() else {
+    let Some(target) = Target::capture(l, machine_id) else {
         return;
     };
-    let Some(surface) = Surface::current(l) else {
-        return;
+    let expected = active(l).path.text.clone();
+    let phase = match start_directory(&expected) {
+        Ok(directory) => start_phase(&target.machine, directory, l.waker()),
+        Err(error) => Phase::Failed {
+            requested: None,
+            error,
+            retry: false,
+        },
     };
-    let wake = l.waker();
-    let p = super::active_mut(l);
-    p.browse
-        .open(machine_id, machine, p.path.text.clone(), surface, wake);
+    active_mut(l).browser = Some(Browser {
+        target,
+        phase,
+        expected,
+    });
 }
 
 fn navigate(s: &mut Workspace, machine_id: &str, directory: Option<String>) {
     let l = live_mut(s);
     let wake = l.waker();
-    if let Some(browser) = super::active_mut(l)
-        .browse
-        .browser
-        .as_mut()
-        .filter(|b| b.machine_id == machine_id && !matches!(b.phase, Phase::Loading { .. }))
+    if let Some(browser) = &mut active_mut(l).browser
+        && browser.target.machine_id == machine_id
+        && !browser.pending()
     {
-        browser.phase = start_phase(browser.machine.clone(), directory, wake);
+        browser.phase = start_phase(&browser.target.machine, directory, wake);
     }
-}
-
-pub(super) fn path_edited(s: &mut Workspace) {
-    let state = super::active_mut(live_mut(s));
-    state.browse.close();
-    state.error = None;
 }
 
 pub(crate) fn dismiss(s: &mut Workspace, tx: &mut Tx) -> bool {
     let l = live_mut(s);
-    if Surface::current(l).is_none() || !super::active_mut(l).browse.close() {
+    if Surface::current(l).is_none() || active_mut(l).browser.take().is_none() {
         return false;
     }
     tx.focus("ssh-checkout-path", true);
     true
 }
 
-pub(super) fn scene(l: &mut Live, machine_id: &str) {
-    let directory = SshDirectory {
-        path: "/srv/projects".into(),
-        folders: [
-            "api",
-            "caelum",
-            "caelum-desktop",
-            "caelum-web",
-            "docs",
-            "rune",
-            "tools",
-        ]
-        .map(String::from)
-        .into(),
-        truncated: false,
-    };
-    let browser = Browser {
-        machine_id: machine_id.into(),
-        machine: l.app.remote.saved.ssh_machines[machine_id].clone(),
-        surface: Surface::current(l).unwrap(),
-        expected: directory.path.clone(),
-        phase: Phase::Ready(folders::Listing::new(directory)),
-    };
-    let state = super::active_mut(l);
-    state.path.replace_text(&browser.expected);
-    state.browse.browser = Some(browser);
-}
-
-pub(super) fn poll(
-    personal: &mut super::State,
-    surface: Option<Surface>,
-    app: &caelum_core::application::Workspace,
-) -> bool {
-    let Some(browser) = personal.browse.browser.as_mut() else {
+pub(super) fn poll(personal: &mut State, surface: Option<Surface>, app: &Application) -> bool {
+    let Some(browser) = &mut personal.browser else {
         return false;
     };
-    if surface != Some(browser.surface)
-        || personal.view.machine_id() != Some(browser.machine_id.as_str())
-        || app.remote.saved.ssh_machines.get(&browser.machine_id) != Some(&browser.machine)
+    if !browser.target.matches(surface, &personal.view, app)
         || personal.path.text != browser.expected
     {
-        return personal.browse.close();
+        personal.browser = None;
+        return true;
     }
     let Phase::Loading { request, requested } = &mut browser.phase else {
         return false;
@@ -258,7 +163,7 @@ pub(super) fn poll(
             personal.path.replace_text(&directory.path);
             personal.error = None;
             browser.expected.clone_from(&directory.path);
-            Phase::Ready(folders::Listing::new(directory))
+            Phase::Ready(folders::Listing::new(&browser.target.machine_id, directory))
         }
         Err(error) => Phase::Failed {
             requested: requested.take(),
@@ -267,62 +172,6 @@ pub(super) fn poll(
         },
     };
     true
-}
-
-pub(super) fn view(s: &Workspace, k: &Kit, machine_id: &str) -> Option<El> {
-    let browser = super::active(live(s))
-        .browse
-        .browser
-        .as_ref()
-        .filter(|browser| browser.machine_id == machine_id)?;
-    Some(panel(browser, k).key("ssh-browser"))
-}
-
-fn panel(browser: &Browser, k: &Kit) -> El {
-    let mut body = col().w_full().min_w(0.0).gap(0.0);
-    match &browser.phase {
-        Phase::Loading { .. } => {
-            body = body.child(
-                ui::busy_text("Reading folders…", k.ty.small, k)
-                    .role("status")
-                    .key("ssh-browse-loading"),
-            );
-        }
-        Phase::Failed {
-            error,
-            retry: can_retry,
-            requested,
-        } => {
-            let owner = browser.machine_id.clone();
-            let directory = requested.clone();
-            body = body.child(
-                col()
-                    .w_full()
-                    .gap(4.0)
-                    .role("alert")
-                    .key("ssh-browse-error")
-                    .child(
-                        text("Couldn’t read this folder")
-                            .font(k.ty.small_medium)
-                            .color(k.c.danger.fg),
-                    )
-                    .child(ui::caption(error, k).selectable(true))
-                    .children(can_retry.then(|| {
-                        row().w_full().justify_end().child(
-                            ui::Button::new("Retry")
-                                .variant(ButtonVariant::Neutral)
-                                .on_press(move |s: &mut Workspace| {
-                                    navigate(s, &owner, directory.clone())
-                                })
-                                .build(k)
-                                .key("ssh-browse-retry"),
-                        )
-                    })),
-            );
-        }
-        Phase::Ready(listing) => return listing.view(&browser.machine_id, k),
-    }
-    body
 }
 
 fn join(path: &str, name: &str) -> String {
@@ -334,461 +183,6 @@ fn join(path: &str, name: &str) -> String {
 }
 
 fn parent(path: &str) -> Option<String> {
-    let path = path.trim_end_matches('/');
-    if path.is_empty() {
-        return None;
-    }
-    let split = path.rfind('/')?;
-    Some(if split == 0 {
-        "/".into()
-    } else {
-        path[..split].to_owned()
-    })
-}
-
-#[cfg(test)]
-mod tests {
-    use super::super::{active, active_mut};
-    use super::*;
-    use crate::{
-        Workspace,
-        live::{live, live_mut},
-        panels::Screen,
-        settings::Page,
-        tests::{advance, click, design_runtime, element, fill, key, reveal},
-    };
-    use caelum_core::{
-        application::Command,
-        remote::{Connection, native::SshDirectory},
-    };
-    use rune::{Key, Mods, Runtime};
-
-    fn settings_runtime() -> Runtime<Workspace> {
-        let mut rt = design_runtime("", (800., 620.));
-        rt.update(|s, _| {
-            let l = live_mut(s);
-            l.app.projects.clear();
-            l.app.active_project = None;
-            l.app.remote.inventory = None;
-            l.app.remote.connection = Connection::SignedOut;
-            l.panels.settings_page = Page::Remote;
-        });
-        rt.update(|s, _| crate::panels::show(s, Screen::Settings));
-        advance(&mut rt, 0.2);
-        rt
-    }
-
-    fn personal_runtime(scene: &str) -> Runtime<Workspace> {
-        let mut rt = design_runtime("", (800., 620.));
-        rt.update(|s, _| crate::remote::scene(s, scene));
-        advance(&mut rt, 0.2);
-        rt
-    }
-
-    fn machine_for(rt: &Runtime<Workspace>, name: &str) -> String {
-        live(&rt.state)
-            .app
-            .remote
-            .saved
-            .ssh_machines
-            .iter()
-            .find(|(_, machine)| machine.name == name)
-            .map(|(id, _)| id.clone())
-            .unwrap_or_else(|| panic!("missing SSH machine {name}"))
-    }
-
-    fn add_host(rt: &mut Runtime<Workspace>, name: &str, host: &str) -> String {
-        click(rt, "add-ssh-machine");
-        fill(rt, "ssh-machine-name", name);
-        fill(rt, "ssh-machine-host", host);
-        click(rt, "ssh-save-machine");
-        advance(rt, 0.2);
-        machine_for(rt, name)
-    }
-
-    fn path_text(rt: &Runtime<Workspace>) -> String {
-        active(live(&rt.state)).path.text.clone()
-    }
-
-    fn checkout_count(rt: &Runtime<Workspace>) -> usize {
-        live(&rt.state).app.remote.saved.checkouts.len()
-    }
-
-    fn deliver(rt: &mut Runtime<Workspace>, result: Result<SshDirectory, String>) -> bool {
-        let mut accepted = false;
-        rt.update(|s, _| {
-            let Some(browser) = active_mut(live_mut(s)).browse.browser.as_mut() else {
-                return;
-            };
-            let Phase::Loading { request, .. } = &mut browser.phase else {
-                return;
-            };
-            request.0 = Some(result);
-            accepted = true;
-        });
-        advance(rt, 0.15);
-        accepted
-    }
-
-    fn listing(path: &str, folders: &[&str], truncated: bool) -> Result<SshDirectory, String> {
-        Ok(SshDirectory {
-            path: path.into(),
-            folders: folders.iter().map(|folder| (*folder).to_owned()).collect(),
-            truncated,
-        })
-    }
-
-    fn requested(rt: &Runtime<Workspace>) -> Option<String> {
-        let browser = active(live(&rt.state)).browse.browser.as_ref()?;
-        match &browser.phase {
-            Phase::Loading { requested, .. } | Phase::Failed { requested, .. } => requested.clone(),
-            Phase::Ready(_) => None,
-        }
-    }
-
-    fn browse_label(rt: &Runtime<Workspace>) -> String {
-        element(rt, "ssh-browse").label.unwrap_or_default()
-    }
-
-    fn browse_is_open(rt: &Runtime<Workspace>) -> bool {
-        active(live(&rt.state)).browse.browser.is_some()
-    }
-
-    fn assert_visible(rt: &mut Runtime<Workspace>, key: &str) {
-        reveal(rt, key);
-        let e = element(rt, key);
-        assert!(e.visible[3] >= e.rect[3] - 1.0, "{key}: {e:?}");
-        assert!(e.visible[3] >= 24.0, "{key}: {e:?}");
-    }
-
-    fn assert_no_work(rt: &mut Runtime<Workspace>) {
-        assert!(
-            live_mut(&mut rt.state)
-                .app
-                .commands()
-                .iter()
-                .all(|(_, command)| !matches!(
-                    command,
-                    Command::Start(..) | Command::Send(..) | Command::Remote(_)
-                ))
-        );
-    }
-
-    #[test]
-    fn parent_and_join_keep_spaces_and_root_paths() {
-        assert_eq!(parent("/srv/team project"), Some("/srv".into()));
-        assert_eq!(parent("/srv"), Some("/".into()));
-        assert_eq!(parent("/"), None);
-        assert_eq!(join("/", "workspace"), "/workspace");
-        assert_eq!(
-            join("/srv/team project", "space dir"),
-            "/srv/team project/space dir"
-        );
-        assert_eq!(
-            join("/srv/team project", "trailing "),
-            "/srv/team project/trailing "
-        );
-        assert_eq!(
-            join("/srv", "quoted ' and \" name"),
-            "/srv/quoted ' and \" name"
-        );
-        assert_eq!(
-            start_directory("  /srv/team project/trailing "),
-            Ok(Some("/srv/team project/trailing ".into()))
-        );
-    }
-
-    #[test]
-    fn fresh_ssh_host_browses_outside_home_and_opens_a_folder_with_spaces() {
-        let mut rt = settings_runtime();
-        add_host(&mut rt, "Workbench", "dev@workbench");
-        assert!(live(&rt.state).app.remote.saved.checkouts.is_empty());
-
-        for key in ["ssh-checkout-path", "ssh-browse", "ssh-create-checkout"] {
-            assert_visible(&mut rt, key);
-        }
-        assert_eq!(browse_label(&rt), "Browse…");
-        let browse = element(&rt, "ssh-browse");
-        assert_eq!(browse.label.as_deref(), Some("Browse…"));
-        assert!(browse.focusable);
-
-        click(&mut rt, "ssh-browse");
-        advance(&mut rt, 0.1);
-        assert_eq!(browse_label(&rt), "Close");
-        assert!(rt.find("ssh-browse-loading").is_some());
-        assert_eq!(requested(&rt), None);
-
-        click(&mut rt, "ssh-create-checkout");
-        advance(&mut rt, 0.1);
-        assert_eq!(checkout_count(&rt), 0);
-        click(&mut rt, "ssh-checkout-path");
-        key(&mut rt, Key::Enter, Mods::default());
-        advance(&mut rt, 0.1);
-        assert_eq!(checkout_count(&rt), 0);
-
-        assert!(deliver(
-            &mut rt,
-            listing("/home/dev", &["apps", "project one"], false)
-        ));
-        assert_eq!(path_text(&rt), "/home/dev");
-        assert_eq!(checkout_count(&rt), 0);
-        assert!(rt.find("ssh-browse-dir-project one").is_some());
-        assert!(rt.find("ssh-browse-search").is_none());
-        for key in ["ssh-checkout-path", "ssh-browse", "ssh-open-checkout"] {
-            assert_visible(&mut rt, key);
-        }
-
-        click(&mut rt, "ssh-browse-dir-project one");
-        assert_eq!(path_text(&rt), "/home/dev");
-        click(&mut rt, "ssh-open-checkout");
-        advance(&mut rt, 0.1);
-        assert_eq!(checkout_count(&rt), 0);
-        assert!(deliver(
-            &mut rt,
-            listing("/home/dev/project one", &[], false)
-        ));
-        assert_eq!(path_text(&rt), "/home/dev/project one");
-        assert_eq!(
-            element(&rt, "ssh-browse-empty").text.as_deref(),
-            Some("No subfolders")
-        );
-        assert!(rt.find("ssh-browse-up").is_some());
-        assert_eq!(checkout_count(&rt), 0);
-        assert_no_work(&mut rt);
-
-        click(&mut rt, "ssh-browse-up");
-        assert_eq!(requested(&rt), Some("/home/dev".into()));
-        assert!(deliver(
-            &mut rt,
-            listing("/home/dev", &["apps", "project one"], false)
-        ));
-        assert_eq!(path_text(&rt), "/home/dev");
-        click(&mut rt, "ssh-browse-dir-project one");
-        assert!(deliver(
-            &mut rt,
-            listing("/home/dev/project one", &[], false)
-        ));
-        assert_eq!(path_text(&rt), "/home/dev/project one");
-
-        click(&mut rt, "ssh-open-checkout");
-        advance(&mut rt, 0.3);
-        let l = live(&rt.state);
-        assert_eq!(checkout_count(&rt), 1);
-        assert!(
-            l.app
-                .remote
-                .saved
-                .checkouts
-                .values()
-                .any(|checkout| { checkout.root.as_deref() == Some("/home/dev/project one") })
-        );
-    }
-
-    #[test]
-    fn large_folder_search_is_local_and_enter_only_browses_the_selected_folder() {
-        let mut rt = personal_runtime("ssh-machine-detail");
-        let saved = checkout_count(&rt);
-        click(&mut rt, "ssh-browse");
-        let dir = SshDirectory {
-            path: "/".into(),
-            folders: (0..500).map(|i| format!("Project {i}")).collect(),
-            truncated: true,
-        };
-        assert!(deliver(&mut rt, Ok(dir)));
-        assert!(rt.find("ssh-browse-dir-Project 499").is_none());
-        assert!(rt.find("ssh-browse-up").is_none());
-        assert!(rt.find("ssh-browse-truncated").is_some());
-        click(&mut rt, "ssh-browse-search");
-        key(&mut rt, Key::Up, Mods::default());
-        advance(&mut rt, 0.2);
-        assert!(element(&rt, "ssh-browse-dir-Project 499").visible[3] >= 31.);
-        fill(&mut rt, "ssh-browse-search", "missing");
-        key(&mut rt, Key::Enter, Mods::default());
-        assert!(rt.find("ssh-browse-empty").is_some());
-        click(&mut rt, "ssh-browse-search-clear");
-        assert!(element(&rt, "ssh-browse-search").focused);
-        assert!(element(&rt, "ssh-browse-dir-Project 0").visible[3] >= 31.);
-        fill(&mut rt, "ssh-browse-search", "49 PROJECT");
-        assert!(rt.find("ssh-browse-dir-Project 0").is_none());
-        key(&mut rt, Key::Down, Mods::default());
-        key(&mut rt, Key::Enter, Mods::default());
-        assert_eq!(requested(&rt).as_deref(), Some("/Project 149"));
-        assert_eq!(path_text(&rt), "/");
-        assert!(deliver(&mut rt, listing("/Project 149", &[], false)));
-        assert_eq!(path_text(&rt), "/Project 149");
-        assert_eq!(checkout_count(&rt), saved);
-        assert_no_work(&mut rt);
-    }
-
-    #[test]
-    fn escape_closes_the_folder_browser_before_leaving_the_machine() {
-        let mut rt = personal_runtime("ssh-folders");
-        fill(&mut rt, "ssh-browse-search", "desktop");
-        key(&mut rt, Key::Escape, Mods::default());
-        advance(&mut rt, 0.2);
-        assert!(!browse_is_open(&rt));
-        assert!(element(&rt, "ssh-checkout-path").focused);
-        assert_eq!(path_text(&rt), "/srv/projects");
-    }
-
-    #[test]
-    fn browse_starts_at_typed_path_and_keeps_manual_checkouts_on_cancel_retry_and_error() {
-        let mut rt = personal_runtime("ssh-machine-detail");
-        let machine = machine_for(&rt, "build-box");
-        let saved = live(&rt.state)
-            .app
-            .remote
-            .saved
-            .checkouts
-            .iter()
-            .find(|(_, checkout)| checkout.ssh_machine_id() == Some(machine.as_str()))
-            .map(|(id, _)| id.clone())
-            .expect("fixture checkout");
-        let saved_count = checkout_count(&rt);
-
-        fill(&mut rt, "ssh-checkout-path", "/srv/team project");
-        click(&mut rt, "ssh-browse");
-        assert_eq!(browse_label(&rt), "Close");
-        assert_eq!(requested(&rt), Some("/srv/team project".into()));
-        click(&mut rt, "ssh-browse");
-        assert_eq!(browse_label(&rt), "Browse…");
-        assert_eq!(path_text(&rt), "/srv/team project");
-        assert!(!deliver(&mut rt, listing("/wrong", &[], false)));
-        assert_eq!(path_text(&rt), "/srv/team project");
-        assert!(rt.find(&format!("ssh-checkout-{saved}")).is_some());
-
-        click(&mut rt, "ssh-browse");
-        assert_eq!(requested(&rt), Some("/srv/team project".into()));
-        assert!(deliver(
-            &mut rt,
-            listing("/srv/team project", &["space dir"], false)
-        ));
-        click(&mut rt, "ssh-browse-dir-space dir");
-        assert_eq!(requested(&rt), Some("/srv/team project/space dir".into()));
-        assert_eq!(path_text(&rt), "/srv/team project");
-        assert!(deliver(
-            &mut rt,
-            Err("Could not list the remote folder: Permission denied.".into())
-        ));
-        assert_eq!(path_text(&rt), "/srv/team project");
-        assert!(rt.find("ssh-browse-error").is_some());
-        assert!(rt.find("ssh-browse-retry").is_some());
-        assert_eq!(requested(&rt), Some("/srv/team project/space dir".into()));
-        assert_eq!(checkout_count(&rt), saved_count);
-
-        click(&mut rt, "ssh-browse-retry");
-        assert_eq!(requested(&rt), Some("/srv/team project/space dir".into()));
-        assert!(deliver(
-            &mut rt,
-            listing("/srv/team project/space dir", &[], false)
-        ));
-        assert_eq!(path_text(&rt), "/srv/team project/space dir");
-        assert_eq!(
-            element(&rt, "ssh-browse-empty").text.as_deref(),
-            Some("No subfolders")
-        );
-        assert_eq!(checkout_count(&rt), saved_count);
-
-        click(&mut rt, "ssh-open-checkout");
-        advance(&mut rt, 0.3);
-        assert_eq!(checkout_count(&rt), saved_count + 1);
-        let l = live(&rt.state);
-        assert!(l.app.remote.saved.checkouts.values().any(|checkout| {
-            checkout.ssh_machine_id() == Some(machine.as_str())
-                && checkout.root.as_deref() == Some("/srv/team project/space dir")
-        }));
-        assert!(l.app.remote.saved.checkouts.contains_key(&saved));
-    }
-
-    #[test]
-    fn manual_open_preserves_a_trailing_space_in_the_folder_name() {
-        let mut rt = personal_runtime("ssh-machine-detail");
-        let machine = machine_for(&rt, "build-box");
-        fill(
-            &mut rt,
-            "ssh-checkout-path",
-            "  /srv/team project/trailing ",
-        );
-        click(&mut rt, "ssh-open-checkout");
-        advance(&mut rt, 0.3);
-        assert!(
-            live(&rt.state)
-                .app
-                .remote
-                .saved
-                .checkouts
-                .values()
-                .any(|checkout| {
-                    checkout.ssh_machine_id() == Some(machine.as_str())
-                        && checkout.root.as_deref() == Some("/srv/team project/trailing ")
-                })
-        );
-    }
-
-    #[test]
-    fn stale_browse_results_never_rewrite_a_typed_path_after_edit_or_leaving() {
-        let mut rt = settings_runtime();
-        add_host(&mut rt, "Workbench", "dev@workbench");
-
-        fill(&mut rt, "ssh-checkout-path", "/srv/typed folder");
-        click(&mut rt, "ssh-browse");
-        assert_eq!(requested(&rt), Some("/srv/typed folder".into()));
-        fill(&mut rt, "ssh-checkout-path", "/srv/typed folder two");
-        assert_eq!(browse_label(&rt), "Browse…");
-        assert!(!deliver(&mut rt, listing("/srv/stale", &["wrong"], false)));
-        assert_eq!(path_text(&rt), "/srv/typed folder two");
-
-        click(&mut rt, "ssh-browse");
-        assert_eq!(requested(&rt), Some("/srv/typed folder two".into()));
-        click(&mut rt, "settings-appearance");
-        advance(&mut rt, 0.1);
-        assert!(!browse_is_open(&rt));
-        assert!(!deliver(
-            &mut rt,
-            listing("/srv/stale page", &["wrong"], false)
-        ));
-        click(&mut rt, "settings-remote machines");
-        advance(&mut rt, 0.2);
-        assert_eq!(path_text(&rt), "/srv/typed folder two");
-
-        click(&mut rt, "ssh-browse");
-        assert_eq!(requested(&rt), Some("/srv/typed folder two".into()));
-        reveal(&mut rt, "ssh-edit-machine");
-        click(&mut rt, "ssh-edit-machine");
-        advance(&mut rt, 0.1);
-        assert!(!browse_is_open(&rt));
-        assert!(!deliver(
-            &mut rt,
-            listing("/srv/stale endpoint", &["wrong"], false)
-        ));
-        fill(&mut rt, "ssh-machine-host", "dev@edited-workbench");
-        click(&mut rt, "ssh-save-machine");
-        advance(&mut rt, 0.2);
-        assert_eq!(path_text(&rt), "/srv/typed folder two");
-        assert!(!deliver(
-            &mut rt,
-            listing("/srv/stale saved", &["wrong"], false)
-        ));
-        assert_eq!(path_text(&rt), "/srv/typed folder two");
-        assert_eq!(checkout_count(&rt), 0);
-
-        click(&mut rt, "ssh-browse");
-        assert_eq!(requested(&rt), Some("/srv/typed folder two".into()));
-        reveal(&mut rt, "workspace-back");
-        click(&mut rt, "workspace-back");
-        advance(&mut rt, 0.2);
-        assert!(!deliver(
-            &mut rt,
-            listing("/srv/stale left", &["wrong"], false)
-        ));
-        assert_eq!(checkout_count(&rt), 0);
-
-        rt.update(|s, _| {
-            let l = live_mut(s);
-            l.panels.settings_page = Page::Remote;
-            crate::settings::open(l);
-        });
-        advance(&mut rt, 0.2);
-        assert_eq!(path_text(&rt), "/srv/typed folder two");
-    }
+    let (parent, _) = path.trim_end_matches('/').rsplit_once('/')?;
+    Some(if parent.is_empty() { "/" } else { parent }.to_owned())
 }

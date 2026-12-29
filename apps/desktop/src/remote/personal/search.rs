@@ -1,6 +1,7 @@
 //! One result per saved SSH host. A unique checkout match can be focused without opening it.
-use crate::live::Live;
-use caelum_core::remote::{SshMachine, native::project_key};
+use super::{checkout, checkout_root, machine_checkouts};
+use crate::{live::Live, remote::native};
+use caelum_core::remote::SshMachine;
 
 /// Display and keyboard order should never depend on saved UUIDs.
 pub(crate) fn ssh_machines(l: &Live) -> impl Iterator<Item = (&String, &SshMachine)> {
@@ -29,36 +30,24 @@ pub(crate) fn matching_ssh_machines<'a>(
             return Some(hit);
         }
         let host = format!("ssh {} {}", machine.name, machine.display_address()).to_lowercase();
-        let matches = |details: &str| {
-            query
-                .split_whitespace()
-                .all(|word| host.contains(word) || details.contains(word))
-        };
-        if matches("") {
+        let terms: Vec<_> = query
+            .split_whitespace()
+            .filter(|&word| !host.contains(word))
+            .collect();
+        if terms.is_empty() {
             return Some(hit);
         }
-        let mut folders = l
-            .app
-            .remote
-            .saved
-            .checkouts
-            .iter()
-            .filter_map(|(key, checkout)| {
-                if checkout.ssh_machine_id() != Some(id.as_str()) {
-                    return None;
-                }
-                let provider = crate::remote::native::personal_provider(&l.app, key);
-                let lane = crate::remote::native::personal_lane(&l.app, key, Some(provider));
-                let folder = checkout
-                    .root
-                    .as_deref()
-                    .unwrap_or(&checkout.source.repository);
-                let branch = crate::checkouts::branch_label(&l.app, &project_key(&lane))
-                    .or_else(|| checkout.branch())
-                    .unwrap_or("");
-                matches(&format!("{} {folder} {branch}", provider.name()).to_lowercase())
-                    .then_some(key.as_str())
-            });
+        let mut folders = machine_checkouts(&l.app, id).filter_map(|(key, checkout)| {
+            let provider = native::personal_provider(&l.app, key);
+            let lane = native::personal_lane(&l.app, key, Some(provider));
+            let folder = checkout_root(checkout);
+            let branch = checkout::branch(&l.app, checkout, &lane).unwrap_or("");
+            let details = format!("{} {folder} {branch}", provider.name()).to_lowercase();
+            terms
+                .iter()
+                .all(|&term| details.contains(term))
+                .then_some(key.as_str())
+        });
         let first = folders.next()?;
         hit.checkout = folders.next().is_none().then_some(first);
         Some(hit)

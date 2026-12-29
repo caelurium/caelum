@@ -1,7 +1,8 @@
 //! Filter one completed directory listing locally. Only entering a folder starts SSH work.
+use super::super::{active_mut, detail::folder_row};
 use super::{Phase, SshDirectory, join, navigate, parent};
 use crate::{Workspace, live::live_mut, ui};
-use rune::{El, Key, KeyEvent, ScrollSpec, TextEdit, Tx, col, icon, row, text};
+use rune::{El, Key, KeyEvent, ScrollSpec, TextEdit, Tx, col, row, text};
 use rune_kit::{ButtonVariant, Kit, ScrollBar, glyphs};
 use std::rc::Rc;
 
@@ -11,16 +12,12 @@ const ROW: f32 = 32.;
 const VISIBLE: usize = 5;
 
 pub(super) struct Listing {
-    directory: Rc<SshDirectory>,
     filter: TextEdit,
-    cursor: Option<usize>,
+    results: Results,
 }
 
 fn mounted(s: &mut Workspace) -> Option<&mut Listing> {
-    let browser = super::super::active_mut(live_mut(s))
-        .browse
-        .browser
-        .as_mut()?;
+    let browser = active_mut(live_mut(s)).browser.as_mut()?;
     match &mut browser.phase {
         Phase::Ready(listing) => Some(listing),
         _ => None,
@@ -29,38 +26,27 @@ fn mounted(s: &mut Workspace) -> Option<&mut Listing> {
 
 fn reset(s: &mut Workspace, tx: &mut Tx) {
     if let Some(listing) = mounted(s) {
-        listing.cursor = (!listing.filter.text.trim().is_empty()).then_some(0);
+        listing.results.filter(&listing.filter.text);
         tx.scroll_to_y(LIST, 0.);
     }
 }
 
 impl Listing {
-    pub(super) fn new(directory: SshDirectory) -> Box<Self> {
+    pub(super) fn new(machine: &str, directory: SshDirectory) -> Box<Self> {
         Box::new(Self {
-            directory: Rc::new(directory),
             filter: TextEdit::default(),
-            cursor: None,
+            results: Results {
+                machine: machine.into(),
+                matches: (0..directory.folders.len()).collect(),
+                directory: Rc::new(directory),
+                cursor: None,
+            },
         })
     }
 
-    pub(super) fn view(&self, machine: &str, k: &Kit) -> El {
-        let directory = &self.directory;
-        let query = self.filter.text.trim().to_lowercase();
-        let matches: Vec<_> = (0..directory.folders.len())
-            .filter(|&i| {
-                if query.is_empty() {
-                    return true;
-                }
-                let name = directory.folders[i].to_lowercase();
-                query.split_whitespace().all(|word| name.contains(word))
-            })
-            .collect();
-        let results = Rc::new(Results {
-            machine: machine.to_owned(),
-            directory: directory.clone(),
-            matches,
-            cursor: self.cursor,
-        });
+    pub(super) fn view(&self, k: &Kit) -> El {
+        let results = &self.results;
+        let directory = &results.directory;
         let mut panel = col().w_full().min_w(0.);
         let up = parent(&directory.path);
         let search = directory.folders.len() > VISIBLE;
@@ -82,7 +68,7 @@ impl Listing {
                 bar = bar.child(filter.min_w(0.).shrink().grow(1.));
             }
             if let Some(parent) = up {
-                let owner = machine.to_owned();
+                let owner = results.machine.clone();
                 let path = parent.clone();
                 bar = bar.child(
                     ui::Button::new("Parent folder")
@@ -99,7 +85,7 @@ impl Listing {
         }
         let height = ROW * results.matches.len().clamp(1, VISIBLE) as f32;
         let rows = if results.matches.is_empty() {
-            let label = if query.is_empty() {
+            let label = if directory.folders.is_empty() {
                 "No subfolders"
             } else {
                 "No matching folders"
@@ -110,6 +96,7 @@ impl Listing {
                 .key("ssh-browse-empty")
         } else {
             let keys = results.clone();
+            let rows = results.clone();
             let kit = k.clone();
             col()
                 .w_full()
@@ -120,7 +107,7 @@ impl Listing {
                     results.matches.len(),
                     ROW,
                     move |_: &Workspace, i| keys.row_key(i).into(),
-                    move |_: &Workspace, i| results.row(i, &kit),
+                    move |_: &Workspace, i| rows.row(i, &kit),
                 )
         };
         panel
@@ -146,14 +133,35 @@ impl Listing {
     }
 }
 
+/// Virtual rows and keyboard handlers share the same immutable matches between edits.
+#[derive(Clone)]
 struct Results {
-    machine: String,
+    machine: Rc<str>,
     directory: Rc<SshDirectory>,
-    matches: Vec<usize>,
+    matches: Rc<[usize]>,
     cursor: Option<usize>,
 }
 
 impl Results {
+    fn filter(&mut self, query: &str) {
+        let query = query.trim().to_lowercase();
+        let folders = &self.directory.folders;
+        self.cursor = (!query.is_empty()).then_some(0);
+        self.matches = if query.is_empty() {
+            (0..folders.len()).collect()
+        } else {
+            let terms: Vec<_> = query.split_whitespace().collect();
+            folders
+                .iter()
+                .enumerate()
+                .filter_map(|(i, name)| {
+                    let name = name.to_lowercase();
+                    terms.iter().all(|&term| name.contains(term)).then_some(i)
+                })
+                .collect()
+        };
+    }
+
     fn name(&self, i: usize) -> &str {
         &self.directory.folders[self.matches[i]]
     }
@@ -184,7 +192,7 @@ impl Results {
             _ => return false,
         };
         if let Some(listing) = mounted(s) {
-            listing.cursor = Some(next);
+            listing.results.cursor = Some(next);
             tx.scroll_center_in_instant(LIST, self.row_key(next));
         }
         true
@@ -194,35 +202,12 @@ impl Results {
         let name = self.name(i);
         let path = join(&self.directory.path, name);
         let owner = self.machine.clone();
-        k.interactive(
-            row()
-                .w_full()
-                .h(ROW)
-                .px(8.)
-                .gap(8.)
-                .center_y()
-                .radius(k.radius.md)
-                .fill(if self.cursor == Some(i) {
-                    k.c.hover
-                } else {
-                    rune::Color::TRANSPARENT
-                })
-                .child(icon(&ui::FOLDER, 14.).color(k.c.icon_muted).a11y_hidden())
-                .child(
-                    text(name)
-                        .font(k.ty.ui)
-                        .color(k.c.text_base)
-                        .min_w(0.)
-                        .grow(1.)
-                        .truncate_middle(),
-                ),
-        )
-        .role("button")
-        .label(format!("Open folder {name}"))
-        .description(&path)
-        .help(&path)
-        .focusable(true)
-        .focus_ring(1.5, -1.5, k.c.border_focus)
-        .on_press(move |s: &mut Workspace| navigate(s, &owner, Some(path.clone())))
+        folder_row(text(name).font(k.ty.ui), self.cursor == Some(i), k)
+            .h(ROW)
+            .gap(8.)
+            .label(format!("Open folder {name}"))
+            .description(&path)
+            .help(&path)
+            .on_press(move |s: &mut Workspace| navigate(s, &owner, Some(path.clone())))
     }
 }

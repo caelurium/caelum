@@ -1,6 +1,6 @@
 //! Direct execution-target switches stay in the focused composer. Only the
 //! first visit to a worktree on a machine needs checkout preparation.
-use super::{create, open_machine_for};
+use super::{checkout_root, create, open_machine_for};
 use crate::{
     Workspace,
     composer::chrome::Draft,
@@ -52,34 +52,24 @@ pub(crate) fn open(l: &mut Live, owner: &Draft, id: &str, project: Option<&str>)
         open_machine_for(l, id, project, Some(owner));
         return;
     };
-    let Some(machine) = l.app.remote.saved.ssh_machines.get(id).cloned() else {
+    let Some(machine) = l.app.remote.saved.ssh_machines.get(id) else {
         return;
     };
     if let Some(checkout) = l.app.ssh_target(id, project) {
-        let checkout = &l.app.remote.saved.checkouts[checkout];
-        let root = checkout
-            .root
-            .as_ref()
-            .unwrap_or(&checkout.source.repository)
-            .clone();
+        let root = checkout_root(&l.app.remote.saved.checkouts[checkout]).to_owned();
         activate(l, owner, id, project, provider, Ok(root));
         return;
     }
-    let wake = l.waker();
     match create::request(
-        machine.clone(),
+        machine,
         SshCheckoutSource::Project(project.into()),
-        move || {
-            if let Some(wake) = wake {
-                wake();
-            }
-        },
+        l.waker(),
     ) {
         Ok(request) => {
             l.remote.ssh_switch = Some(Pending {
                 request,
                 machine_id: id.into(),
-                machine,
+                machine: machine.clone(),
                 project: project.into(),
                 provider,
                 owner: owner.clone(),

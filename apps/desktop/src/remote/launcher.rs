@@ -134,30 +134,26 @@ pub(crate) fn ssh_group<'a>(
                 let folder = matched.as_ref().and_then(|key| {
                     let c = app.remote.saved.checkouts.get(key)?;
                     (c.ssh_machine_id() == Some(id.as_str()))
-                        .then(|| (key, c.root.as_deref().unwrap_or(&c.source.repository)))
+                        .then(|| (key, super::personal::checkout_root(c)))
                 });
-                let detail =
-                    if let Some((key, path)) = folder {
-                        let provider = super::native::personal_provider(app, key);
-                        if duplicate {
-                            format!("{destination} · {path} · {}", provider.name())
-                        } else {
-                            format!("{path} · {} · {destination}", provider.name())
-                        }
+                let detail = if let Some((key, path)) = folder {
+                    let provider = super::native::personal_provider(app, key);
+                    if duplicate {
+                        format!("{destination} · {path} · {}", provider.name())
                     } else {
-                        let mut folders =
-                            app.remote.saved.checkouts.iter().filter(|(_, checkout)| {
-                                checkout.ssh_machine_id() == Some(id.as_str())
-                            });
-                        match (folders.next(), folders.count()) {
-                            (None, _) => destination.clone(),
-                            (Some((checkout_id, _)), 0) => format!(
-                                "{} · {destination}",
-                                super::native::personal_provider(app, checkout_id).name()
-                            ),
-                            (_, remaining) => format!("{} folders · {destination}", remaining + 1),
-                        }
-                    };
+                        format!("{path} · {} · {destination}", provider.name())
+                    }
+                } else {
+                    let mut folders = super::personal::machine_checkouts(app, id);
+                    match (folders.next(), folders.count()) {
+                        (None, _) => destination.clone(),
+                        (Some((checkout_id, _)), 0) => format!(
+                            "{} · {destination}",
+                            super::native::personal_provider(app, checkout_id).name()
+                        ),
+                        (_, remaining) => format!("{} folders · {destination}", remaining + 1),
+                    }
+                };
                 let owner = id.clone();
                 let matched = matched.clone();
                 ui::choice(&machine.name, &detail, false, &kit)
