@@ -5,6 +5,8 @@ mod navigation;
 mod pull_requests;
 mod sessions;
 pub(crate) mod statistics;
+#[cfg(test)]
+mod tests;
 mod view;
 pub(crate) mod worktrees;
 
@@ -28,6 +30,8 @@ use crate::{
     live::{Live, live, live_mut},
     panels::Screen,
 };
+
+const HOST_POLL_INTERVAL: Duration = Duration::from_secs(5);
 
 static SPINNER_RING: Icon = Icon {
     name: "overview-spinner-ring",
@@ -147,6 +151,7 @@ pub struct State {
     pub(super) frame: RefCell<Frame>,
     wake_at: Option<u64>,
     host_poll_at: Option<Instant>,
+    host_wake_armed: bool,
 }
 
 impl Default for State {
@@ -170,6 +175,7 @@ impl Default for State {
             frame: RefCell::new(Frame::default()),
             wake_at: None,
             host_poll_at: None,
+            host_wake_armed: false,
         }
     }
 }
@@ -245,6 +251,18 @@ impl State {
             self.filtered_collapsed[section as usize] = collapsed;
         } else {
             self.collapsed[section as usize] = Some(collapsed);
+        }
+    }
+
+    fn arm_host_wake(&mut self, tx: &mut Tx, delay: Duration) {
+        self.host_wake_armed = true;
+        tx.wake_after_key(crate::state::wake::HOST_STATS, delay);
+    }
+
+    fn cancel_host_wake(&mut self, tx: &mut Tx) {
+        // Only cancel an armed key so idle polls never allocate TxCold for a no-op.
+        if std::mem::take(&mut self.host_wake_armed) {
+            tx.cancel_wake(crate::state::wake::HOST_STATS);
         }
     }
 }
@@ -454,6 +472,7 @@ pub fn sync(l: &mut Live, tx: &mut Tx) -> bool {
         l.overview.frame.get_mut().reset();
         if !machines {
             l.overview.host_poll_at = None;
+            l.overview.cancel_host_wake(tx);
             return false;
         }
     }
@@ -467,19 +486,26 @@ pub fn sync(l: &mut Live, tx: &mut Tx) -> bool {
             inspector::request_details(l, tx);
         }
         if !machines {
+            l.overview.cancel_host_wake(tx);
             return changed;
         }
         let now = Instant::now();
-        let should_poll_host = l
-            .overview
-            .host_poll_at
-            .is_none_or(|at| now.duration_since(at) >= Duration::from_secs(5));
-        if should_poll_host && !l.app.services.busy(&Task::HostStats) {
+        if let Some(at) = l.overview.host_poll_at {
+            let elapsed = now.saturating_duration_since(at);
+            if elapsed < HOST_POLL_INTERVAL {
+                l.overview.arm_host_wake(tx, HOST_POLL_INTERVAL - elapsed);
+                return changed;
+            }
+        }
+        if !l.app.services.busy(&Task::HostStats) {
             l.app.task(Task::HostStats);
             l.overview.host_poll_at = Some(now);
             changed = true;
         }
-        tx.wake_after(Duration::from_secs(5));
+        // Busy samples keep a positive fallback; host_poll_at stays due for an immediate retry.
+        l.overview.arm_host_wake(tx, HOST_POLL_INTERVAL);
+    } else {
+        l.overview.cancel_host_wake(tx);
     }
     changed
 }
