@@ -443,7 +443,21 @@ esac
         error.contains("Could not read") && error.contains("opencode.json"),
         "{error}"
     );
-    desktop.request(preset(true));
+    let set_preset = |desktop: &mut Desktop, enabled| {
+        let Reply::Choices(choices) = desktop.request(preset(enabled)) else {
+            panic!("expected agent choices after reloading the remote config");
+        };
+        assert!(choices.agents.iter().any(|a| a.id == "build"));
+        assert_eq!(
+            choices.agents.iter().any(|a| a.id == "orchestrator"),
+            enabled
+        );
+        assert_eq!(
+            choices.subagents.iter().any(|a| a.id == "orchestrator"),
+            enabled
+        );
+    };
+    set_preset(&mut desktop, true);
     let mode = || fs::metadata(&config).unwrap().permissions().mode() & 0o777;
     assert_eq!(mode(), 0o600);
     let read_config =
@@ -451,7 +465,7 @@ esac
     let created = read_config();
     assert!(created["agents"]["orchestrator"].is_object());
     fs::set_permissions(&config, fs::Permissions::from_mode(0o640)).unwrap();
-    desktop.request(preset(false));
+    set_preset(&mut desktop, false);
     let shortened = read_config();
     assert!(shortened.get("agents").is_none());
     assert_eq!(shortened["$schema"], created["$schema"]);
