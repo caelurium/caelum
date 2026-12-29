@@ -50,9 +50,18 @@ jobs:
         with:
           toolchain: '1.99.1'
           components: clippy
+      # The portable rust-tests job on main fills this source-only cache.
+      - &cargo-git
+        uses: actions/cache/restore@v5
+        id: cargo-git
+        with:
+          path: ~/.cargo/git
+          key: linux-cargo-git-${{ hashFiles('apps/desktop/Cargo.toml', 'crates/caelum-core/Cargo.toml') }}
+          restore-keys: linux-cargo-git-
       - uses: Swatinem/rust-cache@v2
         with:
           shared-key: linux-desktop-${{ matrix.arch }}-desktop-tests
+          cache-directories: &exclude-git ${{ (steps.cargo-git.outputs.cache-matched-key || github.ref == 'refs/heads/main') && '!~/.cargo/git' || '' }}
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - &wait-linux-dependencies
         name: finish-linux-dependencies
@@ -90,13 +99,15 @@ jobs:
       - uses: dtolnay/rust-toolchain@master
         with:
           toolchain: '1.99.1'
+      - *cargo-git
       - uses: Swatinem/rust-cache@v2
         with:
           shared-key: linux-desktop-${{ matrix.arch }}-appimage
+          cache-directories: *exclude-git
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: configure-pr-package
         if: github.event_name == 'pull_request'
-        run: cat .cargo/pr-package.toml >> .cargo/config.toml
+        run: bash scripts/release/configure_pr_package.sh "${{ matrix.arch }}-unknown-linux-gnu"
       - *wait-linux-dependencies
       - name: Package and audit AppImage
         env:

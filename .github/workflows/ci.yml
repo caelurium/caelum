@@ -86,9 +86,20 @@ jobs:
         with:
           toolchain: '1.99.1'
           components: clippy
+      # Keep one Linux copy of the Git dependencies, including Rune, rather
+      # than evicting package builds with six copies of the same sources.
+      - &cargo-git
+        uses: actions/cache/restore@v5
+        id: cargo-git
+        with:
+          path: ~/.cargo/git
+          key: linux-cargo-git-${{ hashFiles('apps/desktop/Cargo.toml', 'crates/caelum-core/Cargo.toml') }}
+          restore-keys: linux-cargo-git-
       - uses: Swatinem/rust-cache@v2
         with:
           shared-key: rust-clippy
+          # PRs can restore the old combined caches until main seeds the split.
+          cache-directories: &exclude-git ${{ (steps.cargo-git.outputs.cache-matched-key || github.ref == 'refs/heads/main') && '!~/.cargo/git' || '' }}
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - run: cargo clippy --locked --timings -p caelum-core -p caelum-protocol -p caelum-cli --all-targets -- -D warnings
       - name: Upload Cargo build timings
@@ -125,15 +136,22 @@ jobs:
       - uses: dtolnay/rust-toolchain@master
         with:
           toolchain: '1.99.1'
+      - *cargo-git
       - uses: Swatinem/rust-cache@v2
         with:
           shared-key: rust-test
+          cache-directories: *exclude-git
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Install Spock for trace validation tests
         run: |
           bash scripts/dev/install_spock.sh "${{ runner.temp }}/spock-bin"
           echo "${{ runner.temp }}/spock-bin" >> "$GITHUB_PATH"
       - run: cargo test --locked --timings -p caelum-core -p caelum-protocol -p caelum-cli -- --test-threads=4
+      - uses: actions/cache/save@v5
+        if: github.ref == 'refs/heads/main' && steps.cargo-git.outputs.cache-primary-key && steps.cargo-git.outputs.cache-hit != 'true'
+        with:
+          path: ~/.cargo/git
+          key: ${{ steps.cargo-git.outputs.cache-primary-key }}
       - name: Exercise the native workspace and fake Codex over OpenSSH
         run: |
           sudo apt-get update -qq
@@ -210,7 +228,7 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: configure-pr-package
         if: github.event_name == 'pull_request'
-        run: cat .cargo/pr-package.toml >> .cargo/config.toml
+        run: bash scripts/release/configure_pr_package.sh aarch64-apple-darwin
       - name: Build and verify native app, DMG and CLI archive
         env:
           TARGET: aarch64-apple-darwin
