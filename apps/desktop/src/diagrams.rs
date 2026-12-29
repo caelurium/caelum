@@ -111,13 +111,13 @@ pub(crate) fn markdown(
     let source = source.into();
     let diagrams = s.live.as_ref().and_then(|l| {
         let plan = l.diagrams.cache.fences(fences::candidate(&source)?)?;
-        Some((l.diagrams.clone(), plan))
+        Some((l.diagrams.clone(), plan, Palette::from_kit(k)))
     });
     let mut id = DefaultHasher::new();
     owner.hash(&mut id);
     let owner = id.finish();
     let source = match &diagrams {
-        Some((_, plan)) => plan.prepare(source),
+        Some((_, plan, _)) => plan.prepare(source),
         None => source,
     };
     let copy = crate::copy_feedback::CodeCopy::new(s, owner);
@@ -131,11 +131,11 @@ pub(crate) fn markdown(
         });
     let kit = k.clone();
     doc.code_frame(move |raw, frame| {
-        if let Some((state, plan)) = &diagrams
+        if let Some((state, plan, palette)) = &diagrams
             && !frame.open
             && matches!(frame.language, None | Some(fences::FRAME_LANGUAGE))
             && plan.contains(frame.index)
-            && let Some(image) = state.cache.image(frame.source, Palette::from_kit(&kit))
+            && let Some(image) = state.cache.image(frame.source, *palette)
         {
             let block = (owner, frame.index);
             let source_view = state.source_views.contains(&block);

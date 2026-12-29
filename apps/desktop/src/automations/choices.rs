@@ -10,6 +10,7 @@ use crate::{
 };
 use rune::{El, FileDialogOptions, Tx, row};
 use rune_kit::Kit;
+use std::rc::Rc;
 
 pub(super) fn project_name(path: &str) -> &str {
     std::path::Path::new(path)
@@ -90,22 +91,28 @@ fn project(s: &Workspace, k: &Kit, layers: &mut Vec<El>, editing: bool) -> El {
     const BROWSE: &str = "Choose folder…";
     let l = live(s);
     let state = &l.automations;
-    let mut paths: Vec<_> = l
-        .app
-        .projects
-        .iter()
-        .filter(|p| l.app.project_is_open(&p.path))
-        .map(|p| p.path.clone())
-        .chain(state.definitions.iter().map(|d| d.project.clone()))
-        .chain(state.project.iter().cloned())
-        .collect();
-    paths.sort();
-    paths.dedup();
+    let mut paths = Vec::new();
+    if state.menu == Some(Menu::Project) {
+        paths.extend(
+            l.app
+                .projects
+                .iter()
+                .filter(|p| l.app.project_is_open(&p.path))
+                .map(|p| p.path.as_str())
+                .chain(state.definitions.iter().map(|d| d.project.as_str()))
+                .chain(state.project.as_deref()),
+        );
+        paths.sort_unstable();
+        paths.dedup();
+        if editing {
+            paths.push(BROWSE);
+        } else {
+            paths.insert(0, "All projects");
+        }
+    }
     let current = if editing {
-        paths.push(BROWSE.into());
         state.project.as_deref()
     } else {
-        paths.insert(0, "All projects".into());
         Some(state.project_filter.as_deref().unwrap_or("All projects"))
     };
     let mut field = select(s, Menu::Project, &paths, current);
@@ -152,46 +159,7 @@ pub(super) fn filters(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {
     if !state.inbox {
         return bar;
     }
-    let mut items = vec![("All automations".to_string(), None)];
-    for d in &state.definitions {
-        if state
-            .project_filter
-            .as_ref()
-            .is_none_or(|p| p == &d.project)
-        {
-            let mut name = format!("{} · {}", d.spec.name, project_name(&d.project));
-            if items.iter().any(|(label, _)| label == &name) {
-                name.push_str(&format!(" · {}", d.id));
-            }
-            items.push((name, Some(d.id.clone())));
-        }
-    }
-    let names: Vec<_> = items.iter().map(|(name, _)| name.clone()).collect();
-    let current = items
-        .iter()
-        .find(|(_, id)| id == &state.definition_filter)
-        .map(|(name, _)| name.as_str());
-    let mut definitions = select(s, Menu::Definition, &names, current);
-    if let Some(d) = state
-        .definition_filter
-        .as_deref()
-        .and_then(|id| state.definition(id))
-    {
-        definitions = definitions.display(&d.spec.name);
-    }
-    let definitions = definitions
-        .on_choose(move |s: &mut Workspace, v, _| {
-            let a = &mut live_mut(s).automations;
-            a.definition_filter = items
-                .iter()
-                .find(|(name, _)| name == v)
-                .and_then(|(_, id)| id.clone());
-            a.menu = None;
-            a.expanded_run = None;
-        })
-        .build(k, layers)
-        .min_w(0.)
-        .shrink();
+    let definitions = definition_filter(s).build(k, layers).min_w(0.).shrink();
     let statuses = [
         "All results",
         "Unread",
@@ -216,6 +184,52 @@ pub(super) fn filters(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {
     })
     .build(k, layers);
     bar.child(definitions).child(status)
+}
+
+fn definition_filter(s: &Workspace) -> Select {
+    const ALL: &str = "All automations";
+    let state = &live(s).automations;
+    if state.menu != Some(Menu::Definition) && state.definition_filter.is_none() {
+        return select(s, Menu::Definition, &[ALL], Some(ALL));
+    }
+    let mut items = vec![(ALL.to_owned(), None)];
+    for d in &state.definitions {
+        if state
+            .project_filter
+            .as_ref()
+            .is_some_and(|p| p != &d.project)
+        {
+            continue;
+        }
+        let mut name = format!("{} · {}", d.spec.name, project_name(&d.project));
+        if items.iter().any(|(label, _)| label == &name) {
+            name.push_str(&format!(" · {}", d.id));
+        }
+        items.push((name, Some(d.id.clone())));
+    }
+    let items = Rc::new(items);
+    let names: Vec<_> = items.iter().map(|(name, _)| name.as_str()).collect();
+    let current = items
+        .iter()
+        .find(|(_, id)| id == &state.definition_filter)
+        .map(|(name, _)| name.as_str());
+    let mut definitions = select(s, Menu::Definition, &names, current);
+    if let Some(d) = state
+        .definition_filter
+        .as_deref()
+        .and_then(|id| state.definition(id))
+    {
+        definitions = definitions.display(&d.spec.name);
+    }
+    definitions.on_choose(move |s: &mut Workspace, v, _| {
+        let a = &mut live_mut(s).automations;
+        a.definition_filter = items
+            .iter()
+            .find(|(name, _)| name == v)
+            .and_then(|(_, id)| id.clone());
+        a.menu = None;
+        a.expanded_run = None;
+    })
 }
 
 pub(super) fn fields(s: &Workspace, k: &Kit, layers: &mut Vec<El>, editor: &Editor) -> El {

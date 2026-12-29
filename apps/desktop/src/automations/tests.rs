@@ -88,6 +88,52 @@ fn editor_preserves_trigger_provider_target_and_permission() {
 }
 
 #[test]
+fn model_picker_preserves_unlisted_ids_and_clears_incompatible_effort() {
+    use crate::tests::{advance, click, design_runtime, element};
+    use caelum_core::application::{Provider, Scope};
+    let mut rt = design_runtime("automations-editor", (1280., 1000.));
+    rt.update(|s, _| {
+        let l = crate::live::live_mut(s);
+        let scope = Scope {
+            project: l.automations.project.clone().unwrap(),
+            provider: Provider::Codex,
+        };
+        l.app.choices.insert(
+            scope,
+            serde_json::from_value(serde_json::json!({
+                "agents": [],
+                "models": [{"id": "fast", "name": "Fast", "efforts": [{"id": "low", "name": "Low"}]}]
+            })).unwrap(),
+        );
+        let editor = l.automations.editor.as_mut().unwrap();
+        editor.model.replace_text("saved-model");
+        editor.effort.replace_text("high");
+    });
+    advance(&mut rt, 0.2);
+    click(&mut rt, "automation-model-trigger");
+    assert_eq!(
+        element(&rt, "option2").label.as_deref(),
+        Some("saved-model")
+    );
+    click(&mut rt, "option1");
+    let editor = crate::live::live(&rt.state)
+        .automations
+        .editor
+        .as_ref()
+        .unwrap();
+    assert_eq!(editor.model.text, "fast");
+    assert!(editor.effort.text.is_empty());
+    click(&mut rt, "automation-effort-trigger");
+    click(&mut rt, "option1");
+    let editor = crate::live::live(&rt.state)
+        .automations
+        .editor
+        .as_ref()
+        .unwrap();
+    assert_eq!(editor.effort.text, "low");
+}
+
+#[test]
 fn a_clock_edit_round_trips_through_custom_cron_without_rewriting_other_schedules() {
     use super::schedule::Schedule;
     let mut weekdays = Schedule::new("0 9 * * 1-5");

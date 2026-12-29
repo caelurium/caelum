@@ -30,7 +30,7 @@ const PADDING: f32 = 16.0;
 const FONT_SIZE: f32 = 15.0;
 
 /// Largest accepted source, before parsing. Streaming callers should pass only closed fences.
-const MAX_SOURCE_BYTES: usize = 64 * 1024;
+pub(super) const MAX_SOURCE_BYTES: usize = 64 * 1024;
 const MAX_SOURCE_LINES: usize = 2_000;
 const MAX_LINE_BYTES: usize = 8 * 1024;
 
@@ -196,7 +196,6 @@ fn sequence_items(items: &[SequenceItem]) -> usize {
 fn font_family(p: Palette) -> String {
     match p.font_family {
         "sans-serif" => "sans-serif".to_owned(),
-        "monospace" => "monospace, sans-serif".to_owned(),
         name => format!("{name}, sans-serif"),
     }
 }
@@ -353,51 +352,39 @@ fn image(raster: (u32, u32), rgba: Vec<u8>) -> Option<Image> {
 }
 
 fn bounded(source: &str) -> Option<GraphFamily> {
-    if source.is_empty()
-        || source.len() > MAX_SOURCE_BYTES
-        || source.lines().count() > MAX_SOURCE_LINES
-        || source.lines().any(|line| line.len() > MAX_LINE_BYTES)
-        || source.bytes().filter(|&b| b == b'&').count() > MAX_FANOUT
-        || source
-            .chars()
-            .any(|c| c.is_control() && !matches!(c, '\n' | '\r' | '\t'))
-    {
+    if source.is_empty() || source.len() > MAX_SOURCE_BYTES {
         return None;
     }
 
     let mut scan = Scan::default();
     let mut directive = false;
-    for raw in source.lines() {
+    let mut fanout = 0;
+    for (index, raw) in source.lines().enumerate() {
+        if index >= MAX_SOURCE_LINES || raw.len() > MAX_LINE_BYTES {
+            return None;
+        }
+        for c in raw.chars() {
+            if c == '&' {
+                fanout += 1;
+                if fanout > MAX_FANOUT {
+                    return None;
+                }
+            } else if c.is_control() && !matches!(c, '\r' | '\t') {
+                return None;
+            }
+        }
         let line = raw.trim();
-        if directive {
-            if let Some((_, rest)) = line.split_once("}%%") {
-                directive = false;
-                let rest = rest.trim();
-                if !rest.is_empty() && !scan.line(rest) {
-                    return None;
-                }
-            }
-            continue;
-        }
-        if let Some(rest) = line.strip_prefix("%%{") {
-            if let Some((_, rest)) = rest.split_once("}%%") {
-                let rest = rest.trim();
-                if !rest.is_empty() && !scan.line(rest) {
-                    return None;
-                }
-            } else {
+        let line = if directive || line.starts_with("%%{") {
+            let Some((_, rest)) = line.split_once("}%%") else {
                 directive = true;
-            }
-            continue;
-        }
-        if line.starts_with("%%") {
-            continue;
-        }
-        let line = without_comment(line).trim();
-        if line.is_empty() {
-            continue;
-        }
-        if !scan.line(line) {
+                continue;
+            };
+            directive = false;
+            rest.trim()
+        } else {
+            without_comment(line).trim_end()
+        };
+        if !line.is_empty() && !scan.line(line) {
             return None;
         }
     }

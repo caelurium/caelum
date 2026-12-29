@@ -535,6 +535,33 @@ fn a_stale_completion_is_discarded_and_retry_uses_a_new_attempt() {
 }
 
 #[test]
+fn an_evicted_render_cannot_publish_into_a_pending_retry_of_the_same_key() {
+    let (started, entered) = mpsc::channel();
+    let (release, gate) = mpsc::channel();
+    let gate = Mutex::new(gate);
+    let first = AtomicBool::new(true);
+    let renderer: Renderer = Arc::new(move |source, _| {
+        if first.swap(false, Ordering::SeqCst) {
+            started.send(()).unwrap();
+            wait(&gate);
+            return Some(solid(1, 1));
+        }
+        (source == "A").then(|| solid(2, 2))
+    });
+    let f = fixture(renderer, none_plans(), limits(1, 4096, 3));
+    let color = palette(false);
+    assert!(f.cache.image_at("A", color, 1).is_none());
+    recv(&entered);
+    assert!(f.cache.image_at("B", color, 2).is_none());
+    assert!(f.cache.image_at("A", color, 3).is_none());
+    release.send(()).unwrap();
+    f.cache.settle();
+    let ready = f.cache.image_at("A", color, 3).unwrap();
+    assert_eq!(ready.image.size(), Some([2, 2]));
+    assert_accounting(&f.cache);
+}
+
+#[test]
 fn fence_plans_are_deduplicated_and_a_complete_prefix_keeps_the_old_plan() {
     let calls = Arc::new(AtomicUsize::new(0));
     let counted = calls.clone();

@@ -1,7 +1,8 @@
 //! Automation navigation and project-grouped definitions.
-use caelum_core::automations::AutomationView;
+use caelum_core::automations::{AutomationView, RunView};
 use rune::{El, Icon, ScrollSpec, col, row, text};
 use rune_kit::{ButtonVariant, Kit, ScrollBar};
+use std::collections::HashMap;
 
 use super::{State, choices, controls, format, inbox};
 use crate::{
@@ -217,8 +218,21 @@ pub(super) fn empty(message: &str, filtered: bool, k: &Kit) -> El {
         }))
 }
 
+#[derive(Clone, Copy, Default)]
+struct History<'a> {
+    latest: Option<&'a RunView>,
+    active: bool,
+}
+
 fn manage(s: &Workspace, k: &Kit, compact: bool) -> El {
     let a = &live(s).automations;
+    // Preserve the first result in inbox order, even if a different run is active.
+    let mut histories = HashMap::<_, History>::new();
+    for run in &a.runs {
+        let history = histories.entry(run.definition_id.as_str()).or_default();
+        history.latest.get_or_insert(run);
+        history.active |= !run.terminal;
+    }
     let mut rows = col().w_full();
     let mut last = None;
     for d in &a.definitions {
@@ -241,7 +255,8 @@ fn manage(s: &Workspace, k: &Kit, compact: bool) -> El {
         } else {
             rows = rows.child(ui::divider(k));
         }
-        rows = rows.child(definition(s, k, d, compact));
+        let runs = histories.get(d.id.as_str()).copied().unwrap_or_default();
+        rows = rows.child(definition(s, k, d, runs, compact));
     }
     if last.is_none() {
         return empty("No automations in this project", true, k);
@@ -249,12 +264,13 @@ fn manage(s: &Workspace, k: &Kit, compact: bool) -> El {
     rows
 }
 
-fn definition(s: &Workspace, k: &Kit, d: &AutomationView, compact: bool) -> El {
+fn definition(s: &Workspace, k: &Kit, d: &AutomationView, runs: History, compact: bool) -> El {
     let a = &live(s).automations;
     let id = &d.id;
     let name = &d.spec.name;
     let spec = &d.spec;
     let trigger = format::trigger(&spec.trigger);
+    let trigger_help = format::trigger_help(&spec.trigger);
     let due = super::definition_due(d, super::now_ms());
     let execution = format!(
         "{} · {} · {}",
@@ -286,48 +302,8 @@ fn definition(s: &Workspace, k: &Kit, d: &AutomationView, compact: bool) -> El {
         .press_on_return()
         .focus_ring(1.5, -1.5, k.c.border_focus)
         .label(format!("Edit {name}"))
-        .help(format!(
-            "{name}\n{}\n{execution}",
-            format::trigger_help(&spec.trigger)
-        ))
+        .help(format!("{name}\n{trigger_help}\n{execution}"))
         .on_press(move |s: &mut Workspace| super::edit(s, &edit_id));
-    let run_id = id.clone();
-    let actions_id = id.clone();
-    let actions_key = format!("automation-actions-{id}");
-    let controls = row()
-        .center_y()
-        .gap(4.)
-        .child(
-            controls::action(
-                Button::new("Run")
-                    .icon(&PLAY)
-                    .disabled(
-                        a.runs
-                            .iter()
-                            .any(|r| r.definition_id == d.id && !r.terminal),
-                    )
-                    .on_press(move |s: &mut Workspace| super::run_now(s, &run_id)),
-                k,
-            )
-            .gap(3.)
-            .label(format!("Run {name} now"))
-            .help("Run now")
-            .key(format!("automation-run-{id}")),
-        )
-        .child(
-            quiet_button(&ui::MORE, "Automation actions")
-                .side(26.)
-                .expanded(crate::context::is_open_for(s, &actions_key))
-                .help("Automation actions")
-                .on_press(move |s: &mut Workspace| {
-                    crate::context::automation::button(s, actions_id.clone())
-                })
-                .build(k)
-                .focus_ring(1.5, -1.5, k.c.border_focus)
-                .press_on_return()
-                .has_popup(rune::HasPopup::Menu)
-                .key(actions_key),
-        );
     let main = row()
         .w_full()
         .center_y()
@@ -342,7 +318,7 @@ fn definition(s: &Workspace, k: &Kit, d: &AutomationView, compact: bool) -> El {
                         .font(k.ty.ui)
                         .color(k.c.text_base)
                         .truncate()
-                        .help(format::trigger_help(&spec.trigger)),
+                        .help(trigger_help),
                 )
                 .child(
                     ui::caption(&due, k)
@@ -355,8 +331,8 @@ fn definition(s: &Workspace, k: &Kit, d: &AutomationView, compact: bool) -> El {
                         .help(super::definition_due_help(d).unwrap_or_else(|| due.clone())),
                 )
         }))
-        .child(history(a, d, compact.then_some(&due), k))
-        .child(controls);
+        .child(history(runs.latest, d, compact.then_some(&due), k))
+        .child(actions(s, k, d, runs.active));
     let mut body = col()
         .w_full()
         .py(8.)
@@ -380,8 +356,43 @@ fn definition(s: &Workspace, k: &Kit, d: &AutomationView, compact: bool) -> El {
     body
 }
 
-fn history(a: &State, d: &AutomationView, due: Option<&str>, k: &Kit) -> El {
-    let run = a.runs.iter().find(|r| r.definition_id == d.id);
+fn actions(s: &Workspace, k: &Kit, d: &AutomationView, active: bool) -> El {
+    let run_id = d.id.clone();
+    let actions_id = d.id.clone();
+    let actions_key = format!("automation-actions-{}", d.id);
+    row()
+        .center_y()
+        .gap(4.)
+        .child(
+            controls::action(
+                Button::new("Run")
+                    .icon(&PLAY)
+                    .disabled(active)
+                    .on_press(move |s: &mut Workspace| super::run_now(s, &run_id)),
+                k,
+            )
+            .gap(3.)
+            .label(format!("Run {} now", d.spec.name))
+            .help("Run now")
+            .key(format!("automation-run-{}", d.id)),
+        )
+        .child(
+            quiet_button(&ui::MORE, "Automation actions")
+                .side(26.)
+                .expanded(crate::context::is_open_for(s, &actions_key))
+                .help("Automation actions")
+                .on_press(move |s: &mut Workspace| {
+                    crate::context::automation::button(s, actions_id.clone())
+                })
+                .build(k)
+                .focus_ring(1.5, -1.5, k.c.border_focus)
+                .press_on_return()
+                .has_popup(rune::HasPopup::Menu)
+                .key(actions_key),
+        )
+}
+
+fn history(run: Option<&RunView>, d: &AutomationView, due: Option<&str>, k: &Kit) -> El {
     let status = run.map_or_else(|| "No runs".into(), super::run_status);
     let tone = run.map_or(k.c.text_muted, |r| super::run_tone(r, k));
     let archived = run.is_some_and(|r| r.archived);

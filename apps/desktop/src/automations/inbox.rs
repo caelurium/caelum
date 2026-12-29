@@ -70,14 +70,15 @@ pub(super) fn age(run: &RunView) -> String {
 
 fn result(run: &RunView, expanded: bool, compact: bool, k: &Kit) -> El {
     let project = choices::project_name(&run.project);
+    let age = age(run);
+    let status = super::run_status(run);
     let meta = if compact {
-        format!("{project} · {}", age(run))
+        format!("{project} · {age}")
     } else {
         format!(
-            "{project} · {} · {} · {}",
+            "{project} · {} · {} · {age}",
             format::provider(run.provider),
             format::target(run.target),
-            age(run)
         )
     };
     let title = row()
@@ -85,7 +86,7 @@ fn result(run: &RunView, expanded: bool, compact: bool, k: &Kit) -> El {
         .center_y()
         .gap(6.)
         .child(read_toggle(run, k))
-        .child(open_result(run, k))
+        .child(open_result(run, k, &status, &age))
         .child(
             ui::caption(meta, k)
                 .max_w(if compact { 116. } else { 300. })
@@ -100,64 +101,64 @@ fn result(run: &RunView, expanded: bool, compact: bool, k: &Kit) -> El {
         )
         .child(
             row().w(70.).justify_end().child(
-                text(super::run_status(run))
+                text(status)
                     .font(k.ty.small_medium)
                     .color(super::run_tone(run, k))
                     .truncate(),
             ),
         )
         .child(actions(run, k).min_w(82.).justify_end());
-    let mut result = col()
+    col()
         .key(format!("automation-row-{}", run.id))
         .w_full()
         .py(8.)
         .child(title)
-        .child(disclosure(run, expanded, compact, k));
-    if expanded {
-        let unread_id = (run.terminal && !run.read && !run.archived).then(|| run.id.clone());
-        result = result.child(
-            col()
-                .w_full()
-                .pl(26.)
-                .py(6.)
-                .gap(5.)
-                .children((!run.detail.trim().is_empty()).then(|| {
-                    text(run.detail.trim())
-                        .font(k.ty.ui)
-                        .color(k.c.text_base)
-                        .wrap_anywhere()
-                        .selectable(true)
-                        .key(format!("automation-detail-{}", run.id))
-                }))
-                .child(
-                    row()
-                        .w_full()
-                        .center_y()
-                        .flex_wrap()
-                        .gap(8.)
-                        .child(
-                            ui::caption(format::run_context(run), k)
-                                .wrap_anywhere()
-                                .selectable(true)
-                                .min_w(0.)
-                                .grow(1.),
-                        )
-                        .children(unread_id.map(|id| {
-                            controls::action(
-                                Button::new("Mark read").on_press(move |s: &mut Workspace| {
-                                    super::mark(s, &id, true, false);
-                                }),
-                                k,
-                            )
-                            .key(format!("automation-detail-read-{}", run.id))
-                        })),
-                ),
-        );
-    }
-    result
+        .child(disclosure(run, expanded, compact, k))
+        .children(expanded.then(|| details(run, k)))
 }
 
-fn open_result(run: &RunView, k: &Kit) -> El {
+fn details(run: &RunView, k: &Kit) -> El {
+    let detail = run.detail.trim();
+    col()
+        .w_full()
+        .pl(26.)
+        .py(6.)
+        .gap(5.)
+        .children((!detail.is_empty()).then(|| {
+            text(detail)
+                .font(k.ty.ui)
+                .color(k.c.text_base)
+                .wrap_anywhere()
+                .selectable(true)
+                .key(format!("automation-detail-{}", run.id))
+        }))
+        .child(
+            row()
+                .w_full()
+                .center_y()
+                .flex_wrap()
+                .gap(8.)
+                .child(
+                    ui::caption(format::run_context(run), k)
+                        .wrap_anywhere()
+                        .selectable(true)
+                        .min_w(0.)
+                        .grow(1.),
+                )
+                .children((run.terminal && !run.read && !run.archived).then(|| {
+                    let id = run.id.clone();
+                    controls::action(
+                        Button::new("Mark read").on_press(move |s: &mut Workspace| {
+                            super::mark(s, &id, true, false);
+                        }),
+                        k,
+                    )
+                    .key(format!("automation-detail-read-{}", run.id))
+                })),
+        )
+}
+
+fn open_result(run: &RunView, k: &Kit, status: &str, age: &str) -> El {
     let open = match run.target {
         ExecutionTarget::FreshVm => run.terminal,
         ExecutionTarget::LocalWorktree => run.checkout.is_some(),
@@ -179,12 +180,7 @@ fn open_result(run: &RunView, k: &Kit) -> El {
         )
         .key(format!("automation-run-result-{}", run.id))
         .label(&run.name)
-        .description(format!(
-            "{} · {} · {}",
-            super::run_status(run),
-            run.project,
-            age(run)
-        ));
+        .description(format!("{status} · {} · {age}", run.project));
     if !open {
         return title.role("group");
     }

@@ -1,4 +1,4 @@
-use super::drawer::{RowItem, short_model, status_color, status_label};
+use super::drawer::{RowItem, short_model, status_color};
 use crate::{live::Live, models, ui};
 use caelum_core::application::{
     EntryKind,
@@ -7,27 +7,44 @@ use caelum_core::application::{
 use regex::Regex;
 use rune::{El, el, icon};
 use rune_kit::Kit;
-use std::sync::LazyLock;
+use std::{fmt::Write, sync::LazyLock};
 
 pub(super) fn counts(items: &[RowItem], completed: &str) -> String {
-    let mut parts = Vec::new();
-    for (status, label) in [
-        ("Waiting", "waiting"),
-        ("Running", "running"),
-        ("Completed", completed),
-        ("Failed", "failed"),
-        ("Cancelled", "cancelled"),
-        ("Finished", "finished"),
-    ] {
-        let count = items
-            .iter()
-            .filter(|item| status_label(item) == status)
-            .count();
-        if count > 0 {
-            parts.push(format!("{count} {label}"));
+    let [
+        mut waiting,
+        mut running,
+        mut done,
+        mut failed,
+        mut cancelled,
+        mut finished,
+    ] = [0usize; 6];
+    for item in items {
+        match (item.needs_input, item.outcome) {
+            (true, _) => waiting += 1,
+            (_, Outcome::Running) => running += 1,
+            (_, Outcome::Success) => done += 1,
+            (_, Outcome::Failure) => failed += 1,
+            (_, Outcome::Interrupted) => cancelled += 1,
+            _ => finished += 1,
         }
     }
-    parts.join(" · ")
+    let mut summary = String::new();
+    for (count, label) in [
+        (waiting, "waiting"),
+        (running, "running"),
+        (done, completed),
+        (failed, "failed"),
+        (cancelled, "cancelled"),
+        (finished, "finished"),
+    ] {
+        if count > 0 {
+            if !summary.is_empty() {
+                summary.push_str(" · ");
+            }
+            write!(summary, "{count} {label}").unwrap();
+        }
+    }
+    summary
 }
 
 pub(super) fn model<'a>(l: &'a Live, item: &'a RowItem) -> &'a str {
@@ -156,12 +173,9 @@ pub(super) fn hint(l: &Live, item: &RowItem) -> Option<String> {
     }
     // A child can be reused. A finished call's own report belongs to that
     // launch, while the latest reply may already describe a follow-up.
-    let report = snippet(&item.output);
-    if item.outcome != Outcome::Running && report.is_some() {
-        return report;
-    }
-    if let Some(index) = item.child_index {
-        let child = &l.app.sessions[index];
+    let report = || snippet(&item.output);
+    let activity = || {
+        let child = &l.app.sessions[item.child_index?];
         let entries = &child.conversation.entries;
         if item.outcome == Outcome::Running
             && let Some(step) = entries
@@ -172,13 +186,15 @@ pub(super) fn hint(l: &Live, item: &RowItem) -> Option<String> {
         {
             return Some(hint);
         }
-        if let Some(text) = latest_assistant_message(entries)
+        latest_assistant_message(entries)
             .as_deref()
             .and_then(snippet)
             .or_else(|| child.error.as_deref().and_then(snippet))
-        {
-            return Some(text);
-        }
+    };
+    if item.outcome == Outcome::Running {
+        activity().or_else(report)
+    } else {
+        report().or_else(activity)
     }
-    report.or_else(|| snippet(&item.prompt))
+    .or_else(|| snippet(&item.prompt))
 }

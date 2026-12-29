@@ -1,7 +1,7 @@
 //! One bounded worker and shared memory budget for fence detection and diagram rendering.
 
 use super::fences::{Plan, plan};
-use super::render::{Palette, Rendered, render};
+use super::render::{MAX_SOURCE_BYTES, Palette, Rendered, render};
 use rune::Waker;
 use std::{
     collections::HashMap,
@@ -10,14 +10,13 @@ use std::{
     sync::{
         Arc, Mutex, MutexGuard, Weak,
         atomic::{AtomicBool, Ordering},
-        mpsc::{self, Receiver, SyncSender, TrySendError},
+        mpsc::{self, Receiver, SyncSender},
     },
     thread,
 };
 
 const MAX_ENTRIES: usize = 32;
 const MAX_BYTES: usize = 64 * 1024 * 1024;
-const MAX_DIAGRAM_INPUT_BYTES: usize = 64 * 1024;
 const MAX_JOBS: usize = 16;
 const ENTRY_OVERHEAD: usize = 128;
 
@@ -38,7 +37,7 @@ impl Default for Limits {
         Self {
             entries: MAX_ENTRIES,
             bytes: MAX_BYTES,
-            image_input: MAX_DIAGRAM_INPUT_BYTES,
+            image_input: MAX_SOURCE_BYTES,
             markdown_input: super::fences::MAX_MARKDOWN,
             jobs: MAX_JOBS,
         }
@@ -117,28 +116,17 @@ enum Value {
     Invalid,
 }
 
-impl Value {
-    fn bytes(&self) -> usize {
-        match self {
-            Self::Ready(ready) => ready.bytes(),
-            Self::Pending { .. } | Self::Invalid => 0,
-        }
-    }
-}
-
 struct Entry {
     source: Arc<str>,
     value: Value,
     bytes: usize,
     used: u64,
     commit: u64,
-    attempt: u64,
 }
 
 struct Job {
     key: Key,
     source: Arc<str>,
-    attempt: u64,
 }
 
 enum Message {
@@ -152,11 +140,11 @@ struct State {
     entries: HashMap<Key, Entry>,
     bytes: usize,
     clock: u64,
-    next_attempt: u64,
     commit: u64,
     pending: usize,
     waiting_for_capacity: bool,
-    started: bool,
+    // Taken by the first successful enqueue, before releasing the state lock.
+    receiver: Option<Receiver<Message>>,
 }
 
 enum Lookup {
@@ -168,11 +156,8 @@ enum Lookup {
 }
 
 impl State {
-    fn advance(&mut self, now: u64) {
-        self.commit = self.commit.max(now);
-    }
-
     fn lookup(&mut self, key: Key, source: &str, now: u64) -> Lookup {
+        self.commit = self.commit.max(now);
         self.clock = self.clock.wrapping_add(1);
         let clock = self.clock;
         let Some(entry) = self.entries.get_mut(&key) else {
@@ -190,12 +175,12 @@ impl State {
         }
     }
 
-    fn touch(&mut self, key: Key, now: u64) {
+    fn touch(&mut self, key: Key, now: u64) -> &mut Entry {
         self.clock = self.clock.wrapping_add(1);
-        if let Some(entry) = self.entries.get_mut(&key) {
-            entry.used = self.clock;
-            entry.commit = entry.commit.max(now);
-        }
+        let entry = self.entries.get_mut(&key).expect("cached entry");
+        entry.used = self.clock;
+        entry.commit = entry.commit.max(now);
+        entry
     }
 
     fn remove(&mut self, key: Key) {
@@ -218,7 +203,9 @@ impl State {
         if cost > limits.bytes {
             return false;
         }
-        while self.entries.len() >= limits.entries || self.bytes.saturating_add(cost) > limits.bytes
+        let inserting = !self.entries.contains_key(&slot);
+        while (inserting && self.entries.len() >= limits.entries)
+            || self.bytes.saturating_add(cost) > limits.bytes
         {
             let victim = self
                 .entries
@@ -234,76 +221,45 @@ impl State {
         true
     }
 
-    fn insert(
-        &mut self,
-        key: Key,
-        source: &str,
-        value: Value,
-        attempt: u64,
-        now: u64,
-        limits: Limits,
-    ) -> bool {
-        let cost = key.cost().saturating_add(value.bytes());
-        if !self.make_room(cost, now, limits, key) {
-            return false;
-        }
-        self.clock = self.clock.wrapping_add(1);
-        self.bytes = self.bytes.saturating_add(cost);
-        self.entries.insert(
-            key,
-            Entry {
-                source: Arc::from(source),
-                value,
-                bytes: cost,
-                used: self.clock,
-                commit: self.commit.max(now),
-                attempt,
-            },
-        );
-        true
-    }
-
     fn schedule(
         &mut self,
         key: Key,
         source: &str,
         now: u64,
+        replacing_image: bool,
         limits: Limits,
         queue: &SyncSender<Message>,
-    ) -> bool {
+    ) -> Option<Receiver<Message>> {
         if self.pending >= limits.jobs {
             self.waiting_for_capacity = true;
-            return false;
+            return None;
         }
-        let attempt = self.next_attempt;
-        self.next_attempt = self.next_attempt.wrapping_add(1);
-        let replacing_image =
-            matches!(key.kind, Kind::Image(_)) && self.other_palette(key, source).is_some();
-        if !self.insert(
-            key,
-            source,
-            Value::Pending { replacing_image },
-            attempt,
-            now,
-            limits,
-        ) {
-            return false;
+        let cost = key.cost();
+        if !self.make_room(cost, now, limits, key) {
+            return None;
         }
+        let source = Arc::<str>::from(source);
         let job = Job {
             key,
-            source: self.entries[&key].source.clone(),
-            attempt,
+            source: source.clone(),
         };
-        match queue.try_send(Message::Work(job)) {
-            Ok(()) => {
-                self.pending = self.pending.saturating_add(1);
-                true
-            }
-            Err(TrySendError::Full(_) | TrySendError::Disconnected(_)) => {
-                self.remove(key);
-                false
-            }
+        if queue.try_send(Message::Work(job)).is_err() {
+            return None;
         }
+        self.pending += 1;
+        self.clock = self.clock.wrapping_add(1);
+        self.bytes += cost;
+        self.entries.insert(
+            key,
+            Entry {
+                source,
+                value: Value::Pending { replacing_image },
+                bytes: cost,
+                used: self.clock,
+                commit: self.commit,
+            },
+        );
+        self.receiver.take()
     }
 
     fn finish(&mut self, job: &Job, ready: Option<Ready>, limits: Limits) -> bool {
@@ -313,95 +269,66 @@ impl State {
         let Value::Pending { replacing_image } = entry.value else {
             return false;
         };
-        if entry.attempt != job.attempt {
+        // Each enqueue owns a fresh allocation, even for a retry of the same key.
+        if !Arc::ptr_eq(&entry.source, &job.source) {
             return false;
         }
-        let Some(ready) = ready else {
-            let cost = job.key.cost();
-            let entry = self.entries.get_mut(&job.key).expect("entry checked");
-            self.bytes = self.bytes.saturating_sub(entry.bytes).saturating_add(cost);
+        let extra = ready.as_ref().map_or(0, Ready::bytes);
+        let oversized = entry.bytes.saturating_add(extra) > limits.bytes;
+        // The pending slot already accounts for its source. Only grow it by the
+        // result; retry later if the protected working set blocks that growth.
+        if !oversized && extra > 0 && !self.make_room(extra, self.commit, limits, job.key) {
+            self.remove(job.key);
+            return false;
+        }
+        let entry = self.touch(job.key, self.commit);
+        if let Some(ready) = ready.filter(|_| !oversized) {
+            entry.value = Value::Ready(ready);
+            entry.bytes += extra;
+            self.bytes += extra;
+            true
+        } else {
             entry.value = Value::Invalid;
-            entry.bytes = cost;
-            self.clock = self.clock.wrapping_add(1);
-            entry.used = self.clock;
-            entry.commit = self.commit;
-            return replacing_image;
-        };
-        let source = entry.source.clone();
-        let attempt = job.attempt;
-        self.remove(job.key);
-        if job.key.cost().saturating_add(ready.bytes()) > limits.bytes {
-            self.insert(
-                job.key,
-                &source,
-                Value::Invalid,
-                attempt,
-                self.commit,
-                limits,
-            );
-            return false;
+            replacing_image && !oversized
         }
-        // If the result fits the budget but not beside the protected working set, leave it out;
-        // a later request after the view changes may render it again.
-        self.insert(
-            job.key,
-            &source,
-            Value::Ready(ready),
-            attempt,
-            self.commit,
-            limits,
-        )
     }
 
-    fn prefix_plan(&self, markdown: &str, exact: Key) -> Option<Key> {
+    fn prefix_plan(&mut self, markdown: &str, now: u64) -> Option<Plan> {
         let mut best: Option<Key> = None;
         for (key, entry) in &self.entries {
-            if !matches!(key.kind, Kind::Fences)
-                || *key == exact
+            if key.len >= markdown.len()
+                || best.is_some_and(|best| key.len <= best.len)
                 || !matches!(entry.value, Value::Ready(Ready::Plan(_)))
             {
                 continue;
             }
             let old = entry.source.as_ref();
-            if old.len() >= markdown.len() || !markdown.starts_with(old) {
-                continue;
-            }
             if !old.ends_with('\n') && markdown.as_bytes().get(old.len()) != Some(&b'\n') {
                 continue;
             }
-            if best.is_none_or(|best| old.len() > best.len) {
+            if markdown.starts_with(old) {
                 best = Some(*key);
             }
         }
-        best
-    }
-
-    fn plan(&self, key: Key) -> Option<Plan> {
-        match self.entries.get(&key).map(|entry| &entry.value) {
-            Some(Value::Ready(Ready::Plan(plan))) => Some(plan.clone()),
+        match &self.touch(best?, now).value {
+            Value::Ready(Ready::Plan(plan)) => Some(plan.clone()),
             _ => None,
         }
     }
 
-    fn other_palette(&self, key: Key, source: &str) -> Option<Key> {
-        self.entries
+    fn palette_fallback(&mut self, key: Key, source: &str, now: u64) -> Option<Rendered> {
+        let (fallback, _) = self
+            .entries
             .iter()
             .filter(|(entry_key, entry)| {
                 entry_key.digest == key.digest
                     && **entry_key != key
-                    && matches!(entry_key.kind, Kind::Image(_))
-                    && entry.source.as_ref() == source
                     && matches!(entry.value, Value::Ready(Ready::Image(_)))
+                    && entry.source.as_ref() == source
             })
-            .max_by_key(|(_, entry)| entry.used)
-            .map(|(entry_key, _)| *entry_key)
-    }
-
-    fn palette_fallback(&mut self, key: Key, source: &str, now: u64) -> Option<Rendered> {
-        let fallback = self.other_palette(key, source)?;
-        self.touch(fallback, now);
-        match self.entries.get(&fallback).map(|entry| &entry.value) {
-            Some(Value::Ready(Ready::Image(image))) => Some(image.clone()),
+            .max_by_key(|(_, entry)| entry.used)?;
+        match &self.touch(*fallback, now).value {
+            Value::Ready(Ready::Image(image)) => Some(image.clone()),
             _ => None,
         }
     }
@@ -409,7 +336,6 @@ impl State {
 
 struct Inner {
     state: Mutex<State>,
-    queue: Mutex<Option<Receiver<Message>>>,
     sender: SyncSender<Message>,
     wake: Waker,
     renderer: Renderer,
@@ -428,18 +354,6 @@ impl Inner {
             (self.wake)();
         }
     }
-
-    fn invalidate_pending(&self, state: &mut State) {
-        for entry in state.entries.values_mut() {
-            if matches!(entry.value, Value::Pending { .. }) {
-                let cost = entry.source.len().saturating_add(ENTRY_OVERHEAD);
-                state.bytes = state.bytes.saturating_sub(entry.bytes).saturating_add(cost);
-                entry.value = Value::Invalid;
-                entry.bytes = cost;
-            }
-        }
-        state.pending = 0;
-    }
 }
 
 #[derive(Clone)]
@@ -455,8 +369,10 @@ impl Cache {
     fn build(wake: Waker, renderer: Renderer, planner: Planner, limits: Limits) -> Self {
         let (sender, receiver) = mpsc::sync_channel(limits.jobs.max(1));
         let inner = Arc::new(Inner {
-            state: Mutex::new(State::default()),
-            queue: Mutex::new(Some(receiver)),
+            state: Mutex::new(State {
+                receiver: Some(receiver),
+                ..State::default()
+            }),
             sender,
             wake,
             renderer,
@@ -502,74 +418,54 @@ impl Cache {
         if source.len() > self.inner.limits.image_input || source.trim().is_empty() {
             return None;
         }
-        let key = Key::image(source, palette);
-        let mut schedule = false;
-        let image = {
-            let mut state = self.inner.lock();
-            state.advance(now);
-            match state.lookup(key, source, now) {
-                Lookup::Ready(Ready::Image(image)) => Some(image),
-                Lookup::Pending => state.palette_fallback(key, source, now),
-                Lookup::Miss => {
-                    let fallback = state.palette_fallback(key, source, now);
-                    schedule =
-                        state.schedule(key, source, now, self.inner.limits, &self.inner.sender);
-                    fallback
-                }
-                Lookup::Ready(_) | Lookup::Invalid | Lookup::Collision => None,
-            }
-        };
-        if schedule {
-            self.ensure_worker();
+        match self.request(Key::image(source, palette), source, now)? {
+            Ready::Image(image) => Some(image),
+            Ready::Plan(_) => None,
         }
-        image
     }
 
     fn fences_at(&self, markdown: &str, now: u64) -> Option<Plan> {
         if markdown.len() > self.inner.limits.markdown_input || markdown.trim().is_empty() {
             return None;
         }
-        let key = Key::fences(markdown);
-        let (fallback, schedule) = {
-            let mut state = self.inner.lock();
-            state.advance(now);
-            let exact = match state.lookup(key, markdown, now) {
-                Lookup::Ready(Ready::Plan(plan)) => return Some(plan),
-                Lookup::Ready(_) | Lookup::Pending | Lookup::Invalid => true,
-                Lookup::Collision => return None,
-                Lookup::Miss => false,
-            };
-            let fallback = state.prefix_plan(markdown, key).and_then(|prefix| {
-                state.touch(prefix, now);
-                state.plan(prefix)
-            });
-            let schedule =
-                !exact && state.schedule(key, markdown, now, self.inner.limits, &self.inner.sender);
-            (fallback, schedule)
+        match self.request(Key::fences(markdown), markdown, now)? {
+            Ready::Plan(plan) => Some(plan),
+            Ready::Image(_) => None,
+        }
+    }
+
+    fn request(&self, key: Key, source: &str, now: u64) -> Option<Ready> {
+        let mut state = self.inner.lock();
+        let missing = match state.lookup(key, source, now) {
+            Lookup::Ready(ready) => return Some(ready),
+            Lookup::Collision => return None,
+            // A failed theme switch must stop showing the old bitmap. A
+            // partial Markdown update can still use a complete prefix.
+            Lookup::Invalid if matches!(key.kind, Kind::Image(_)) => return None,
+            Lookup::Invalid | Lookup::Pending => false,
+            Lookup::Miss => true,
         };
-        if schedule {
-            self.ensure_worker();
+        let fallback = match key.kind {
+            Kind::Image(_) => state.palette_fallback(key, source, now).map(Ready::Image),
+            Kind::Fences => state.prefix_plan(source, now).map(Ready::Plan),
+        };
+        if missing
+            && let Some(receiver) = state.schedule(
+                key,
+                source,
+                now,
+                matches!(fallback, Some(Ready::Image(_))),
+                self.inner.limits,
+                &self.inner.sender,
+            )
+        {
+            drop(state);
+            self.start_worker(receiver);
         }
         fallback
     }
 
-    fn ensure_worker(&self) {
-        let receiver = {
-            let mut state = self.inner.lock();
-            if state.started {
-                return;
-            }
-            state.started = true;
-            let mut queue = self
-                .inner
-                .queue
-                .lock()
-                .unwrap_or_else(|error| error.into_inner());
-            queue.take()
-        };
-        let Some(receiver) = receiver else {
-            return;
-        };
+    fn start_worker(&self, receiver: Receiver<Message>) {
         let weak = Arc::downgrade(&self.inner);
         if thread::Builder::new()
             .name("caelum-diagrams".into())
@@ -577,13 +473,18 @@ impl Cache {
             .is_err()
         {
             let mut state = self.inner.lock();
-            self.inner.invalidate_pending(&mut state);
+            for entry in state.entries.values_mut() {
+                if matches!(entry.value, Value::Pending { .. }) {
+                    entry.value = Value::Invalid;
+                }
+            }
+            state.pending = 0;
         }
     }
 
     #[cfg(test)]
     fn settle(&self) {
-        if self.inner.lock().started {
+        if self.inner.lock().receiver.is_none() {
             let (tx, rx) = mpsc::channel();
             self.inner.sender.send(Message::Drain(tx)).unwrap();
             rx.recv_timeout(std::time::Duration::from_secs(5))

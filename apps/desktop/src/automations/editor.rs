@@ -1,7 +1,9 @@
 //! Shared setup for new, duplicated and existing automations.
 use caelum_core::{automations::ExecutionTarget, remote::Connection};
+use caelum_protocol::ProviderChoices;
 use rune::{El, Tx, col, el, row, text_input};
 use rune_kit::Kit;
+use std::rc::Rc;
 
 use super::{
     choices, controls,
@@ -11,7 +13,8 @@ use super::{
 use crate::{
     Workspace,
     context::EditMenu,
-    live::{live, live_mut},
+    live::{Live, live, live_mut},
+    select::Select,
     ui::{self, Button},
 };
 
@@ -61,8 +64,40 @@ pub(super) fn view(
         .role("form")
         .label(title)
         .child(header);
+    let body = col()
+        .w_full()
+        .gap(if compact { 10. } else { 18. })
+        .child(choices::fields(s, k, layers, editor))
+        .child(field(
+            "Name",
+            ui::field(
+                &editor.name,
+                "Automation name",
+                "Nightly dependency audit",
+                k,
+            )
+            .edit_menu_changed(
+                "automation-name",
+                |s| Some(&mut editor_mut(s).name),
+                changed,
+            ),
+            k,
+        ))
+        .child(field("Prompt", prompt(editor, k), k))
+        .child(trigger(s, k, layers, editor, compact))
+        .child(ui::divider(k))
+        .child(execution(s, k, layers, editor, compact));
+    page.child(super::view::scroll(
+        "automations-scroll",
+        body.pt(if compact { 4. } else { 12. }).pb(4.),
+        k,
+    ))
+    .children(feedback(l, k, editor, barrier).map(|line| line.pb(14.)))
+}
+
+fn feedback(l: &Live, k: &Kit, editor: &Editor, barrier: Option<form::Barrier>) -> Option<El> {
+    let a = &l.automations;
     let pristine = editor.name.text.trim().is_empty() && editor.prompt.text.trim().is_empty();
-    let mut feedback = None;
     if let Some(gate) = barrier.filter(|g| !g.validation || !pristine) {
         let mut line = row().w_full().gap(8.).center_y().child(
             ui::caption(&gate.message, k)
@@ -94,47 +129,17 @@ pub(super) fn view(
                 .key("automation-check-boat"),
             );
         }
-        feedback = Some(line);
-    } else if let Some(error) = &a.form_error {
-        feedback = Some(
-            ui::caption(error, k)
-                .color(k.c.danger.fg)
-                .wrap()
-                .max_lines(3)
-                .help(error)
-                .role("alert")
-                .key("automation-form-error"),
-        );
+        return Some(line);
     }
-    let task = col()
-        .w_full()
-        .gap(if compact { 10. } else { 18. })
-        .child(choices::fields(s, k, layers, editor))
-        .child(field(
-            "Name",
-            ui::field(
-                &editor.name,
-                "Automation name",
-                "Nightly dependency audit",
-                k,
-            )
-            .edit_menu_changed(
-                "automation-name",
-                |s| Some(&mut editor_mut(s).name),
-                changed,
-            ),
-            k,
-        ))
-        .child(field("Prompt", prompt(editor, k), k));
-    let trigger = trigger(s, k, layers, editor, compact);
-    let execution = execution(s, k, layers, editor, compact);
-    let body = task.child(trigger).child(ui::divider(k)).child(execution);
-    page.child(super::view::scroll(
-        "automations-scroll",
-        body.pt(if compact { 4. } else { 12. }).pb(4.),
-        k,
-    ))
-    .children(feedback.map(|line| line.pb(14.)))
+    a.form_error.as_ref().map(|error| {
+        ui::caption(error, k)
+            .color(k.c.danger.fg)
+            .wrap()
+            .max_lines(3)
+            .help(error)
+            .role("alert")
+            .key("automation-form-error")
+    })
 }
 
 fn editor_mut(s: &mut Workspace) -> &mut Editor {
@@ -348,9 +353,9 @@ fn execution(s: &Workspace, k: &Kit, layers: &mut Vec<El>, editor: &Editor, comp
         )
 }
 
-fn model_and_effort(s: &Workspace, k: &Kit, layers: &mut Vec<El>, editor: &Editor) -> (El, El) {
-    const DEFAULT: &str = "Provider default";
-    let l = live(s);
+const DEFAULT: &str = "Provider default";
+
+fn catalog<'a>(l: &'a Live, editor: &Editor) -> Option<&'a ProviderChoices> {
     let provider = super::application_provider(editor.provider);
     let scope = l
         .automations
@@ -360,7 +365,7 @@ fn model_and_effort(s: &Workspace, k: &Kit, layers: &mut Vec<El>, editor: &Edito
             provider,
             project: project.clone(),
         });
-    let catalog = scope
+    scope
         .as_ref()
         .and_then(|scope| l.app.choices.get(scope))
         .or_else(|| {
@@ -369,103 +374,110 @@ fn model_and_effort(s: &Workspace, k: &Kit, layers: &mut Vec<El>, editor: &Edito
                 .iter()
                 .find(|(s, c)| s.provider == provider && !c.models.is_empty())
                 .map(|(_, c)| c)
-        });
-    let Some(catalog) = catalog.filter(|c| !c.models.is_empty()) else {
+        })
+        .filter(|c| !c.models.is_empty())
+}
+
+/// A closed picker only needs the current label. When open, share one lookup
+/// across its option handlers and keep saved IDs missing from the catalog.
+fn catalog_select<'a>(
+    s: &Workspace,
+    menu: Menu,
+    saved: &'a str,
+    options: impl Iterator<Item = (&'a str, &'a str)> + Clone,
+    apply: fn(&mut Workspace, &str),
+) -> Select {
+    let options = std::iter::once((DEFAULT, "")).chain(options);
+    let selected = options.clone().find(|&(_, id)| id == saved);
+    let current = Some(selected.map_or(saved, |(label, _)| label));
+    if live(s).automations.menu != Some(menu) {
+        return choices::select(s, menu, &[] as &[&str], current);
+    }
+    let pairs: Rc<[_]> = options
+        .chain(selected.is_none().then_some((saved, saved)))
+        .map(|(label, id)| (label.to_owned(), id.to_owned()))
+        .collect();
+    let labels: Vec<_> = pairs.iter().map(|(label, _)| label.as_str()).collect();
+    choices::select(s, menu, &labels, current).on_choose(move |s: &mut Workspace, value, _| {
+        let id = pairs
+            .iter()
+            .find(|(label, _)| label == value)
+            .map_or("", |(_, id)| id.as_str());
+        apply(s, id);
+    })
+}
+
+fn choose_model(s: &mut Workspace, id: &str) {
+    let l = live(s);
+    let Some(editor) = &l.automations.editor else {
+        return;
+    };
+    let effort = editor.effort.text.trim();
+    let clear = id.is_empty()
+        || (!effort.is_empty()
+            && catalog(l, editor)
+                .and_then(|c| c.models.iter().find(|m| m.id == id))
+                .is_some_and(|m| !m.efforts.iter().any(|e| e.id == effort)));
+    let editor = choose(s);
+    editor.model.replace_text(id);
+    if clear {
+        editor.effort.clear();
+    }
+}
+
+fn model_and_effort(s: &Workspace, k: &Kit, layers: &mut Vec<El>, editor: &Editor) -> (El, El) {
+    let effort_input = || {
+        ui::field(&editor.effort, "Reasoning effort", DEFAULT, k).edit_menu_changed(
+            "automation-effort",
+            |s| Some(&mut editor_mut(s).effort),
+            changed,
+        )
+    };
+    let Some(catalog) = catalog(live(s), editor) else {
         let model = ui::field(&editor.model, "Model", DEFAULT, k).edit_menu_changed(
             "automation-model",
             |s| Some(&mut editor_mut(s).model),
             changed,
         );
-        let effort = ui::field(&editor.effort, "Reasoning effort", DEFAULT, k).edit_menu_changed(
-            "automation-effort",
-            |s| Some(&mut editor_mut(s).effort),
-            changed,
-        );
-        return (model, effort);
+        return (model, effort_input());
     };
     let saved_model = editor.model.text.trim();
-    let mut models: Vec<(String, String)> = vec![(DEFAULT.into(), String::new())];
-    for m in &catalog.models {
-        models.push((m.name.clone(), m.id.clone()));
-    }
-    if !saved_model.is_empty() && !models.iter().any(|(_, id)| id == saved_model) {
-        models.push((saved_model.to_owned(), saved_model.to_owned()));
-    }
-    let model_labels: Vec<String> = models.iter().map(|(label, _)| label.clone()).collect();
-    let current_model_label = models
-        .iter()
-        .find(|(_, id)| id == saved_model)
-        .map(|(label, _)| label.as_str())
-        .unwrap_or(DEFAULT);
-    let model_pairs = models.clone();
-    let catalog_models = catalog.models.clone();
-    let model_control = choices::select(s, Menu::Model, &model_labels, Some(current_model_label))
-        .on_choose(move |s: &mut Workspace, value, _| {
-            let e = choose(s);
-            let id = model_pairs
-                .iter()
-                .find(|(label, _)| label == value)
-                .map(|(_, id)| id.as_str())
-                .unwrap_or_default();
-            e.model.replace_text(id.to_owned());
-            let allowed = catalog_models
-                .iter()
-                .find(|m| m.id == id)
-                .map(|m| &m.efforts);
-            let effort = e.effort.text.trim();
-            if id.is_empty()
-                || (!effort.is_empty()
-                    && allowed.is_some_and(|list| !list.iter().any(|x| x.id == effort)))
-            {
-                e.effort.clear();
-            }
-        })
-        .build(k, layers);
-    let selected_model = if saved_model.is_empty() {
+    let model = catalog_select(
+        s,
+        Menu::Model,
+        saved_model,
         catalog
-            .default_model
-            .as_deref()
-            .and_then(|id| catalog.models.iter().find(|m| m.id == id))
+            .models
+            .iter()
+            .map(|m| (m.name.as_str(), m.id.as_str())),
+        choose_model,
+    )
+    .build(k, layers);
+    let selected = if saved_model.is_empty() {
+        catalog.default_model.as_deref()
     } else {
-        catalog.models.iter().find(|m| m.id == saved_model)
+        Some(saved_model)
     };
-    let saved_effort = editor.effort.text.trim();
-    let effort_control =
-        if let Some(efforts) = selected_model.map(|m| &m.efforts).filter(|e| !e.is_empty()) {
-            let mut items: Vec<(String, String)> = vec![(DEFAULT.into(), String::new())];
-            for e in efforts {
-                let label = if e.name.trim().is_empty() {
-                    e.id.clone()
-                } else {
-                    e.name.clone()
-                };
-                items.push((label, e.id.clone()));
-            }
-            if !saved_effort.is_empty() && !items.iter().any(|(_, id)| id == saved_effort) {
-                items.push((saved_effort.to_owned(), saved_effort.to_owned()));
-            }
-            let labels: Vec<String> = items.iter().map(|(label, _)| label.clone()).collect();
-            let current = items
-                .iter()
-                .find(|(_, id)| id == saved_effort)
-                .map(|(label, _)| label.as_str())
-                .unwrap_or(DEFAULT);
-            choices::select(s, Menu::Effort, &labels, Some(current))
-                .on_choose(move |s: &mut Workspace, value, _| {
-                    let id = items
-                        .iter()
-                        .find(|(label, _)| label == value)
-                        .map(|(_, id)| id.as_str())
-                        .unwrap_or_default();
-                    choose(s).effort.replace_text(id.to_owned());
-                })
-                .build(k, layers)
-        } else {
-            ui::field(&editor.effort, "Reasoning effort", DEFAULT, k).edit_menu_changed(
-                "automation-effort",
-                |s| Some(&mut editor_mut(s).effort),
-                changed,
-            )
-        };
-    (model_control, effort_control)
+    let Some(selected) = selected
+        .and_then(|id| catalog.models.iter().find(|m| m.id == id))
+        .filter(|m| !m.efforts.is_empty())
+    else {
+        return (model, effort_input());
+    };
+    let effort = catalog_select(
+        s,
+        Menu::Effort,
+        editor.effort.text.trim(),
+        selected.efforts.iter().map(|e| {
+            let label = if e.name.trim().is_empty() {
+                &e.id
+            } else {
+                &e.name
+            };
+            (label.as_str(), e.id.as_str())
+        }),
+        |s, id| choose(s).effort.replace_text(id),
+    )
+    .build(k, layers);
+    (model, effort)
 }
