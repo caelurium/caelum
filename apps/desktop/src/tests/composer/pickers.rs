@@ -42,7 +42,6 @@ fn reasoning_catalogue(l: &mut crate::live::Live, project: &str, provider: Provi
 fn model_and_effort_share_a_trigger_and_provider_levels_fit_in_the_picker() {
     let mut rt = design_runtime("thread-tabs", (800., 620.));
     assert!(rt.find("agent-trigger").is_none());
-    assert!(rt.find("effort-trigger").is_none());
     click(&mut rt, "model-trigger");
     assert!(element(&rt, "model-search").focused);
     let rail = element(&rt, "model-providers").rect;

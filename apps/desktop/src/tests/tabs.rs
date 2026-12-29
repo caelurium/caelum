@@ -956,7 +956,6 @@ fn a_secondary_split_opens_the_new_thread_in_the_focused_editor() {
 #[test]
 fn titlebar_history_keeps_its_forward_branch_across_resizes() {
     let mut narrow = live_runtime_size((800.0, 620.0));
-    assert!(narrow.find("activity-rail").is_none());
     for key in ["workspace-titlebar", "sidebar-toggle"] {
         assert!(narrow.find(key).is_some(), "{key} stays reachable at 800");
     }

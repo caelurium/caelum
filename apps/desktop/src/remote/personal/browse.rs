@@ -480,7 +480,6 @@ mod tests {
         for key in ["ssh-checkout-path", "ssh-browse", "ssh-create-checkout"] {
             assert_visible(&mut rt, key);
         }
-        assert_eq!(browse_label(&rt), "Browse…");
         let browse = element(&rt, "ssh-browse");
         assert!(browse.focusable);
 
@@ -489,6 +488,7 @@ mod tests {
         assert_eq!(browse_label(&rt), "Close");
         assert!(rt.find("ssh-browse-loading").is_some());
         assert_eq!(requested(&rt), None);
+        assert!(!active(live(&rt.state)).create.pending());
 
         click(&mut rt, "ssh-create-checkout");
         advance(&mut rt, 0.1);

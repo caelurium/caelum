@@ -102,30 +102,21 @@ fn fork_opens_history_at_the_turn_that_owns_the_response() {
 }
 
 #[test]
-fn old_histories_without_recorded_completion_show_no_timestamp() {
+fn unmapped_history_offers_copy_without_fork_timestamp_or_steering() {
     let rt = design_runtime("messages", (1280.0, 900.0));
     assert!(rt.find("copy-response-0-opencode-reply").is_some());
     assert!(rt.find("response-time-0-opencode-reply").is_none());
+    assert!(rt.find("fork-response-0-opencode-reply").is_none());
+    assert_no_key_prefix(&rt, "steering-");
 }
 
 #[test]
-fn steering_label_is_only_shown_for_a_real_mid_turn_follow_up() {
+fn mid_turn_follow_up_shows_the_steering_label() {
     let rt = design_runtime("steering", (1280.0, 900.0));
-    assert!(rt.find("steering-0-opencode-steer").is_some());
     assert_eq!(
         element(&rt, "steering-0-opencode-steer").text.as_deref(),
         Some("↳ Steering conversation")
     );
-
-    let normal = design_runtime("messages", (1280.0, 900.0));
-    assert_no_key_prefix(&normal, "steering-");
-}
-
-#[test]
-fn fork_is_absent_when_the_turn_cannot_be_mapped_to_provider_history() {
-    let rt = design_runtime("messages", (1280.0, 900.0));
-    assert!(rt.find("copy-response-0-opencode-reply").is_some());
-    assert!(rt.find("fork-response-0-opencode-reply").is_none());
 }
 
 #[test]

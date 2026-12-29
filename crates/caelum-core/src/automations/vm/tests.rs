@@ -25,6 +25,7 @@ fn run_command(root: &Path, program: &str, args: &[&str]) -> std::process::Outpu
 
 #[test]
 fn detail_truncation_stays_on_a_utf8_boundary() {
+    assert_eq!(bounded("abc€€", 7), "abc…");
     let text = format!("{}éabc", "a".repeat(MAX_DETAIL_BYTES - 4));
     let bounded = bounded(&text, MAX_DETAIL_BYTES);
     assert!(bounded.len() <= MAX_DETAIL_BYTES);

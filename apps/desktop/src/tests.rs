@@ -66,8 +66,14 @@ fn mount(state: Workspace, size: (f32, f32), scale: f32, seconds: f64) -> Runtim
 }
 
 pub(crate) fn advance(rt: &mut Runtime<Workspace>, seconds: f64) {
-    for _ in 0..(seconds * 60.0).ceil() as usize {
-        rt.frame(1.0 / 60.0);
+    // Commit input at the next frame, then sample settling motion at 20 Hz.
+    // Rune services intermediate poll deadlines inside each headless step.
+    let mut ticks = (seconds * 60.0).ceil() as usize;
+    let mut step = 1;
+    while ticks > 0 {
+        rt.frame(step as f64 / 60.0);
+        ticks -= step;
+        step = ticks.min(3);
         if let Some(focused) = crate::live::presented_focus(rt) {
             rt.update(|s, _| s.live.as_mut().unwrap().focus_key = focused);
         }

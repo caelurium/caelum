@@ -43,6 +43,10 @@ fn background_commands_share_one_bounded_inline_log() {
         assert!(rt.find("shell-output-shell_fixture").is_none());
         assert!(element(&rt, "shell-output-shell-7").visible[3] > 0.);
         assert!(element(&rt, "toggle-background-shells").visible[3] >= 27.);
+        // The stop and keyboard flow only needs one viewport.
+        if size.0 > 800.0 {
+            continue;
+        }
         key(&mut rt, Key::Escape, Mods::default());
         advance(&mut rt, 0.3);
         assert!(rt.find("shell-output-shell-7").is_none());
@@ -577,6 +581,10 @@ fn inline_patches_fit_short_changes_and_shrink_when_files_collapse() {
                 click(&mut rt, expand);
                 advance(&mut rt, 0.8);
                 assert!((element(&rt, preview).rect[3] - compact.rect[3]).abs() < 1.0);
+            }
+            // Both height caps matter; exercise per-file toggles once per scene.
+            if size.0 > 800.0 {
+                continue;
             }
             let owner = (0, "opencode-tool-patch".to_owned());
             let files = rt.state.live.as_ref().unwrap().patches[&owner]

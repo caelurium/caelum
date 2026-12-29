@@ -169,7 +169,11 @@ fn write_fake_server(directory: &Path, scenario: &str) -> PathBuf {
         complete()"#
         }
         "timeout" => {
-            r#"        subprocess.Popen(["/bin/sh", "-c", "sleep 1; echo leaked > \"$1\"", "sh", os.path.join(directory, "leaked")])
+            r#"        import fcntl
+        with open(os.path.join(directory, "starting"), "w") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            subprocess.Popen(["sleep", "30"], stdout=lock)
+        os.rename(lock.name, os.path.join(directory, "started"))
         time.sleep(30)"#
         }
         "request" => {
@@ -363,10 +367,9 @@ fn event_base_fetch_validates_origin_and_rejects_a_force_pushed_head() {
 #[test]
 fn rejects_invalid_bases_and_unsafe_roots() {
     let repo = TestRepo::new();
-    for base in ["deadbeef", &"0".repeat(40)] {
-        let error = prepare_checkout(&repo.root, "run", Some(base), None, None).unwrap_err();
-        assert!(!error.is_empty());
-    }
+    let error = prepare_checkout(&repo.root, "run", Some("deadbeef"), None, None).unwrap_err();
+    assert!(error.contains("full commit ID"));
+    assert!(prepare_checkout(&repo.root, "run", Some(&"0".repeat(40)), None, None).is_err());
     let tree = repo.git(&["rev-parse", "HEAD^{tree}"]);
     assert!(prepare_checkout(&repo.root, "run", Some(&tree), None, None).is_err());
     let unsafe_root = repo.root.join("managed");
@@ -690,7 +693,7 @@ fn timeout_reaps_the_entire_codex_process_group() {
         Policy::WorktreeWrite,
         None,
         Some(&fake),
-        Duration::from_millis(200),
+        Duration::from_secs(1),
     );
     let checkout = outcome.checkout.clone().expect("managed checkout");
     let _guard = CheckoutGuard::new(&repo.root, &checkout);
@@ -699,8 +702,12 @@ fn timeout_reaps_the_entire_codex_process_group() {
         .result
         .as_ref()
         .is_err_and(|error| error.contains("timed out")));
-    thread::sleep(Duration::from_millis(1_500));
-    assert!(!repo._temp.path().join("leaked").exists());
+    // Only the grandchild holds the lock after spawn. A timeout before
+    // it even started must not count as a successful process-group kill.
+    let lock = fs::File::open(repo._temp.path().join("started")).expect("grandchild started");
+    crate::automations::tests::wait_until("grandchild exit", Duration::from_secs(2), || {
+        lock.try_lock().is_ok()
+    });
 }
 
 #[test]
@@ -716,7 +723,10 @@ fn missing_executable_and_empty_prompt_do_not_create_checkouts() {
         Some(&missing),
         Duration::from_secs(1),
     );
-    assert!(outcome.result.is_err());
+    assert!(outcome
+        .result
+        .unwrap_err()
+        .contains("Codex executable was not found"));
     assert!(outcome.checkout.is_none());
 
     let outcome = execute_with(
@@ -728,6 +738,9 @@ fn missing_executable_and_empty_prompt_do_not_create_checkouts() {
         None,
         Duration::from_secs(1),
     );
-    assert!(outcome.result.is_err());
+    assert!(outcome
+        .result
+        .unwrap_err()
+        .contains("prompt cannot be empty"));
     assert!(outcome.checkout.is_none());
 }

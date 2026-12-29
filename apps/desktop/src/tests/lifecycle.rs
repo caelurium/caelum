@@ -1,5 +1,15 @@
 use super::*;
 
+fn workspace_dir() -> tempfile::TempDir {
+    // A real load initializes SQLite metadata before waking the UI. Keep
+    // unrelated disk flushes on shared Linux builders out of that deadline.
+    #[cfg(target_os = "linux")]
+    if let Ok(dir) = tempfile::tempdir_in("/dev/shm") {
+        return dir;
+    }
+    tempfile::tempdir().unwrap()
+}
+
 #[test]
 fn projects_folder_dialog_uses_the_project_default_instead_of_the_launcher_choice() {
     use crate::live::{live, live_mut};
@@ -75,7 +85,7 @@ fn failed_startup_previews_and_recovers_under_one_lock_without_starting_automati
         time::Duration,
     };
 
-    let temp = tempfile::tempdir().unwrap();
+    let temp = workspace_dir();
     let store = Store(temp.path().join("isolated.json"));
     let mut original = Application::default();
     let i = original.new_session(Scope {
@@ -205,7 +215,7 @@ fn desktop_shutdown_saves_the_latest_editor_and_releases_the_workspace_lock() {
         sync::{Arc, mpsc},
         time::Duration,
     };
-    let temp = tempfile::tempdir().unwrap();
+    let temp = workspace_dir();
     let directory = temp.path().join("shutdown");
     let store = Store(directory.join("workspace.json"));
     let mut app = Application::default();
@@ -227,7 +237,10 @@ fn desktop_shutdown_saves_the_latest_editor_and_releases_the_workspace_lock() {
     );
     assert!(store.lock().is_err());
     live.poll(&mut rune::Tx::default());
-    while live.drafts.is_empty() {
+    while !live.app.restored() {
+        if let Some(error) = live.app.persistence_error() {
+            panic!("workspace load failed: {error}");
+        }
         receive
             .recv_timeout(Duration::from_secs(5))
             .expect("workspace load wakes the UI");
@@ -239,14 +252,9 @@ fn desktop_shutdown_saves_the_latest_editor_and_releases_the_workspace_lock() {
     live.drafts[0].text = "latest edit before quit".into();
     live.home.editor.text = "Latest Home draft before quit".into();
     drop(live);
-    assert_eq!(
-        store.load().unwrap().unwrap().home.text,
-        "Latest Home draft before quit"
-    );
-    assert_eq!(
-        store.load().unwrap().unwrap().sessions[0].draft,
-        "latest edit before quit"
-    );
+    let restored = store.load().unwrap().unwrap();
+    assert_eq!(restored.home.text, "Latest Home draft before quit");
+    assert_eq!(restored.sessions[0].draft, "latest edit before quit");
     assert!(store.lock().is_ok());
     temp.close().unwrap();
 }
@@ -334,7 +342,7 @@ fn project_url_wakes_an_idle_app_to_process_the_open_request() {
         atomic::{AtomicUsize, Ordering},
     };
 
-    let temp = tempfile::tempdir().unwrap();
+    let temp = workspace_dir();
     let directory = temp.path().join("project-url");
     let wake_count = Arc::new(AtomicUsize::new(0));
     let mut state = Workspace::live(None);

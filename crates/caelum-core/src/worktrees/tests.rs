@@ -185,7 +185,8 @@ fn creates_discovers_and_removes_real_worktrees_without_deleting_branches() {
 #[test]
 fn refuses_dirty_locked_original_and_foreign_checkouts() {
     let test = Repository::new();
-    let other = Repository::new();
+    let other = tempfile::tempdir().unwrap();
+    checked(other.path(), &["init", "-b", "main"]).unwrap();
     let entry = test
         .client
         .create(&test.repo, "feature", "main", "")
@@ -219,7 +220,7 @@ fn refuses_dirty_locked_original_and_foreign_checkouts() {
         Err(WorktreeError::MainWorktree)
     ));
     assert!(matches!(
-        other.client.remove(&other.repo, &entry.path),
+        test.client.remove(other.path(), &entry.path),
         Err(WorktreeError::UnknownWorktree)
     ));
     assert!(path.is_dir());
@@ -333,11 +334,7 @@ fn validates_names_locations_and_bases_without_overwriting_files() {
                 .unwrap()
                 .unwrap()
                 .storage_directory,
-            test.client
-                .list(&test.repo, &custom.to_string_lossy())
-                .unwrap()
-                .unwrap()
-                .storage_directory,
+            Path::new(&entry.path).parent().unwrap().to_string_lossy(),
         );
     }
     assert!(test
@@ -448,16 +445,16 @@ fn scoped_worktrees_do_not_follow_directories_outside_the_checkout() {
 
 #[test]
 fn lists_unborn_repositories_and_leaves_non_git_folders_alone() {
-    let test = Repository::new();
-    let empty = test.directory.join("empty");
-    fs::create_dir(&empty).unwrap();
-    assert!(test.client.list(&empty, "").unwrap().is_none());
-    checked(&empty, &["init", "-b", "main"]).unwrap();
-    let listing = test.client.list(&empty, "").unwrap().unwrap();
+    let directory = tempfile::tempdir().unwrap();
+    let empty = directory.path();
+    let client = WorktreeClient::new(empty.join("home"));
+    assert!(client.list(empty, "").unwrap().is_none());
+    checked(empty, &["init", "-b", "main"]).unwrap();
+    let listing = client.list(empty, "").unwrap().unwrap();
     assert_eq!(listing.worktrees.len(), 1);
     assert!(listing.worktrees[0].available);
     assert_eq!(listing.default_base, "main");
-    assert!(test.client.create(&empty, "first", "main", "").is_err());
+    assert!(client.create(empty, "first", "main", "").is_err());
 }
 
 #[test]

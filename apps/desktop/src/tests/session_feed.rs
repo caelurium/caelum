@@ -576,7 +576,6 @@ fn feed_filters_and_scope_keep_session_identity_drafts_and_saved_preferences() {
             rt.state.live.as_ref().unwrap().drafts[0].text,
             "Keep café draft"
         );
-        assert!(rt.find("session-project-filter-trigger").is_none());
         assert!(rt.find("live-session-0").is_some());
         assert!(rt.find("live-session-3").is_some());
         assert_eq!(rt.state.live.as_ref().unwrap().app.selected, Some(3));

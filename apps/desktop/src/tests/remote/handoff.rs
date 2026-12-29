@@ -493,8 +493,6 @@ fn home_handoff_uses_the_selected_drafts_project_after_connecting_and_creates_on
     prepare(&mut rt, "/other", false);
     assert!(live(&rt.state).app.remote.saved.checkouts.is_empty());
     click(&mut rt, "handoff-new-vm");
-    assert!(rt.find("remote-base").is_none());
-    assert!(rt.find("remote-branch").is_none());
     assert_eq!(
         element(&rt, "handoff-base").text.as_deref(),
         Some("feature/session")

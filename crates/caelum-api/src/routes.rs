@@ -321,10 +321,11 @@ fn messages(app: &mut Workspace, i: usize, page: Page) -> Reply {
     let more = start > 0 || s.next_cursor().is_some();
     let next_offset = more.then_some(entries.len() - start);
     let next_cursor = more.then(|| s.transcript_cursor(&entries[start]));
-    (
-        200,
-        json!({"messages":messages,"next_offset":next_offset,"next_cursor":next_cursor}),
-    )
+    let mut body = serde_json::Map::new();
+    body.insert("messages".into(), Value::Array(messages));
+    body.insert("next_offset".into(), json!(next_offset));
+    body.insert("next_cursor".into(), json!(next_cursor));
+    (200, Value::Object(body))
 }
 
 pub(super) fn spec() -> Value {

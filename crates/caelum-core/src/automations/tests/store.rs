@@ -19,7 +19,7 @@ fn spec(name: &str, trigger: Trigger) -> AutomationSpec {
 fn storage_database_lock_and_sidecars_are_owner_only() {
     use std::os::unix::fs::PermissionsExt;
 
-    let directory = TempDirectory::new("store-permissions");
+    let directory = TempDirectory::storage("store-permissions");
     let mut store = Store::open(directory.database()).expect("open store");
     let definition = store
         .save_definition(
@@ -53,7 +53,7 @@ fn storage_database_lock_and_sidecars_are_owner_only() {
 
 #[test]
 fn definitions_are_deduplicated_and_single_owner() {
-    let directory = TempDirectory::new("store-crud");
+    let directory = TempDirectory::storage("store-crud");
     let mut store = Store::open(directory.database()).expect("open store");
     let second = Store::open(directory.database());
     assert!(second.is_err());
@@ -89,7 +89,7 @@ fn definitions_are_deduplicated_and_single_owner() {
 
 #[test]
 fn cron_firing_is_coalesced_and_idempotent() {
-    let directory = TempDirectory::new("store-cron");
+    let directory = TempDirectory::storage("store-cron");
     let mut store = Store::open(directory.database()).expect("open store");
     let now = now_ms();
     let due = now - 120_000;
@@ -119,7 +119,7 @@ fn cron_firing_is_coalesced_and_idempotent() {
 
 #[test]
 fn events_advance_the_cursor_and_never_duplicate_runs() {
-    let directory = TempDirectory::new("store-events");
+    let directory = TempDirectory::storage("store-events");
     let mut store = Store::open(directory.database()).expect("open store");
     let now = now_ms();
     let definition = store
@@ -188,7 +188,7 @@ fn events_advance_the_cursor_and_never_duplicate_runs() {
 
 #[test]
 fn changing_an_event_trigger_resets_the_cursor_and_queued_runs() {
-    let directory = TempDirectory::new("store-trigger-change");
+    let directory = TempDirectory::storage("store-trigger-change");
     let mut store = Store::open(directory.database()).expect("open store");
     let now = now_ms();
     let definition = store
@@ -246,7 +246,7 @@ fn changing_an_event_trigger_resets_the_cursor_and_queued_runs() {
 
 #[test]
 fn failure_and_late_completion_preserve_artifacts_without_rewriting_status() {
-    let directory = TempDirectory::new("store-finish");
+    let directory = TempDirectory::storage("store-finish");
     let mut store = Store::open(directory.database()).expect("open store");
     let now = now_ms();
     let definition = store
@@ -296,7 +296,7 @@ fn failure_and_late_completion_preserve_artifacts_without_rewriting_status() {
 
 #[test]
 fn recovery_and_deadlines_fail_closed() {
-    let directory = TempDirectory::new("store-recovery");
+    let directory = TempDirectory::storage("store-recovery");
     let database = directory.database();
     let now = now_ms();
     let id;
@@ -329,7 +329,7 @@ fn recovery_and_deadlines_fail_closed() {
 
 #[test]
 fn model_and_effort_persist_from_definition_to_run() {
-    let directory = TempDirectory::new("store-model");
+    let directory = TempDirectory::storage("store-model");
     let mut store = Store::open(directory.database()).expect("open store");
     let now = now_ms();
     let mut specification = spec("model", Trigger::Manual);
@@ -345,15 +345,14 @@ fn model_and_effort_persist_from_definition_to_run() {
         .expect("definition");
     assert_eq!(loaded.spec.model.as_deref(), Some("provider/model"));
     assert_eq!(loaded.spec.effort.as_deref(), Some("high"));
-    assert_eq!(run.model.as_deref(), Some("provider/model"));
-    assert_eq!(run.effort.as_deref(), Some("high"));
-    assert_eq!(run.view().model.as_deref(), Some("provider/model"));
-    assert_eq!(run.view().effort.as_deref(), Some("high"));
+    let view = run.view();
+    assert_eq!(view.model, loaded.spec.model);
+    assert_eq!(view.effort, loaded.spec.effort);
 }
 
 #[test]
 fn a_large_event_batch_keeps_the_running_attempt_and_its_result_visible() {
-    let directory = TempDirectory::new("store-backlog");
+    let directory = TempDirectory::storage("store-backlog");
     let mut store = Store::open(directory.database()).unwrap();
     let definition = store
         .save_definition(
@@ -397,7 +396,7 @@ fn a_large_event_batch_keeps_the_running_attempt_and_its_result_visible() {
 
 #[test]
 fn cancelling_newer_queued_runs_cannot_prune_a_just_finished_attempt() {
-    let directory = TempDirectory::new("store-long-running");
+    let directory = TempDirectory::storage("store-long-running");
     let mut store = Store::open(directory.database()).unwrap();
     let definition = store
         .save_definition("project", None, spec("manual", Trigger::Manual), None, 0)
@@ -421,7 +420,7 @@ fn cancelling_newer_queued_runs_cannot_prune_a_just_finished_attempt() {
 
 #[test]
 fn run_history_is_bounded_per_definition() {
-    let directory = TempDirectory::new("store-history");
+    let directory = TempDirectory::storage("store-history");
     let mut store = Store::open(directory.database()).expect("open store");
     let now = now_ms();
     let definition = store

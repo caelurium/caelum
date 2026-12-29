@@ -369,10 +369,9 @@ mod tests {
         let script = pin_script("/workspace/repo", &oid, "main", None);
         let quoted = format!("'{oid}'");
         assert!(script.contains(&format!("git fetch --no-tags origin {quoted}")));
-        assert!(script.contains("git cat-file -e"));
-        assert!(script.contains("git switch --detach"));
-        assert!(script.contains("git rev-parse HEAD"));
-        assert!(script.contains(&quoted));
+        assert!(script.contains(&format!("git cat-file -e {quoted}^{{commit}}")));
+        assert!(script.contains(&format!("git switch --detach {quoted}")));
+        assert!(script.contains(&format!("test \"$(git rev-parse HEAD)\" = {quoted}")));
         assert!(script.contains("test \"$PWD\" = '/workspace/repo'"));
     }
 
@@ -382,27 +381,16 @@ mod tests {
         let script = pin_script("/workspace/repo", &oid, "main", Some(381));
         assert!(script.contains("git fetch --no-tags origin 'refs/pull/381/head'"));
         assert!(!script.contains("git fetch --no-tags origin 'main'"));
-        assert!(script.contains("git cat-file -e 'b"));
-        assert!(script.contains("git rev-parse HEAD"));
+        assert!(script.contains(&format!("git cat-file -e '{oid}'^{{commit}}")));
     }
 
     #[test]
     fn rejects_short_and_non_hex_pins() {
         assert!(valid_oid(&"a".repeat(40)));
+        assert!(valid_oid(&"a".repeat(64)));
+        assert!(!valid_oid(&"a".repeat(39)));
         assert!(!valid_oid("main"));
         assert!(!valid_oid(&"z".repeat(40)));
-    }
-
-    #[test]
-    fn only_full_base_tips_are_valid() {
-        assert!(valid_base(&PublishedBase {
-            branch: "main".into(),
-            tip: "a".repeat(40),
-        }));
-        assert!(!valid_base(&PublishedBase {
-            branch: "main".into(),
-            tip: "a".repeat(39),
-        }));
     }
 
     #[test]

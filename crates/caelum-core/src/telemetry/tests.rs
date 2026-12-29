@@ -1,6 +1,7 @@
 use super::*;
 use crate::application::{Conversation, Entry, EntryKind, Provider, Scope};
 use crate::remote::{Line, Run, Speaker, Thread, Turn as BoatTurn, VmProvider};
+use crate::test_support::storage_dir;
 use serde_json::json;
 
 #[test]
@@ -484,7 +485,7 @@ fn local_steps_survive_reopen_and_legacy_turns_keep_their_baseline() {
         );
     }
     let record = event("session.execution.succeeded", json!({"_created": 2000})).unwrap();
-    let dir = tempfile::tempdir().unwrap();
+    let dir = storage_dir("usage-steps");
     let path = dir.path().join("usage.sqlite3");
     let db = open(&path).unwrap();
     record.insert(&db).unwrap();
@@ -516,7 +517,7 @@ fn local_steps_survive_reopen_and_legacy_turns_keep_their_baseline() {
 
 #[test]
 fn store_persists_deduplicates_filters_and_merges_opencode_history() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = storage_dir("usage-history");
     let store = Store::default();
     store.open(&dir.path().join("workspace-v1.json"));
 
@@ -718,7 +719,7 @@ fn boat_managed_turn_creates_estimated_record() {
 #[test]
 fn session_spend_is_scoped_deduplicated_and_restored_across_models() {
     use crate::application::SessionKey;
-    let dir = tempfile::tempdir().unwrap();
+    let dir = storage_dir("session-spend");
     let path = dir.path().join("workspace.json");
     let store = Store::default();
     store.open(&path);
@@ -733,7 +734,7 @@ fn session_spend_is_scoped_deduplicated_and_restored_across_models() {
         store
             .session_spend(key.clone(), Arc::new(|| {}))
             .recv_timeout(std::time::Duration::from_secs(5))
-            .unwrap()
+            .expect("read session spend after pending usage writes")
     };
     let mut row = Record {
         execution: None,
@@ -766,8 +767,10 @@ fn session_spend_is_scoped_deduplicated_and_restored_across_models() {
         project: "/elsewhere".into(),
         ..row.clone()
     });
+    let mut other = key.clone();
+    other.id = "other".into();
     store.record(Record {
-        session: "other".into(),
+        session: other.id.clone(),
         ..row.clone()
     });
     store.record(Record {
@@ -792,6 +795,7 @@ fn session_spend_is_scoped_deduplicated_and_restored_across_models() {
     let reopened = Store::default();
     reopened.open(&path);
     assert_eq!(load(&reopened, &key), total);
+    assert_eq!(load(&reopened, &other).usd, Some(0.5));
     assert_eq!(load(&reopened, &key), total);
 
     // The same ID in another checkout or provider is a separate session;
@@ -812,7 +816,7 @@ fn session_spend_is_scoped_deduplicated_and_restored_across_models() {
 
 #[test]
 fn spend_migration_never_labels_legacy_estimates_as_reported() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = storage_dir("usage-migration");
     let path = dir.path().join("usage-v1.sqlite3");
     let db = open(&path).unwrap();
     let key = crate::application::SessionKey {
@@ -879,7 +883,7 @@ fn mixed_model_steps_keep_reported_amounts_and_mark_partial_prices() {
     assert_eq!(row.meter.unpriced_steps, 1);
     assert!(row.meter.estimated_cost);
     assert!((row.meter.cost.unwrap() - 0.25125).abs() < 1e-8);
-    let dir = tempfile::tempdir().unwrap();
+    let dir = storage_dir("usage-mixed");
     let store = Store::default();
     store.open(&dir.path().join("workspace.json"));
     store.record(row);

@@ -15,6 +15,10 @@ impl TestDirectory {
             .expect("create test directory");
         Self(dir.keep())
     }
+
+    pub(crate) fn storage(label: &str) -> Self {
+        Self(storage_dir(label).keep())
+    }
 }
 
 impl Drop for TestDirectory {
@@ -74,6 +78,18 @@ fn fixture_commit_bypasses_signing_without_changing_repository_config() {
         isolated_git_text(dir.path(), &["config", "--local", "commit.gpgSign"]),
         "true"
     );
+}
+
+/// Keep real files, locking, journals and reopen behavior without making short
+/// actor deadlines depend on unrelated disk flushes on shared Linux builders.
+pub(crate) fn storage_dir(label: &str) -> tempfile::TempDir {
+    let mut builder = tempfile::Builder::new();
+    builder.prefix(label);
+    #[cfg(target_os = "linux")]
+    if let Ok(directory) = builder.tempdir_in("/dev/shm") {
+        return directory;
+    }
+    builder.tempdir().expect("create storage test directory")
 }
 
 #[cfg(unix)]

@@ -38,11 +38,11 @@ pub(super) fn git_output(directory: &Path, args: &[&str]) -> Output {
 
 impl TempDirectory {
     pub fn path(&self) -> &std::path::Path {
-        &self.0
+        self.0.as_path()
     }
 
     pub fn database(&self) -> PathBuf {
-        self.0.join("automations.sqlite3")
+        self.path().join("automations.sqlite3")
     }
 }
 

@@ -34,7 +34,7 @@ fn shell(directory: &Path, script: &str) -> AutomationOutput {
 }
 
 fn simulate(policy: Policy, change: &str, cleanup: Result<(), String>) -> (String, String, String) {
-    let directory = TempDirectory::new("vm-result");
+    let directory = TempDirectory::storage("vm-result");
     let mut store = Store::open(directory.database()).unwrap();
     let spec = AutomationSpec {
         name: "Review".into(),

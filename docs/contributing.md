@@ -71,9 +71,14 @@ labeling have their own workflows.
 Documentation-only PRs run structure and Python checks. Desktop PRs capture
 common scenes and extra scenes for mapped areas in both themes and window sizes.
 The full catalogue runs nightly or via **Desktop previews** in Actions.
-Packaging runs for workflow, release tooling, manifest, CLI, asset, startup,
-persistence and updater changes. Dispatch **CI** on a branch for all packages
-and previews without publishing a release.
+Packaging runs for CI and release workflows, release tooling, manifest, CLI,
+asset, startup, persistence and updater changes. Changes limited to one
+platform's packaging scripts build just that platform's packages and skip
+macOS desktop tests. Shared packaging inputs select both platforms. Changes
+to the preview workflow select native previews without building packages.
+Local build configuration and the CodeQL, contribution and labeling workflows
+alone also skip macOS jobs. Dispatch **CI** on a branch for all packages and
+previews without publishing a release.
 
 Platform details live in [`ci.yml`](../.github/workflows/ci.yml) and the reusable
 [`linux-desktop.yml`](../.github/workflows/linux-desktop.yml), which CI calls for
@@ -89,10 +94,9 @@ for cache layout and measurement guidance.
 
 Branch protection is configured separately in GitHub; these workflows do not
 define required checks. The `main` ruleset requires an up-to-date PR branch and
-these seven checks: `rust-tests`, `rust-lint`, `rust-format`,
-`desktop-bundle-build`, `native-desktop-tests`, `rust-structure` and
-`release-package`. Their names remain stable because the ruleset refers to them
-directly.
+these six checks: `rust-tests`, `rust-lint`, `rust-format`,
+`native-desktop-tests`, `rust-structure` and `release-package`. Their names
+remain stable because the ruleset refers to them directly.
 
 Update your branch and rerun CI if another PR lands first. Linux checks
 are not required by the current ruleset. Release publication

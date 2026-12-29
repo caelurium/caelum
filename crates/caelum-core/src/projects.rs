@@ -153,15 +153,6 @@ mod tests {
     use crate::test_support::TestDirectory;
 
     #[test]
-    fn opens_existing_directory_and_returns_canonical_path() {
-        let project = Project::open(env!("CARGO_MANIFEST_DIR")).expect("crate directory exists");
-
-        assert!(project.path().is_absolute());
-        assert!(project.path().is_dir());
-        assert!(!project.name().is_empty());
-    }
-
-    #[test]
     fn rejects_a_file_as_a_project() {
         let file = Path::new(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml");
 
@@ -179,10 +170,15 @@ mod tests {
     #[test]
     fn resolves_paths_inside_the_project_root() {
         let directory = TestDirectory::new("inside");
-        let project = Project::open(&directory.0).expect("open test project");
         let child = directory.0.join("src");
         std::fs::create_dir(&child).expect("create project child");
 
+        let project = Project::open(child.join("..")).unwrap();
+        assert_eq!(project.path(), directory.0.canonicalize().unwrap());
+        assert_eq!(
+            project.name(),
+            directory.0.file_name().unwrap().to_str().unwrap()
+        );
         assert_eq!(
             project.resolve_scoped_path("src").unwrap(),
             child.canonicalize().unwrap()

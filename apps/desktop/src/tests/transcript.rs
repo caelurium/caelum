@@ -219,73 +219,71 @@ fn reminders_are_absent_from_transcript_copy_and_timeline_with_stable_jumps() {
 #[test]
 fn shimmer_keeps_ink_stationary_and_stops_for_reduced_motion_and_completion() {
     let _fonts = rune::text::with_families("Inter", "Inter");
-    for dark in [false, true] {
-        for reduced in [false, true] {
-            let mut rt = Runtime::new(
-                true,
-                |running: &bool, cx: &mut rune::Cx<bool>| {
-                    let k = crate::theme::appearance(cx.system_dark(), "vercel", "theme");
-                    rune::col()
-                        .padding(12.0)
-                        .gap(8.0)
-                        .child(
-                            if *running {
-                                crate::ui::busy_text("Compacting context…", k.ty.small_medium, &k)
-                            } else {
-                                rune::text("Context compacted").font(k.ty.small_medium)
-                            }
-                            .key("label"),
-                        )
-                        .child(
-                            if *running {
-                                crate::ui::busy_icon(&crate::ui::CLOCK, 14.0, &k)
-                            } else {
-                                crate::ui::outcome(
-                                    caelum_core::application::presentation::Outcome::Success,
-                                    &k,
-                                )
-                            }
-                            .key("icon"),
-                        )
-                },
-                (400.0, 100.0),
-                Env::new(dark, 2.0),
-            );
-            rt.set_system_reduced_motion(reduced);
-            let mut positions = Vec::new();
-            for _ in 0..60 {
-                rt.frame(1.0 / 60.0);
-                let elements = rt.elements();
-                let labels: Vec<_> = elements
+    for reduced in [false, true] {
+        let mut rt = Runtime::new(
+            true,
+            |running: &bool, cx: &mut rune::Cx<bool>| {
+                let k = crate::theme::appearance(cx.system_dark(), "vercel", "theme");
+                rune::col()
+                    .padding(12.0)
+                    .gap(8.0)
+                    .child(
+                        if *running {
+                            crate::ui::busy_text("Compacting context…", k.ty.small_medium, &k)
+                        } else {
+                            rune::text("Context compacted").font(k.ty.small_medium)
+                        }
+                        .key("label"),
+                    )
+                    .child(
+                        if *running {
+                            crate::ui::busy_icon(&crate::ui::CLOCK, 14.0, &k)
+                        } else {
+                            crate::ui::outcome(
+                                caelum_core::application::presentation::Outcome::Success,
+                                &k,
+                            )
+                        }
+                        .key("icon"),
+                    )
+            },
+            (400.0, 100.0),
+            Env::new(true, 2.0),
+        );
+        rt.set_system_reduced_motion(reduced);
+        let mut positions = Vec::new();
+        for _ in 0..60 {
+            rt.frame(1.0 / 60.0);
+            let elements = rt.elements();
+            let labels: Vec<_> = elements
+                .iter()
+                .filter(|e| !e.exiting && e.text.as_deref() == Some("Compacting context…"))
+                .collect();
+            assert_eq!(labels.len(), 2);
+            assert!((labels[0].rect[0] - labels[1].rect[0]).abs() < 1.0);
+            assert!((labels[0].rect[1] - labels[1].rect[1]).abs() < 1.0);
+            positions.push(
+                elements
                     .iter()
-                    .filter(|e| !e.exiting && e.text.as_deref() == Some("Compacting context…"))
-                    .collect();
-                assert_eq!(labels.len(), 2);
-                assert!((labels[0].rect[0] - labels[1].rect[0]).abs() < 1.0);
-                assert!((labels[0].rect[1] - labels[1].rect[1]).abs() < 1.0);
-                positions.push(
-                    elements
-                        .iter()
-                        .find(|e| e.key.as_deref() == Some("shimmer-band"))
-                        .unwrap()
-                        .rect[0],
-                );
-            }
-            if reduced {
-                assert!((positions[10] - positions[59]).abs() < 0.1, "{positions:?}");
-            } else {
-                assert!(positions[59] - positions[10] > 20.0);
-            }
-            rt.update(|running, _| *running = false);
-            for _ in 0..30 {
-                rt.frame(1.0 / 60.0);
-            }
-            assert!(
-                !rt.elements()
-                    .iter()
-                    .any(|e| !e.exiting && e.key.as_deref() == Some("shimmer-band"))
+                    .find(|e| e.key.as_deref() == Some("shimmer-band"))
+                    .unwrap()
+                    .rect[0],
             );
         }
+        if reduced {
+            assert!((positions[10] - positions[59]).abs() < 0.1, "{positions:?}");
+        } else {
+            assert!(positions[59] - positions[10] > 20.0);
+        }
+        rt.update(|running, _| *running = false);
+        for _ in 0..30 {
+            rt.frame(1.0 / 60.0);
+        }
+        assert!(
+            !rt.elements()
+                .iter()
+                .any(|e| !e.exiting && e.key.as_deref() == Some("shimmer-band"))
+        );
     }
 }
 

@@ -63,7 +63,6 @@ fn growing_composer_leaves_transcript_space_and_all_controls_reachable() {
                     "{size:?}, inspector={inspector}: {e:?}"
                 );
             }
-            assert!(rt.find("expand-composer").is_none());
             assert!(rt.find("queued-messages").is_some());
             assert!(element(&rt, "composer-context-0").rect[3] <= 180.1);
             let grown = element(&rt, "composer-editor").rect[3];
@@ -173,7 +172,6 @@ fn idle_composer_keeps_one_bar_and_a_smaller_transcript_reservation() {
     advance(&mut rt, 0.3);
     let composer = element(&rt, "message-composer").rect;
     let editor = element(&rt, "composer-editor").rect;
-    assert!(rt.find("composer-bottom-rail").is_none());
     assert!(rt.find("composer-branch").is_none());
     assert!(rt.find("composer-target").is_some());
     assert!(

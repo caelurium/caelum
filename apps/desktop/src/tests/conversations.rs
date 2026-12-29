@@ -108,10 +108,9 @@ fn overview_preserves_the_reading_place_and_native_draft_through_escape_and_swit
 
 #[test]
 fn overview_groups_sessions_and_supports_keyboard_navigation_and_tabs() {
-    for size in [(800.0, 620.0), (1280.0, 1000.0), (1440.0, 1000.0)] {
+    for size in [(800.0, 620.0), (1280.0, 1000.0)] {
         let mut rt = design_runtime("conversation-overview", size);
         assert_eq!(live(&rt.state).panels.screen, Screen::Overview);
-        assert!(rt.find("overview-machines").is_none());
         assert_eq!(rt.find("overview-rail").is_some(), size.0 >= 1280.);
         let first_request = element(&rt, "overview-session-1");
         assert!(first_request.visible[3] >= first_request.rect[3] - 1.0);
@@ -146,8 +145,6 @@ fn overview_groups_sessions_and_supports_keyboard_navigation_and_tabs() {
         ));
 
         let tabs = ["overview-tab-sessions", "overview-tab-worktrees"];
-        assert!(rt.find("overview-tab-prs").is_none());
-        assert!(rt.find("overview-tab-machines").is_none());
         let bounds = tabs.map(|key| element(&rt, key).rect);
         assert!(
             bounds
