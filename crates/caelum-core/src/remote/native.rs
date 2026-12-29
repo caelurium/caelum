@@ -37,8 +37,8 @@ use super::{
     checkout::{repo_name, valid_root},
     Host, MachineId,
 };
+use crate::digest;
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Blocked {
@@ -101,11 +101,4 @@ impl NativeTarget {
         }
         Ok(self.checkout_root.clone())
     }
-}
-
-fn digest(data: &[u8]) -> String {
-    Sha256::digest(data)
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect()
 }

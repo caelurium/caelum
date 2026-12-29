@@ -1,6 +1,7 @@
 //! Optional, bounded delivery of newly recorded usage. Never send a Record
 //! directly: only allowlisted attributes and execution timings leave the process.
 use super::Record;
+use crate::hex;
 use opentelemetry_proto::tonic::{
     collector::trace::v1::ExportTraceServiceRequest,
     common::v1::{any_value::Value, AnyValue, KeyValue},
@@ -272,15 +273,6 @@ fn attr(key: &str, value: Value) -> KeyValue {
         value: Some(AnyValue { value: Some(value) }),
         ..Default::default()
     }
-}
-
-fn hex(bytes: &[u8]) -> String {
-    use std::fmt::Write as _;
-    let mut out = String::with_capacity(bytes.len() * 2);
-    for byte in bytes {
-        let _ = write!(out, "{byte:02x}");
-    }
-    out
 }
 
 fn encode(row: &Record, project: &str, execution_project: Option<&str>) -> Option<Vec<u8>> {
