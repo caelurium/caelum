@@ -2,7 +2,7 @@ use std::path::Path;
 
 use caelum_protocol::WorktreeLifecycleFlag;
 
-use super::{git, WorktreeError};
+use super::{command::git, WorktreeError};
 
 /// Keep the exact NUL-delimited status for manual discard confirmation.
 #[derive(Hash)]

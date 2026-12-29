@@ -1,5 +1,7 @@
+use super::command::{checked, text};
 use super::tests::{commit, revision, Repository};
 use super::*;
+use std::fs;
 
 #[test]
 fn removes_external_and_missing_worktrees() {
