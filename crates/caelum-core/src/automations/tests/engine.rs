@@ -1,5 +1,4 @@
 use std::{
-    collections::HashMap,
     path::{Path, PathBuf},
     sync::{
         atomic::{AtomicUsize, Ordering},
@@ -11,8 +10,7 @@ use std::{
 use crate::automations::{
     engine::{Backend, Config, Occurrence, WorkerOutcome},
     model::{
-        now_ms, AutomationProvider, AutomationSpec, AutomationView, ExecutionTarget, Policy,
-        RunView, Trigger,
+        now_ms, AutomationProvider, AutomationSpec, ExecutionTarget, Policy, RunView, Trigger,
     },
     service::AutomationService,
     store::Store,
@@ -51,11 +49,8 @@ struct FakeBackend {
     poll_sinces: Mutex<Vec<i64>>,
     result: Mutex<FakeResult>,
     gate: Mutex<Option<Gate>>,
-    delay: Mutex<Duration>,
     active: AtomicUsize,
     maximum: AtomicUsize,
-    per_prompt: Mutex<HashMap<String, usize>>,
-    max_per_prompt: Mutex<HashMap<String, usize>>,
     last_model: Mutex<Option<String>>,
     last_effort: Mutex<Option<String>>,
 }
@@ -68,11 +63,8 @@ impl FakeBackend {
             poll_sinces: Mutex::new(Vec::new()),
             result: Mutex::new((Ok("Automation finished.".into()), None, None)),
             gate: Mutex::new(None),
-            delay: Mutex::new(Duration::ZERO),
             active: AtomicUsize::new(0),
             maximum: AtomicUsize::new(0),
-            per_prompt: Mutex::new(HashMap::new()),
-            max_per_prompt: Mutex::new(HashMap::new()),
             last_model: Mutex::new(None),
             last_effort: Mutex::new(None),
         })
@@ -107,6 +99,14 @@ impl FakeBackend {
     fn poll_count(&self) -> usize {
         self.poll_sinces.lock().unwrap().len()
     }
+
+    fn wait_for_repoll(&self) {
+        // Starting the following poll means the engine has handled the last reply.
+        let polls = self.poll_count();
+        wait_until("repeated event poll", Duration::from_secs(2), || {
+            self.poll_count() >= polls + 2
+        });
+    }
 }
 
 impl Backend for FakeBackend {
@@ -134,7 +134,7 @@ impl Backend for FakeBackend {
         &self,
         _project: &Path,
         _run_id: &str,
-        prompt: &str,
+        _prompt: &str,
         _policy: Policy,
         _base_oid: Option<&str>,
         _repository: Option<&str>,
@@ -148,26 +148,10 @@ impl Backend for FakeBackend {
         *self.last_effort.lock().unwrap() = effort.map(str::to_owned);
         let active = self.active.fetch_add(1, Ordering::SeqCst) + 1;
         self.maximum.fetch_max(active, Ordering::SeqCst);
-        let current_prompt = {
-            let mut prompts = self.per_prompt.lock().unwrap();
-            let value = prompts.entry(prompt.to_owned()).or_insert(0);
-            *value += 1;
-            *value
-        };
-        self.max_per_prompt
-            .lock()
-            .unwrap()
-            .entry(prompt.to_owned())
-            .and_modify(|value| *value = (*value).max(current_prompt))
-            .or_insert(current_prompt);
-        if let Some(gate) = self.gate.lock().unwrap().clone() {
+        let gate = self.gate.lock().unwrap().clone();
+        if let Some(gate) = gate {
             gate.wait();
         }
-        let delay = *self.delay.lock().unwrap();
-        if !delay.is_zero() {
-            std::thread::sleep(delay);
-        }
-        *self.per_prompt.lock().unwrap().get_mut(prompt).unwrap() -= 1;
         self.active.fetch_sub(1, Ordering::SeqCst);
         let (result, checkout, session) = self.result.lock().unwrap().clone();
         WorkerOutcome {
@@ -217,7 +201,7 @@ fn save(service: &AutomationService, project: &Path, spec: AutomationSpec) -> St
         .into_iter()
         .find(|definition| definition.spec.name == name)
         .map(|definition| definition.id)
-        .expect("definition was not applied")
+        .unwrap_or_else(|| panic!("definition was not applied: {:?}", service.error()))
 }
 
 fn wait_terminal(service: &AutomationService, project: &Path, count: usize) -> Vec<RunView> {
@@ -508,7 +492,7 @@ fn event_baseline_skips_history_and_repeated_events_run_once() {
     let runs = wait_terminal(&service, project, 1);
     assert_eq!(runs[0].detail, "Automation finished.");
 
-    std::thread::sleep(Duration::from_millis(100));
+    backend.wait_for_repoll();
     assert_eq!(service.runs(project).len(), 1);
 }
 
@@ -517,11 +501,12 @@ fn event_cursor_survives_reopen_without_replaying_handled_events() {
     let directory = TempDirectory::new("engine-event-reopen");
     let project = directory.path();
     let backend = FakeBackend::new();
-    let first_at = now_ms() + 1_000;
-    backend.add_event("first", first_at);
+    let first_at;
     {
         let service = open(&directory, &backend, enabled_config());
         save(&service, project, spec("events", Trigger::CheckFailure));
+        first_at = now_ms() + 60_000;
+        backend.add_event("first", first_at);
         let runs = wait_terminal(&service, project, 1);
         assert_eq!(runs[0].status, "succeeded");
     }
@@ -529,11 +514,14 @@ fn event_cursor_survives_reopen_without_replaying_handled_events() {
         Store::open(directory.database()).is_ok()
     });
 
+    // A lost cursor would pick up this unseen event outside the replay window.
+    // The unique-key ledger alone would still suppress "first".
+    backend.add_event("stale", first_at - 30_000);
     let service = open(&directory, &backend, enabled_config());
-    std::thread::sleep(Duration::from_millis(100));
+    backend.wait_for_repoll();
     assert_eq!(service.runs(project).len(), 1);
 
-    backend.add_event("second", now_ms() + 5_000);
+    backend.add_event("second", first_at + 1);
     let runs = wait_terminal(&service, project, 2);
     assert!(runs.iter().all(|run| run.status == "succeeded"));
 }
@@ -626,27 +614,35 @@ fn global_and_per_definition_concurrency_limits_hold() {
     let directory = TempDirectory::new("engine-concurrency");
     let project = directory.path();
     let backend = FakeBackend::new();
-    *backend.delay.lock().unwrap() = Duration::from_millis(20);
+    let gate = backend.block();
     let mut config = enabled_config();
     config.max_global_runs = 2;
     config.max_definition_runs = 1;
     let service = open(&directory, &backend, config);
     let first = save(&service, project, spec("first", Trigger::Manual));
     let second = save(&service, project, spec("second", Trigger::Manual));
+    let third = save(&service, project, spec("third", Trigger::Manual));
 
-    for _ in 0..3 {
-        service.run_now(project, &first);
-        service.run_now(project, &second);
+    // The second copy must wait even with a free slot. The third definition
+    // must wait for a global slot even though it has no runs of its own.
+    for id in [&first, &first, &second, &third] {
+        service.run_now(project, id);
     }
-    let runs = wait_terminal(&service, project, 6);
-    assert_eq!(runs.len(), 6);
-    assert!(backend.maximum.load(Ordering::SeqCst) <= 2);
-    assert!(backend
-        .max_per_prompt
-        .lock()
-        .unwrap()
-        .values()
-        .all(|value| *value <= 1));
+    wait_until("two active workers", Duration::from_secs(3), || {
+        backend.active.load(Ordering::SeqCst) >= 2
+    });
+    let runs = service.runs(project);
+    gate.release();
+    let mut running: Vec<_> = runs
+        .iter()
+        .filter(|run| run.status == "running")
+        .map(|run| run.name.as_str())
+        .collect();
+    running.sort_unstable();
+    assert_eq!(running, ["first", "second"]);
+    let runs = wait_terminal(&service, project, 4);
+    assert!(runs.iter().all(|run| run.status == "succeeded"));
+    assert_eq!(backend.maximum.load(Ordering::SeqCst), 2);
 }
 
 #[test]
@@ -683,33 +679,37 @@ fn events_are_queued_when_every_execution_slot_is_busy() {
     assert!(runs.iter().all(|run| run.status == "succeeded"));
 }
 
+// Keep the next real tick well outside the test, even at a minute boundary.
+fn hourly_schedule(now: i64) -> (Trigger, i64) {
+    let minute = now / 60_000 + 30;
+    (
+        Trigger::Cron(format!("{} * * * *", minute % 60)),
+        minute * 60_000,
+    )
+}
+
 #[test]
 fn restart_coalesces_missed_cron_occurrences_to_one_run() {
     let directory = TempDirectory::new("engine-cron-restart");
     let project = directory.path();
-    let now = now_ms();
+    let (trigger, next) = hourly_schedule(now_ms());
+    let missed = next - 3 * 60 * 60_000;
     {
         let mut store = Store::open(directory.database()).expect("store");
-        let definition = store
+        store
             .save_definition(
                 &crate::automations::model::project_key(project),
                 None,
-                spec("cron", Trigger::Cron("* * * * *".into())),
-                Some(now - 180_000),
-                now - 180_000,
+                spec("cron", trigger),
+                Some(missed),
+                missed,
             )
             .expect("save cron");
-        assert_eq!(definition.next_due_ms, Some(now - 180_000));
     }
-    let backend = FakeBackend::new();
-    let service = open(&directory, &backend, enabled_config());
+    let service = open(&directory, &FakeBackend::new(), enabled_config());
     let runs = wait_terminal(&service, project, 1);
-    assert_eq!(runs.len(), 1);
-    let definitions: Vec<AutomationView> = service.definitions(project);
-    assert_eq!(definitions.len(), 1);
-    assert!(definitions[0].next_due_ms.is_some_and(|due| due > now));
-    std::thread::sleep(Duration::from_millis(100));
-    assert_eq!(service.runs(project).len(), 1);
+    assert_eq!(runs[0].status, "succeeded");
+    assert_eq!(service.definitions(project)[0].next_due_ms, Some(next));
 }
 
 #[test]
@@ -717,13 +717,14 @@ fn cron_timer_wakes_without_commands_and_advances_the_schedule() {
     let directory = TempDirectory::new("engine-cron-timer");
     let project = directory.path();
     let now = now_ms();
+    let (trigger, next) = hourly_schedule(now);
     {
         let mut store = Store::open(directory.database()).expect("store");
         store
             .save_definition(
                 &crate::automations::model::project_key(project),
                 None,
-                spec("timer", Trigger::Cron("* * * * *".into())),
+                spec("timer", trigger),
                 Some(now + 50),
                 now,
             )
@@ -733,9 +734,7 @@ fn cron_timer_wakes_without_commands_and_advances_the_schedule() {
     let service = open(&directory, &backend, enabled_config());
     let runs = wait_terminal(&service, project, 1);
     assert_eq!(runs[0].status, "succeeded");
-    assert!(service.definitions(project)[0]
-        .next_due_ms
-        .is_some_and(|due| due > now));
+    assert_eq!(service.definitions(project)[0].next_due_ms, Some(next));
 }
 
 #[test]
@@ -750,8 +749,9 @@ fn waker_and_revision_report_visible_changes() {
         count.fetch_add(1, Ordering::SeqCst);
     }));
     let revision = service.revision();
+    let before = wakes.load(Ordering::SeqCst);
     save(&service, project, spec("wake", Trigger::Manual));
-    assert!(wakes.load(Ordering::SeqCst) > 0);
+    assert!(wakes.load(Ordering::SeqCst) > before);
     assert!(service.revision() > revision);
 }
 

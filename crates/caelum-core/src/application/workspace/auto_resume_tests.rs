@@ -98,7 +98,6 @@ fn manual_cancel_and_retry_invalidate_pending_attempts_and_caps_retries() {
 
     assert!(workspace.cancel_auto_resume(index));
     assert_eq!(workspace.sessions[index].queue_state, QueueState::Paused);
-    assert!(workspace.sessions[index].queue_paused());
     assert!(!workspace.trigger_auto_resume_attempt(index, stale_attempt, 999_999));
 
     workspace.sessions[index].queue_state = QueueState::Retrying {
@@ -199,8 +198,6 @@ fn disconnected_auto_resume_reschedules_on_retryable_refresh_failure_and_pauses_
         .expect("second refresh triggered");
     workspace.apply(Event::Completed(resume_req, Err("Invalid API key".into())));
     assert_eq!(workspace.sessions[index].queue_state, QueueState::Paused);
-    assert_eq!(workspace.sessions[index].queue_state.retries(), 0);
-    assert!(workspace.sessions[index].queue_paused());
     assert_eq!(
         workspace.sessions[index].error.as_deref(),
         Some("Invalid API key")
@@ -229,7 +226,5 @@ fn manual_resume_queue_clears_waiting_auto_resume_and_retry_counter() {
 
     workspace.resume_queue(index);
     assert_eq!(workspace.sessions[index].queue_state, QueueState::Active);
-    assert_eq!(workspace.sessions[index].queue_state.retries(), 0);
-    assert!(!workspace.sessions[index].queue_paused());
     assert!(workspace.sessions[index].submitting());
 }

@@ -562,28 +562,31 @@ fn a_turn_with_a_recorded_copy_can_be_reviewed_but_not_undone() {
 }
 
 #[test]
-fn undo_is_absent_without_a_captured_checkpoint() {
+fn undo_requires_a_checkpoint_and_prefers_the_recorded_turn_id_over_the_excerpt() {
     let mut rt = design_runtime("turn-summary", (1280.0, 900.0));
+    rt.update(|s, _| {
+        let session = &mut crate::live::live_mut(s).app.sessions[0];
+        session.conversation.entries.last_mut().unwrap().metadata["turnId"] = "turn-9".into();
+        session.checkpoints[0].turn_id = Some("turn-other".into());
+    });
+    advance(&mut rt, 0.2);
+    assert!(rt.find("turn-summary-review-0-reply").is_some());
+    assert!(rt.find("turn-summary-undo-0-reply").is_none());
+
+    rt.update(|s, _| {
+        let checkpoint = &mut crate::live::live_mut(s).app.sessions[0].checkpoints[0];
+        checkpoint.prompt_excerpt = "An older checkpoint label".into();
+        checkpoint.turn_id = Some("turn-9".into());
+    });
+    advance(&mut rt, 0.2);
+    assert!(rt.find("turn-summary-undo-0-reply").is_some());
+
     rt.update(|s, _| {
         crate::live::live_mut(s).app.sessions[0].checkpoints.clear();
     });
     advance(&mut rt, 0.2);
     assert!(rt.find("turn-summary-review-0-reply").is_some());
     assert!(rt.find("turn-summary-undo-0-reply").is_none());
-}
-
-#[test]
-fn captured_turn_id_links_the_checkpoint_without_guessing_from_the_prompt() {
-    let mut rt = design_runtime("turn-summary", (1280.0, 900.0));
-    rt.update(|s, _| {
-        let l = crate::live::live_mut(s);
-        let session = &mut l.app.sessions[0];
-        session.conversation.entries.last_mut().unwrap().metadata["turnId"] = "turn-9".into();
-        session.checkpoints[0].prompt_excerpt = "An older checkpoint label".into();
-        session.checkpoints[0].turn_id = Some("turn-9".into());
-    });
-    advance(&mut rt, 0.2);
-    assert!(rt.find("turn-summary-undo-0-reply").is_some());
 }
 
 #[test]
@@ -654,17 +657,4 @@ fn failed_turn_undo_reports_the_refusal_without_leaving_the_review() {
             .as_deref()
             .is_some_and(|text| text.contains("changed outside this turn"))
     }));
-}
-
-#[test]
-fn contradictory_provider_turn_id_never_claims_a_checkpoint_by_excerpt() {
-    let mut rt = design_runtime("turn-summary", (1280.0, 900.0));
-    rt.update(|s, _| {
-        let session = &mut crate::live::live_mut(s).app.sessions[0];
-        session.conversation.entries.last_mut().unwrap().metadata["turnId"] = "turn-9".into();
-        session.checkpoints[0].turn_id = Some("turn-other".into());
-    });
-    advance(&mut rt, 0.2);
-    assert!(rt.find("turn-summary-review-0-reply").is_some());
-    assert!(rt.find("turn-summary-undo-0-reply").is_none());
 }

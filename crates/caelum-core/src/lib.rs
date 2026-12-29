@@ -31,5 +31,5 @@ pub mod templates;
 pub mod updates;
 pub mod worktrees;
 
-#[cfg(all(test, unix))]
+#[cfg(test)]
 mod test_support;

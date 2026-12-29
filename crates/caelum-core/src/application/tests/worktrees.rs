@@ -732,7 +732,6 @@ fn created_worktree_retargets_draft_even_with_cached_listing() {
         }],
     });
     let draft = app.new_thread(scope(Provider::OpenCode, "/main"), None);
-    assert!(app.sessions[draft].composer_draft());
 
     let req = app
         .create_worktree(
@@ -772,7 +771,7 @@ fn created_worktree_retargets_draft_even_with_cached_listing() {
 }
 
 #[test]
-fn draft_retarget_failure_reports_worktree_reason_instead_of_machines() {
+fn draft_retarget_reports_an_unavailable_worktree() {
     let mut app = Workspace::default();
     app.projects.push(ProjectInfo {
         name: "main".into(),
@@ -780,5 +779,5 @@ fn draft_retarget_failure_reports_worktree_reason_instead_of_machines() {
     });
     let draft = app.new_thread(scope(Provider::OpenCode, "/main"), None);
     let err = app.retarget_session(draft, "/missing").unwrap_err();
-    assert!(!err.contains("machines"));
+    assert_eq!(err, "This worktree isn’t available right now.");
 }

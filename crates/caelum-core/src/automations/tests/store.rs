@@ -354,10 +354,9 @@ fn model_and_effort_persist_from_definition_to_run() {
         .expect("definition");
     assert_eq!(loaded.spec.model.as_deref(), Some("provider/model"));
     assert_eq!(loaded.spec.effort.as_deref(), Some("high"));
-    assert_eq!(run.model.as_deref(), Some("provider/model"));
-    assert_eq!(run.effort.as_deref(), Some("high"));
-    assert_eq!(run.view().model.as_deref(), Some("provider/model"));
-    assert_eq!(run.view().effort.as_deref(), Some("high"));
+    let view = run.view();
+    assert_eq!(view.model, loaded.spec.model);
+    assert_eq!(view.effort, loaded.spec.effort);
 }
 
 #[test]

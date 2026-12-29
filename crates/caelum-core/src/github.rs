@@ -693,6 +693,7 @@ printf '%s' '[{"number":40,"title":"Session UI","url":"https://github.com/exampl
         let details = query_details(&fixture.0.join("gh"), &fixture.0, url, TEST_TIMEOUT).unwrap();
         assert!(details.author.is_none());
         assert!(details.status_check_rollup.is_none());
+        assert!(details.pull_request.review_decision.is_none());
         let failed = Fixture::new("printf 'Authentication required' >&2\nexit 1");
         assert!(
             matches!(query_details(&failed.0.join("gh"), &failed.0, url, TEST_TIMEOUT), Err(GitHubError::Command(message)) if message.contains("Authentication required"))
@@ -786,10 +787,15 @@ printf '%s' '{"merged":true,"message":"Pull Request successfully merged"}'
 
     #[test]
     fn merge_requires_confirmation_and_preserves_github_rejection_messages() {
-        for script in [
-            "printf '%s' '{\"merged\":false,\"message\":\"Required checks have not passed\"}'",
-            "printf '%s' 'Head branch was modified (HTTP 409)' >&2\nexit 1",
-            "printf '%s' 'Merge method is not allowed (HTTP 405)' >&2\nexit 1",
+        for (script, expected) in [
+            (
+                "printf '%s' '{\"merged\":false,\"message\":\"Required checks have not passed\"}'",
+                "Required checks have not passed",
+            ),
+            (
+                "printf '%s' 'Head branch was modified (HTTP 409)' >&2\nexit 1",
+                "Head branch was modified (HTTP 409)",
+            ),
         ] {
             let fixture = Fixture::new(script);
             let result = merge_request(
@@ -800,7 +806,7 @@ printf '%s' '{"merged":true,"message":"Pull Request successfully merged"}'
                 &"a".repeat(40),
                 TEST_TIMEOUT,
             );
-            assert!(matches!(result, Err(GitHubError::Command(message)) if !message.is_empty()));
+            assert!(matches!(result, Err(GitHubError::Command(message)) if message == expected));
         }
         let fixture = Fixture::new("printf '{}'");
         assert!(matches!(

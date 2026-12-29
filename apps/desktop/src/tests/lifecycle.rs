@@ -1,5 +1,15 @@
 use super::*;
 
+fn workspace_dir() -> tempfile::TempDir {
+    // A real load initializes SQLite metadata before waking the UI. Keep
+    // unrelated disk flushes on shared Linux builders out of that deadline.
+    #[cfg(target_os = "linux")]
+    if let Ok(dir) = tempfile::tempdir_in("/dev/shm") {
+        return dir;
+    }
+    tempfile::tempdir().unwrap()
+}
+
 #[test]
 fn an_export_dialog_cannot_write_a_later_workspace_preview() {
     let mut rt = design_runtime("about", (800., 620.));
@@ -34,7 +44,7 @@ fn failed_startup_previews_and_recovers_under_one_lock_without_starting_automati
         time::Duration,
     };
 
-    let temp = tempfile::tempdir().unwrap();
+    let temp = workspace_dir();
     let store = Store(temp.path().join("isolated.json"));
     let mut original = Application::default();
     let i = original.new_session(Scope {
@@ -161,19 +171,11 @@ fn closing_projects_preserves_drafts_and_keeps_navigation_usable() {
 fn desktop_shutdown_saves_the_latest_editor_and_releases_the_workspace_lock() {
     use caelum_core::application::{Provider, Scope, Store, Workspace as Application};
     use std::{
-        fs,
         sync::{Arc, mpsc},
-        time::{Duration, SystemTime, UNIX_EPOCH},
+        time::Duration,
     };
-    let directory = std::env::temp_dir().join(format!(
-        "caelum-desktop-shutdown-{}-{}",
-        std::process::id(),
-        SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap()
-            .as_nanos()
-    ));
-    let store = Store(directory.join("workspace.json"));
+    let directory = workspace_dir();
+    let store = Store(directory.path().join("workspace.json"));
     let mut app = Application::default();
     app.new_session(Scope {
         project: "/project".into(),
@@ -193,7 +195,10 @@ fn desktop_shutdown_saves_the_latest_editor_and_releases_the_workspace_lock() {
     );
     assert!(store.lock().is_err());
     live.poll(&mut rune::Tx::default());
-    while live.drafts.is_empty() {
+    while !live.app.restored() {
+        if let Some(error) = live.app.persistence_error() {
+            panic!("workspace load failed: {error}");
+        }
         receive
             .recv_timeout(Duration::from_secs(5))
             .expect("workspace load wakes the UI");
@@ -205,16 +210,10 @@ fn desktop_shutdown_saves_the_latest_editor_and_releases_the_workspace_lock() {
     live.drafts[0].text = "latest edit before quit".into();
     live.home.editor.text = "Latest Home draft before quit".into();
     drop(live);
-    assert_eq!(
-        store.load().unwrap().unwrap().home.text,
-        "Latest Home draft before quit"
-    );
-    assert_eq!(
-        store.load().unwrap().unwrap().sessions[0].draft,
-        "latest edit before quit"
-    );
+    let restored = store.load().unwrap().unwrap();
+    assert_eq!(restored.home.text, "Latest Home draft before quit");
+    assert_eq!(restored.sessions[0].draft, "latest edit before quit");
     assert!(store.lock().is_ok());
-    fs::remove_dir_all(directory).unwrap();
 }
 
 #[test]
@@ -295,30 +294,19 @@ fn project_links_wait_for_restore_and_keep_drafts_when_the_app_is_running() {
 #[test]
 fn project_url_wakes_an_idle_app_to_process_the_open_request() {
     use caelum_core::application::Store;
-    use std::{
-        fs,
-        sync::{
-            Arc,
-            atomic::{AtomicUsize, Ordering},
-        },
-        time::{SystemTime, UNIX_EPOCH},
+    use std::sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
     };
 
-    let directory = std::env::temp_dir().join(format!(
-        "caelum-project-url-wake-{}-{}",
-        std::process::id(),
-        SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap()
-            .as_nanos()
-    ));
+    let directory = tempfile::tempdir().unwrap();
     let wake_count = Arc::new(AtomicUsize::new(0));
     let mut state = Workspace::live(None);
     state
         .live
         .as_mut()
         .unwrap()
-        .start(Store(directory.join("workspace.json")), {
+        .start(Store(directory.path().join("workspace.json")), {
             let wake_count = Arc::clone(&wake_count);
             Arc::new(move || {
                 wake_count.fetch_add(1, Ordering::SeqCst);
@@ -330,6 +318,4 @@ fn project_url_wakes_an_idle_app_to_process_the_open_request() {
     crate::lifecycle::open_url(&mut state, &url, &mut rune::Tx::default());
 
     assert!(wake_count.load(Ordering::SeqCst) > before);
-    drop(state);
-    fs::remove_dir_all(directory).unwrap();
 }

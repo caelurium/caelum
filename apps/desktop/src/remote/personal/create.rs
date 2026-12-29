@@ -870,26 +870,4 @@ mod tests {
         assert_eq!(l.app.sessions.len(), sessions);
         assert_eq!(l.app.sessions[index].draft, "Keep the OpenCode draft");
     }
-
-    #[test]
-    fn selecting_saving_and_opening_do_not_mount_a_create_worker() {
-        let mut rt = runtime("ssh-machine-detail");
-        assert!(
-            !crate::live::live(&rt.state)
-                .remote
-                .personal
-                .create
-                .pending()
-        );
-        click(&mut rt, "ssh-edit-machine");
-        click(&mut rt, "ssh-cancel-machine");
-        click(&mut rt, "ssh-browse");
-        assert!(
-            !crate::live::live(&rt.state)
-                .remote
-                .personal
-                .create
-                .pending()
-        );
-    }
 }

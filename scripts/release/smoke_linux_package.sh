@@ -12,9 +12,8 @@ x11=$!
 dbus-run-session -- python3 scripts/release/smoke_linux_app.py \
   --image "$1" --backend wayland --output "$out/wayland" >"$out/wayland.log" 2>&1 &
 wayland=$!
-# Leave CPU capacity for the two software renderers during Cargo compilation.
 # Keep Xvfb from resetting between short-lived X clients and the relaunched app.
-CARGO_BUILD_JOBS=2 xvfb-run -a -n 199 -s "-screen 0 1280x1024x24 -noreset" \
+xvfb-run -a -n 199 -s "-screen 0 1280x1024x24 -noreset" \
   dbus-run-session -- python3 scripts/release/smoke_update.py \
   --package "$1" >"$out/update.log" 2>&1 &
 update=$!

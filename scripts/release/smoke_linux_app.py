@@ -65,11 +65,13 @@ def run(image: Path, backend: str, output: Path, root: Path) -> None:
             for theme in ("light", "dark"):
                 for scene in ("home", "settings"):
                     name = f"{scene}-{theme}"
-                    # Software rendering shares the runner with the other
-                    # backend and the updater test build.
+                    # These are stills, not a frame trace. Step to the same
+                    # one-second mark in 10 intervals instead of rasterizing
+                    # 61 frames per PNG on the software Vulkan driver.
                     subprocess.run([str(appdir / "AppRun"), "--design-fixture", "--scene", scene,
                                     "--theme", theme, "--size", "1280x1000", "--scale", "1",
-                                    "--at", "1", "--snap", str(output / f"{name}.png")],
+                                    "--fps", "10", "--at", "1", "--settle",
+                                    "--snap", str(output / f"{name}.png")],
                                    env=preview_env, check=True, timeout=150, stdout=log, stderr=log)
                     if (output / f"{name}.png").stat().st_size < 1000:
                         raise RuntimeError("Empty Linux preview")
@@ -127,7 +129,9 @@ def exercise_x11(command, environment, root, output, log):
         key(window, "ctrl+o")
         dialog = subprocess.check_output(["xdotool", "search", "--sync", "--onlyvisible", "--name", "^Open a project$"], env=environment, text=True, timeout=30).splitlines()[0]
         key(dialog, "Escape")
-        subprocess.run(["xdotool", "windowclose", window], env=environment, check=True, timeout=10)
+        # Ask Openbox to close the window. Jammy's xdotool windowclose calls
+        # XDestroyWindow directly and can race the app's last geometry query.
+        subprocess.run(["wmctrl", "-i", "-c", window], env=environment, check=True, timeout=10)
         assert app.wait(timeout=30) == 0, "closing the last window must quit cleanly"
         assert json.loads(state.read_text())["sessions"][0]["draft"] == draft
         subprocess.run(["xdg-open", urls[1]], env={**environment, "APPIMAGE_EXTRACT_AND_RUN": "1"}, check=True, timeout=15, stdout=log, stderr=log)

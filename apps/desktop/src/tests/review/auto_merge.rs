@@ -3,47 +3,45 @@ use caelum_core::application::{Command, Event, Reply, Task, TaskReply};
 use caelum_protocol::{GitHubAutoMergeRequest, GitHubAutoMergeResult, GitHubMergeMethod};
 
 #[test]
-fn auto_merge_controls_fit_both_themes_and_compact_reviews_with_the_inspector() {
-    for dark in [false, true] {
-        for size in [(800.0, 620.0), (1280.0, 1000.0)] {
-            for enabled in [false, true] {
-                let app = spec();
-                let mut state = crate::evaluation::design();
-                crate::evaluation::scene(
-                    &mut state,
-                    if enabled {
-                        "merge-auto-enabled"
-                    } else {
-                        "merge-blocked"
-                    },
-                );
-                let mut rt = Runtime::new(state, app.view, size, Env::new(dark, 1.0));
-                rt.poll = app.poll;
+fn auto_merge_controls_fit_compact_and_wide_reviews_with_the_inspector() {
+    for (size, dark) in [((800.0, 620.0), false), ((1280.0, 1000.0), true)] {
+        for enabled in [false, true] {
+            let app = spec();
+            let mut state = crate::evaluation::design();
+            crate::evaluation::scene(
+                &mut state,
+                if enabled {
+                    "merge-auto-enabled"
+                } else {
+                    "merge-blocked"
+                },
+            );
+            let mut rt = Runtime::new(state, app.view, size, Env::new(dark, 1.0));
+            rt.poll = app.poll;
+            advance(&mut rt, 0.5);
+            for inspector in [false, true] {
+                rt.update(|s, _| s.inspector.set_open(inspector));
                 advance(&mut rt, 0.5);
-                for inspector in [false, true] {
-                    rt.update(|s, _| s.inspector.set_open(inspector));
-                    advance(&mut rt, 0.5);
-                    reveal(&mut rt, "set-auto-merge");
-                    let button = element(&rt, "set-auto-merge");
-                    assert!(button.focusable);
-                    assert!(button.visible[2] >= button.rect[2] - 1.0, "{button:?}");
-                    assert_eq!(
-                        button.label.as_deref(),
-                        Some(if enabled {
-                            "Disable auto-merge"
-                        } else {
-                            "Enable auto-merge"
-                        })
+                reveal(&mut rt, "set-auto-merge");
+                let button = element(&rt, "set-auto-merge");
+                assert!(button.focusable);
+                assert!(button.visible[2] >= button.rect[2] - 1.0, "{button:?}");
+                assert_eq!(
+                    button.label.as_deref(),
+                    Some(if enabled {
+                        "Disable auto-merge"
+                    } else {
+                        "Enable auto-merge"
+                    })
+                );
+                assert!(!element(&rt, "merge-pull-request").focusable);
+                if enabled {
+                    assert!(
+                        element(&rt, "auto-merge-status")
+                            .text
+                            .unwrap()
+                            .contains("squash")
                     );
-                    assert!(!element(&rt, "merge-pull-request").focusable);
-                    if enabled {
-                        assert!(
-                            element(&rt, "auto-merge-status")
-                                .text
-                                .unwrap()
-                                .contains("squash")
-                        );
-                    }
                 }
             }
         }

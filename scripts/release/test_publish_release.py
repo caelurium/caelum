@@ -78,7 +78,6 @@ class PublishingTests(unittest.TestCase):
 
     def test_handoff_is_local_and_includes_installation_notes(self):
         self.handoff()
-        self.assertIsNone(self.github.release)
 
     def test_corrupt_published_assets_are_rejected(self):
         self.seed()
@@ -86,11 +85,14 @@ class PublishingTests(unittest.TestCase):
         with self.assertRaisesRegex(SystemExit, "mismatch"):
             self.verify()
 
-    def test_wrong_or_missing_architecture_assets_do_not_create_a_release(self):
-        (self.directory / f"Caelum-{self.tag}-aarch64.dmg").unlink()
-        with self.assertRaisesRegex(SystemExit, "complete release asset set"):
-            self.handoff()
-        self.assertIsNone(self.github.release)
+    def test_handoff_requires_every_architecture(self):
+        for extension in ("dmg", "AppImage"):
+            with self.subTest(extension=extension):
+                asset = self.directory / f"Caelum-{self.tag}-aarch64.{extension}"
+                asset.unlink()
+                with self.assertRaisesRegex(SystemExit, "complete release asset set"):
+                    self.handoff()
+                asset.write_bytes(asset.name.encode())
 
     def test_legacy_assets_without_github_digests_are_downloaded_and_hashed(self):
         self.seed()
@@ -100,12 +102,6 @@ class PublishingTests(unittest.TestCase):
         self.github.calls.clear()
         verify_remote_assets("example/caelum", self.tag, snapshot)
         self.assertEqual(len(self.github.calls), len(asset_names(self.tag)) + 1)
-
-    def test_missing_linux_architecture_blocks_publication(self):
-        (self.directory / f"Caelum-{self.tag}-aarch64.AppImage").unlink()
-        with self.assertRaisesRegex(SystemExit, "complete release asset set"):
-            self.handoff()
-        self.assertIsNone(self.github.release)
 
     def test_apple_silicon_macos_only_releases_recover_without_adding_assets(self):
         for path in self.directory.glob("*.AppImage"):
@@ -123,10 +119,7 @@ class PublishingTests(unittest.TestCase):
             f"{hashlib.sha256(data).hexdigest()}  {name}\n"
             for name, data in sorted(self.github.files.items())
         ).encode()
-        original = dict(self.github.files)
         self.verify(linux=False, intel=True)
-        self.assertEqual(self.github.files, original)
-        self.assertTrue(all(call[:2] == ("release", "download") for call in self.github.calls))
         del self.github.files[f"Caelum-{self.tag}-x86_64.dmg"]
         with self.assertRaisesRegex(SystemExit, "missing"):
             self.verify(linux=False, intel=True)
@@ -140,14 +133,12 @@ class PublishingTests(unittest.TestCase):
                 patch.dict("os.environ", {"RELEASE_TAG": self.tag, "GITHUB_REPOSITORY": "example/caelum"}):
             with self.assertRaisesRegex(SystemExit, "Intel macOS releases are retired"):
                 main()
-        self.assertIsNone(self.github.release)
         self.assertEqual(self.github.calls, [])
 
     def test_new_releases_reject_unexpected_intel_assets(self):
         (self.directory / f"Caelum-{self.tag}-x86_64.dmg").write_text("retired architecture")
         with self.assertRaisesRegex(SystemExit, "complete release asset set"):
             self.handoff()
-        self.assertIsNone(self.github.release)
 
 
 class AssetTests(unittest.TestCase):

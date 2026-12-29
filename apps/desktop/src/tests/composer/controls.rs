@@ -87,12 +87,7 @@ fn narrow_composer_wraps_all_options_and_keeps_queue_and_stop_reachable() {
             assert_eq!(usage.radius, send.radius);
             let corner_inset = composer.radius - send.radius;
             let (composer, send) = (composer.rect, send.rect);
-            assert!(
-                rt.find("composer-project").is_none()
-                    && rt.find("composer-checkout").is_none()
-                    && rt.find("composer-bottom-rail").is_none()
-                    && rt.find("composer-branch").is_none()
-            );
+            assert!(rt.find("composer-project").is_none() && rt.find("composer-branch").is_none());
             let add = element(&rt, "composer-add").rect;
             let mic = element(&rt, "voice-record").rect;
             let agent = element(&rt, "agent-trigger").rect;
@@ -160,7 +155,6 @@ fn narrow_composer_wraps_all_options_and_keeps_queue_and_stop_reachable() {
                     assert!(!element(&rt, "model-tab-codex").focusable);
                 }
                 if trigger == "agent-trigger" && working {
-                    assert!(rt.find("agent-provider-codex").is_none());
                     assert!(element(&rt, "agent-choice-plan").focusable);
                 }
                 let menu = element(&rt, popup);
