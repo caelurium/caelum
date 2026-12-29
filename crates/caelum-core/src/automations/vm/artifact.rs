@@ -4,7 +4,7 @@ mod read_only;
 use super::quote;
 
 use super::super::super::remote::native::{AutomationOutput, AutomationSession};
-use super::super::{AutomationProvider, Policy};
+use super::super::{model::bounded, AutomationProvider, Policy};
 use std::{
     fs,
     io::Write,
@@ -35,7 +35,7 @@ pub(super) struct Summary {
 pub(super) enum Patch {
     Empty,
     Saved,
-    Unavailable,
+    Unavailable(String),
 }
 
 pub(super) struct Session<'a> {
@@ -44,6 +44,7 @@ pub(super) struct Session<'a> {
     pub prompt: &'a str,
     pub status: &'a str,
     pub message: &'a str,
+    pub cleanup: Option<&'a str>,
     pub session_id: Option<&'a str>,
     pub root: Option<&'a str>,
     pub summary: Option<&'a Summary>,
@@ -223,20 +224,22 @@ pub(super) fn capture_with(
     }
     let patch = match save_patch(artifact, size, || read(PATCH_FILE, 60, MAX_PATCH_BYTES)) {
         Ok(patch) => patch,
-        Err(error) => {
-            // Put recovery guidance before potentially large stats in the bounded Inbox.
-            detail = format!(
-                "Patch not saved: {error} Review the summary and provider log, then rerun with fewer changes or use a local worktree.\n{detail}"
-            );
-            Patch::Unavailable
-        }
+        Err(error) => Patch::Unavailable(format!(
+            "Patch not saved: {} Review the summary and provider log, then rerun with fewer changes or use a local worktree.",
+            bounded(&error, 4096)
+        )),
     };
     let _ = exec(
         &format!("rm -rf -- {}", quote(stage)),
         Duration::from_secs(20),
         1024,
     );
-    write_private(&artifact.directory.join(SUMMARY_FILE), detail.as_bytes())?;
+    let path = artifact.directory.join(SUMMARY_FILE);
+    if let Patch::Unavailable(reason) = &patch {
+        write_private(&path, format!("{reason}\n{detail}").as_bytes())?;
+    } else {
+        write_private(&path, detail.as_bytes())?;
+    }
     Ok(Summary { detail, patch })
 }
 
@@ -294,7 +297,7 @@ pub(super) fn write_session(artifact: &Artifact, session: &Session<'_>) -> Resul
         match &summary.patch {
             Patch::Saved => body.push_str(&format!("- Patch: [{PATCH_FILE}]({PATCH_FILE})\n")),
             Patch::Empty => body.push_str("- Patch: no changes\n"),
-            Patch::Unavailable => body.push_str("- Patch: not saved\n"),
+            Patch::Unavailable(_) => body.push_str("- Patch: not saved\n"),
         }
     } else {
         body.push_str("- Patch: unavailable\n");
@@ -307,6 +310,10 @@ pub(super) fn write_session(artifact: &Artifact, session: &Session<'_>) -> Resul
     body.push_str("\n## Prompt\n\n");
     body.push_str(&clean(session.prompt, MAX_MESSAGE_BYTES));
     body.push_str("\n\n## Result\n\n");
+    if let Some(cleanup) = session.cleanup {
+        body.push_str(&clean(cleanup, MAX_MESSAGE_BYTES));
+        body.push_str("\n\n");
+    }
     body.push_str(&clean(session.message, MAX_MESSAGE_BYTES));
     if let Some(summary) = session.summary {
         body.push_str("\n\n## Diff summary\n\n");
@@ -414,17 +421,6 @@ fn clean(value: &str, limit: usize) -> String {
         .chars()
         .filter(|ch| !ch.is_control() || matches!(ch, '\n' | '\t'))
         .collect()
-}
-
-fn bounded(value: &str, limit: usize) -> String {
-    if value.len() <= limit {
-        return value.to_owned();
-    }
-    let mut end = limit.saturating_sub('…'.len_utf8());
-    while end > 0 && !value.is_char_boundary(end) {
-        end -= 1;
-    }
-    format!("{}…", &value[..end])
 }
 
 fn changed_paths(status: &[u8]) -> String {
@@ -581,6 +577,7 @@ mod tests {
                 prompt: "Review\n\u{7}the checkout",
                 status: "failed",
                 message: "The VM was deleted before the provider answered.",
+                cleanup: None,
                 session_id: Some("ses_deleted"),
                 root: Some("/workspace/project"),
                 summary: Some(&summary),

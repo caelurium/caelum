@@ -1,39 +1,48 @@
+pub(super) use crate::test_support::TestDirectory as TempDirectory;
+#[cfg(unix)]
+use std::{
+    path::Path,
+    process::{Command, Output},
+};
 use std::{
     path::PathBuf,
-    sync::atomic::{AtomicU64, Ordering},
     time::{Duration, Instant},
 };
 
 mod engine;
 mod store;
 
-static NEXT: AtomicU64 = AtomicU64::new(0);
+#[cfg(unix)]
+pub(super) fn git_command(directory: &Path) -> Command {
+    let mut command = Command::new("git");
+    command
+        .current_dir(directory)
+        .args(["-c", "core.excludesFile=/dev/null"])
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_TERMINAL_PROMPT", "0");
+    command
+}
 
-pub(super) struct TempDirectory(PathBuf);
+#[cfg(unix)]
+pub(super) fn git_output(directory: &Path, args: &[&str]) -> Output {
+    let output = git_command(directory).args(args).output().expect("run Git");
+    assert!(
+        output.status.success(),
+        "git {:?} failed: {}",
+        args,
+        String::from_utf8_lossy(&output.stderr)
+    );
+    output
+}
 
 impl TempDirectory {
-    pub fn new(label: &str) -> Self {
-        let path = std::env::temp_dir().join(format!(
-            "caelum-automation-test-{label}-{}-{}",
-            std::process::id(),
-            NEXT.fetch_add(1, Ordering::Relaxed)
-        ));
-        std::fs::create_dir_all(&path).expect("create automation test directory");
-        Self(path)
-    }
-
     pub fn path(&self) -> &std::path::Path {
         &self.0
     }
 
     pub fn database(&self) -> PathBuf {
         self.0.join("automations.sqlite3")
-    }
-}
-
-impl Drop for TempDirectory {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
     }
 }
 

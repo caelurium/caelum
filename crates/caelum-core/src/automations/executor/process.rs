@@ -46,21 +46,9 @@ impl ProtocolProcess {
             .spawn()
             .map_err(|error| format!("Could not start Codex: {error}"))?;
         let process_group = child.id() as i32;
-        let Some(stdin) = child.stdin.take() else {
-            let _ = child.kill();
-            let _ = child.wait();
-            return Err("Codex stdin was not piped.".into());
-        };
-        let Some(stdout) = child.stdout.take() else {
-            let _ = child.kill();
-            let _ = child.wait();
-            return Err("Codex stdout was not piped.".into());
-        };
-        let Some(stderr) = child.stderr.take() else {
-            let _ = child.kill();
-            let _ = child.wait();
-            return Err("Codex stderr was not piped.".into());
-        };
+        let stdin = child.stdin.take().expect("piped Codex stdin");
+        let stdout = child.stdout.take().expect("piped Codex stdout");
+        let stderr = child.stderr.take().expect("piped Codex stderr");
         let (message_sender, messages) = mpsc::channel();
         let stdout_reader = thread::Builder::new()
             .name("caelum-automation-codex-stdout".into())
@@ -144,7 +132,6 @@ impl ProtocolProcess {
 
     fn terminate(&mut self) {
         self.stdin.take();
-        #[cfg(unix)]
         kill_process_group(self.process_group);
         if let Some(mut child) = self.child.take() {
             let _ = child.kill();
@@ -159,15 +146,30 @@ impl Drop for ProtocolProcess {
     }
 }
 
+pub(in crate::automations) fn configure_capture(command: &mut Command) {
+    command
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    #[cfg(unix)]
+    command.process_group(0);
+}
+
+pub(in crate::automations) fn terminate(child: &mut Child, process_group: i32) {
+    kill_process_group(process_group);
+    let _ = child.kill();
+    let _ = child.wait();
+}
+
 #[cfg(unix)]
-fn kill_process_group(process_group: i32) {
+pub(in crate::automations) fn kill_process_group(process_group: i32) {
     if let Some(pid) = rustix::process::Pid::from_raw(process_group) {
         let _ = rustix::process::kill_process_group(pid, rustix::process::Signal::KILL);
     }
 }
 
 #[cfg(not(unix))]
-fn kill_process_group(_process_group: i32) {}
+pub(in crate::automations) fn kill_process_group(_process_group: i32) {}
 
 fn read_messages(mut stdout: impl Read, sender: mpsc::Sender<Result<Value, String>>) {
     let mut reader = BufReader::new(&mut stdout);

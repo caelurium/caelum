@@ -1,7 +1,7 @@
 use std::{
     fs,
     path::{Path, PathBuf},
-    process::{Command, Output},
+    process::Command,
     thread,
     time::Duration,
 };
@@ -10,6 +10,7 @@ use serde_json::Value;
 use tempfile::TempDir;
 
 use super::{execute_with, prepare_checkout, worktree, Policy};
+use crate::automations::tests::{git_command, git_output};
 
 const THREAD_ID: &str = "11111111-1111-1111-1111-111111111111";
 
@@ -90,6 +91,22 @@ impl TestRepo {
     fn git(&self, args: &[&str]) -> String {
         git_text(&self.root, args)
     }
+
+    fn clone_contributor(&self, prefix: &str) -> PathBuf {
+        let root = self._temp.path();
+        let remote = root.join(format!("{prefix}remote.git"));
+        let remote = remote.to_str().unwrap();
+        git_output(root, &["init", "--bare", "-q", remote]);
+        self.git(&["remote", "add", "origin", remote]);
+        self.git(&["push", "-q", "origin", "HEAD:refs/heads/main"]);
+
+        let name = format!("{prefix}contributor");
+        git_output(root, &["clone", "-q", remote, &name]);
+        let contributor = root.join(name);
+        git_output(&contributor, &["config", "user.email", "test@example.com"]);
+        git_output(&contributor, &["config", "user.name", "Test"]);
+        contributor
+    }
 }
 
 struct CheckoutGuard {
@@ -120,27 +137,6 @@ impl Drop for CheckoutGuard {
             let _ = fs::remove_dir_all(parent);
         }
     }
-}
-
-fn git_command(directory: &Path) -> Command {
-    let mut command = Command::new("git");
-    command
-        .current_dir(directory)
-        .env("GIT_CONFIG_NOSYSTEM", "1")
-        .env("GIT_CONFIG_GLOBAL", "/dev/null")
-        .env("GIT_TERMINAL_PROMPT", "0");
-    command
-}
-
-fn git_output(directory: &Path, args: &[&str]) -> Output {
-    let output = git_command(directory).args(args).output().expect("run Git");
-    assert!(
-        output.status.success(),
-        "git {:?} failed: {}",
-        args,
-        String::from_utf8_lossy(&output.stderr)
-    );
-    output
 }
 
 fn git_text(directory: &Path, args: &[&str]) -> String {
@@ -245,39 +241,39 @@ fn prepares_detached_checkout_at_verified_commit_without_hooks_or_filters() {
 }
 
 #[test]
+fn cancelled_verification_skips_filter_discovery() {
+    let error = thread::spawn(|| {
+        let token = crate::automations::cancellation::Token::default();
+        token.cancel();
+        token.install();
+        let root = tempfile::tempdir().unwrap();
+        worktree::checkout_is_clean(&root.path().join("missing")).unwrap_err()
+    })
+    .join()
+    .unwrap();
+    assert_eq!(error, "Cancelled");
+}
+
+#[test]
 fn rejects_tracked_symlinks_in_the_managed_checkout() {
     let repo = TestRepo::new();
     std::os::unix::fs::symlink("/etc/passwd", repo.root.join("escape")).unwrap();
     repo.git(&["add", "-A"]);
     repo.git(&["commit", "-qm", "add symlink"]);
 
+    let before = git_text(&repo.root, &["worktree", "list", "--porcelain"]);
     let error = prepare_checkout(&repo.root, "run-symlink", None, None, None).unwrap_err();
     assert!(error.contains("symlink"), "{error}");
+    assert_eq!(
+        git_text(&repo.root, &["worktree", "list", "--porcelain"]),
+        before
+    );
 }
 
 #[test]
 fn fetches_an_unmerged_pull_request_head_without_writing_refs_or_fetch_head() {
     let repo = TestRepo::new();
-    let remote = repo._temp.path().join("remote.git");
-    let output = git_command(repo._temp.path())
-        .args(["init", "--bare", "-q"])
-        .arg(&remote)
-        .output()
-        .unwrap();
-    assert!(output.status.success());
-    repo.git(&["remote", "add", "origin", remote.to_str().unwrap()]);
-    repo.git(&["push", "-q", "origin", "HEAD:refs/heads/main"]);
-
-    let contributor = repo._temp.path().join("contributor");
-    let output = git_command(repo._temp.path())
-        .args(["clone", "-q"])
-        .arg(&remote)
-        .arg(&contributor)
-        .output()
-        .unwrap();
-    assert!(output.status.success());
-    git_output(&contributor, &["config", "user.email", "test@example.com"]);
-    git_output(&contributor, &["config", "user.name", "Test"]);
+    let contributor = repo.clone_contributor("");
     fs::write(contributor.join("pull-request.txt"), "unmerged\n").unwrap();
     git_output(&contributor, &["add", "-A"]);
     git_output(&contributor, &["commit", "-qm", "pull request head"]);
@@ -306,26 +302,7 @@ fn fetches_an_unmerged_pull_request_head_without_writing_refs_or_fetch_head() {
 #[test]
 fn event_base_fetch_validates_origin_and_rejects_a_force_pushed_head() {
     let repo = TestRepo::new();
-    let remote = repo._temp.path().join("event-remote.git");
-    let output = git_command(repo._temp.path())
-        .args(["init", "--bare", "-q"])
-        .arg(&remote)
-        .output()
-        .unwrap();
-    assert!(output.status.success());
-    repo.git(&["remote", "add", "origin", remote.to_str().unwrap()]);
-    repo.git(&["push", "-q", "origin", "HEAD:refs/heads/main"]);
-
-    let contributor = repo._temp.path().join("event-contributor");
-    let output = git_command(repo._temp.path())
-        .args(["clone", "-q"])
-        .arg(&remote)
-        .arg(&contributor)
-        .output()
-        .unwrap();
-    assert!(output.status.success());
-    git_output(&contributor, &["config", "user.email", "test@example.com"]);
-    git_output(&contributor, &["config", "user.name", "Test"]);
+    let contributor = repo.clone_contributor("event-");
     fs::write(contributor.join("first.txt"), "first\n").unwrap();
     git_output(&contributor, &["add", "-A"]);
     git_output(&contributor, &["commit", "-qm", "first head"]);

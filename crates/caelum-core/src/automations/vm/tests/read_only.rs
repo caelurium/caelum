@@ -6,7 +6,7 @@ use crate::automations::{
     AutomationService, AutomationSpec, ExecutionTarget, Trigger,
 };
 use crate::remote::native::AutomationOutput;
-use std::{fs, process::Command};
+use std::fs;
 
 struct LocalCheckout<'a>(&'a Path);
 
@@ -25,18 +25,7 @@ impl artifact::Checkout for LocalCheckout<'_> {
 
 // Run the VM's capture scripts against a disposable checkout instead of SSH.
 fn shell(directory: &Path, script: &str) -> AutomationOutput {
-    let output = Command::new("sh")
-        .args(["-ec", script])
-        .current_dir(directory)
-        .env("GIT_CONFIG_GLOBAL", "/dev/null")
-        .env("GIT_CONFIG_NOSYSTEM", "1")
-        .output()
-        .unwrap();
-    assert!(
-        output.status.success(),
-        "{script}: {}",
-        String::from_utf8_lossy(&output.stderr)
-    );
+    let output = run_command(directory, "sh", &["-ec", script]);
     AutomationOutput {
         code: 0,
         stdout: output.stdout,

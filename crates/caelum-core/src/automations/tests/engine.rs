@@ -188,7 +188,7 @@ fn enabled_config() -> Config {
     }
 }
 
-fn spec(name: &str, trigger: Trigger) -> AutomationSpec {
+pub(super) fn spec(name: &str, trigger: Trigger) -> AutomationSpec {
     AutomationSpec {
         name: name.into(),
         prompt: name.into(),
@@ -619,6 +619,39 @@ fn deadline_marks_stale_attempt_and_late_artifacts_do_not_overwrite_it() {
     assert_eq!(run.status, "failed");
     assert!(run.detail.contains("deadline"));
     assert_eq!(run.session_id.as_deref(), Some("late-session"));
+}
+
+#[test]
+fn late_vm_cleanup_failure_augments_the_deadline_without_replacing_it() {
+    let directory = TempDirectory::new("late-vm-cleanup");
+    let project = directory.path();
+    let backend = FakeBackend::new();
+    let gate = backend.block();
+    backend.set_result(
+        Err(format!("The fresh VM was also not cleaned up: Boat deletion failed. {}\n\nProvider response: done", "é".repeat(10_000))),
+        None,
+        Some("late-session".into()),
+    );
+    let mut config = enabled_config();
+    config.run_deadline_ms = 50;
+    let service = open(&directory, &backend, config);
+    let mut definition = spec("deadline", Trigger::Manual);
+    definition.target = ExecutionTarget::FreshVm;
+    let id = save(&service, project, definition);
+    service.run_now(project, &id);
+    let expired = wait_terminal(&service, project, 1).remove(0);
+    gate.release();
+    wait_until("late VM completion", Duration::from_secs(2), || {
+        service.runs(project)[0].session_id.is_some()
+    });
+    let run = &service.runs(project)[0];
+    assert!(run.terminal && run.status == "failed");
+    assert_eq!(run.timestamp_ms, expired.timestamp_ms);
+    assert!(expired.detail.contains("deadline"));
+    assert!(run.detail.starts_with(&expired.detail));
+    assert!(run.detail.contains("not cleaned up: Boat deletion failed"));
+    assert!(run.detail.len() <= crate::automations::model::MAX_DETAIL_BYTES);
+    assert!(!run.detail.contains("Provider response"));
 }
 
 #[test]

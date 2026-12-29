@@ -9,6 +9,7 @@ use std::{
 use serde_json::Value;
 
 use super::{antigravity, opencode, run, Policy};
+use crate::automations::tests::git_output as git;
 
 fn executable(directory: &Path, name: &str, body: &str) -> PathBuf {
     let path = directory.join(name);
@@ -83,6 +84,23 @@ fn open_code_config_denies_tools_and_keeps_reads_inside_the_checkout() {
     }
 
     let writable = opencode::config(Policy::WorktreeWrite, None);
+    for config in [&read_only, &writable] {
+        let agent = &config["agents"]["caelum-automation"];
+        assert_eq!(agent["permissions"], config["permissions"]);
+        assert!(agent["system"]
+            .as_str()
+            .unwrap()
+            .contains("running in an isolated checkout"));
+        let permissions = rules(config, "permissions");
+        let index = |resource: &str| permissions.iter().position(|r| r.1 == resource).unwrap();
+        assert!(index("*.env.*") < index("*.env.example"));
+        assert!(index("*.env.example") < index(".git"));
+        let external = permissions
+            .iter()
+            .position(|r| r.0 == "external_directory")
+            .unwrap();
+        assert!(index("*/.git/*") < external);
+    }
     let permissions = rules(&writable, "permissions");
     assert!(has_rule(&permissions, "edit", "allow"));
     assert!(!permissions
@@ -119,6 +137,34 @@ printf '%s\n' '{"type":"text","sessionID":"ses_model","part":{"id":"p","text":"d
     );
     assert_eq!(result.unwrap(), "done");
     assert_eq!(session.as_deref(), Some("ses_model"));
+}
+
+#[test]
+fn open_code_local_stdout_requires_utf8_and_supplies_empty_turn_text() {
+    let root = tempfile::tempdir().unwrap();
+    let run = |prefix: &str| {
+        let script = executable(
+            root.path(),
+            "opencode",
+            &format!("#!/bin/sh\n{prefix}\nprintf '%s\\n' '{{\"sessionID\":\"ses_empty\"}}'\n"),
+        );
+        opencode::execute_at(
+            root.path(),
+            "prompt",
+            Policy::ReadOnly,
+            None,
+            None,
+            &script,
+            None,
+        )
+    };
+    assert_eq!(
+        run("").0.unwrap(),
+        "OpenCode completed the automation turn."
+    );
+    let (result, session) = run("printf '\\377\\n'");
+    assert!(result.unwrap_err().contains("UTF-8"));
+    assert!(session.is_none());
 }
 
 #[test]
@@ -236,6 +282,24 @@ fn antigravity_settings_deny_shell_network_and_primary_checkout() {
         .collect::<Vec<_>>();
     assert!(allow.contains(&"write_file(/tmp/caelum-checkout)"));
     assert!(allow.contains(&"edit_file(/tmp/caelum-checkout)"));
+}
+
+#[test]
+fn antigravity_local_home_protection_is_independent_of_primary() {
+    let Some(home) = std::env::var_os("HOME").map(PathBuf::from) else {
+        return;
+    };
+    let ssh = home.join(".ssh");
+    let checkout = ssh.join("worktree");
+    for primary in [None, Some(ssh.as_path())] {
+        let settings = antigravity::settings(Policy::ReadOnly, &checkout, primary);
+        let deny = settings["permissions"]["deny"].as_array().unwrap();
+        assert!(!deny.contains(&Value::String(format!("read_file({})", ssh.display()))));
+        assert!(deny.contains(&Value::String(format!(
+            "read_file({})",
+            home.join(".aws").display()
+        ))));
+    }
 }
 
 #[test]
@@ -365,7 +429,7 @@ fn antigravity_requires_the_pinned_hardened_version() {
     let current = executable(
         root.path(),
         "agy-new",
-        "#!/bin/sh\nprintf '%s\\n' '1.5.24'\n",
+        "#!/bin/sh\nprintf '%s\\n' 'agy 1.x v1.5.24 1.0.0'\n",
     );
     assert!(antigravity::check_version(&old)
         .unwrap_err()
@@ -458,10 +522,10 @@ fn antigravity_rejects_old_cli_surfaces_before_worktree_creation() {
     let script = executable(
         root.path(),
         "agy",
-        "#!/bin/sh\nprintf '%s\\n' '--sandbox'\n",
+        "#!/bin/sh\nprintf '%s\\n' '--sandbox'\nprintf '%s\\n' '--settings' >&2\n",
     );
     let error = antigravity::check_cli(&script).unwrap_err();
-    assert!(error.contains("missing required hardened flags"));
+    assert_eq!(error, "Antigravity CLI is missing required hardened flags: --output-format, --print-timeout, --mode, --model, --effort, --disable-slash-commands");
 }
 
 #[test]
@@ -494,6 +558,11 @@ fn read_only_verification_detects_checkout_changes() {
     git(&repo, &["config", "user.email", "test@example.com"]);
     git(&repo, &["config", "user.name", "Test"]);
     fs::write(repo.join("tracked.txt"), "content\n").unwrap();
+    fs::write(
+        repo.join(".gitattributes"),
+        "tracked.txt filter=normalize\n",
+    )
+    .unwrap();
     git(&repo, &["add", "-A"]);
     git(&repo, &["commit", "-qm", "initial"]);
     let worktree = root.path().join("worktree");
@@ -509,6 +578,14 @@ fn read_only_verification_detects_checkout_changes() {
         ],
     );
     let git_file = fs::read(worktree.join(".git")).unwrap();
+    git(
+        &repo,
+        &[
+            "config",
+            "filter.normalize.clean",
+            "sed 's/changed/content/'",
+        ],
+    );
     super::verify_checkout_unchanged(&worktree, &git_file).unwrap();
 
     fs::write(worktree.join("tracked.txt"), "changed\n").unwrap();
@@ -517,6 +594,40 @@ fn read_only_verification_detects_checkout_changes() {
 
     fs::write(worktree.join("untracked.txt"), "new\n").unwrap();
     assert!(super::verify_checkout_unchanged(&worktree, &git_file).is_err());
+    let checkout = worktree.join("subdir");
+    fs::create_dir(&checkout).unwrap();
+    let finish = |policy| {
+        super::PreparedCheckout {
+            primary: repo.clone(),
+            root: worktree.clone(),
+            checkout: checkout.clone(),
+            git_file: git_file.clone(),
+        }
+        .finish(
+            policy,
+            Err("provider failed".into()),
+            Some("session".into()),
+        )
+    };
+    let outcome = finish(Policy::ReadOnly);
+    assert_eq!(
+        outcome.result.unwrap_err(),
+        "Read-only automation modified its managed checkout."
+    );
+    assert_eq!(outcome.checkout.as_ref(), Some(&checkout));
+    assert_eq!(outcome.session_id.as_deref(), Some("session"));
+    assert_eq!(
+        finish(Policy::WorktreeWrite).result.unwrap_err(),
+        "provider failed"
+    );
+    fs::write(worktree.join(".git"), "changed").unwrap();
+    for policy in [Policy::ReadOnly, Policy::WorktreeWrite] {
+        assert_eq!(
+            finish(policy).result.unwrap_err(),
+            "Automation run modified its managed Git metadata."
+        );
+    }
+    fs::write(worktree.join(".git"), &git_file).unwrap();
     let _ = Command::new("git")
         .arg("-C")
         .arg(&repo)
@@ -525,23 +636,6 @@ fn read_only_verification_detects_checkout_changes() {
         .env("GIT_CONFIG_NOSYSTEM", "1")
         .env("GIT_CONFIG_GLOBAL", "/dev/null")
         .output();
-}
-
-fn git(directory: &Path, args: &[&str]) {
-    let output = Command::new("git")
-        .current_dir(directory)
-        .env("GIT_CONFIG_NOSYSTEM", "1")
-        .env("GIT_CONFIG_GLOBAL", "/dev/null")
-        .env("GIT_TERMINAL_PROMPT", "0")
-        .args(args)
-        .output()
-        .unwrap();
-    assert!(
-        output.status.success(),
-        "git {:?} failed: {}",
-        args,
-        String::from_utf8_lossy(&output.stderr)
-    );
 }
 
 #[test]

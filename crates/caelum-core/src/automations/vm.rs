@@ -15,7 +15,9 @@ mod provision;
 #[cfg(test)]
 mod tests;
 
+use super::super::remote::native::AutomationSession;
 use super::executor::Outcome;
+use super::model::bounded;
 use super::{AutomationProvider, Policy};
 use std::{path::Path, time::Duration};
 
@@ -25,6 +27,32 @@ const MAX_DETAIL_BYTES: usize = 64 * 1024;
 
 pub(super) fn quote(value: &str) -> String {
     format!("'{}'", value.replace('\'', "'\\''"))
+}
+
+fn reject_symlinks(session: &AutomationSession, root: &str) -> Result<(), String> {
+    let script = format!(
+        "set -eu\ncd -P {root}\ntest \"$PWD\" = {root}\ngit -c core.hooksPath=/dev/null ls-files --stage -z\n",
+        root = quote(root)
+    );
+    let output = session.exec(&script, Duration::from_secs(60), 8 * 1024 * 1024)?;
+    if output.code != 0 {
+        return Err("Could not inspect the automation checkout for symlinks.".into());
+    }
+    if let Some(entry) = output
+        .stdout
+        .split(|byte| *byte == 0)
+        .find(|entry| entry.starts_with(b"120000 "))
+    {
+        let path = entry
+            .splitn(2, |byte| *byte == b'\t')
+            .nth(1)
+            .map(|path| String::from_utf8_lossy(path).into_owned())
+            .unwrap_or_else(|| "unknown".to_owned());
+        return Err(format!(
+            "The automation checkout contains symlink `{path}`; refusing to follow it."
+        ));
+    }
+    Ok(())
 }
 
 struct Turn {
@@ -44,7 +72,18 @@ struct Failure {
     message: String,
     session_id: Option<String>,
     root: Option<String>,
-    summary: Option<artifact::Summary>,
+    summary: Option<Box<artifact::Summary>>,
+    cleanup: Option<String>,
+}
+
+const CLEANUP_FAILED: &str = "The fresh VM was not cleaned up: ";
+const ALSO_CLEANUP_FAILED: &str = "The fresh VM was also not cleaned up: ";
+
+// Only a failed deletion puts this heading before the artifact and provider text.
+pub(super) fn cleanup_diagnostic(result: &Result<String, String>) -> Option<&str> {
+    let heading = result.as_ref().err()?.lines().next()?;
+    (heading.starts_with(CLEANUP_FAILED) || heading.starts_with(ALSO_CLEANUP_FAILED))
+        .then_some(heading)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -61,20 +100,20 @@ pub(super) fn execute(
     effort: Option<&str>,
 ) -> Outcome {
     if prompt.trim().is_empty() {
-        return failed("Automation prompt cannot be empty.");
+        return Outcome::failed("Automation prompt cannot be empty.");
     }
     if prompt.len() > MAX_PROMPT_BYTES {
-        return failed(format!(
+        return Outcome::failed(format!(
             "Automation prompt must be at most {MAX_PROMPT_BYTES} bytes."
         ));
     }
     if prompt.contains('\0') {
-        return failed("Automation prompt cannot contain NUL bytes.");
+        return Outcome::failed("Automation prompt cannot contain NUL bytes.");
     }
     let artifact = match artifact::Artifact::begin(run_id) {
         Ok(artifact) => artifact,
         Err(error) => {
-            return failed(format!(
+            return Outcome::failed(format!(
                 "Could not prepare a durable local run artifact: {error}"
             ))
         }
@@ -132,31 +171,40 @@ fn save_outcome(
     prompt: &str,
     result: Result<(Turn, artifact::Summary), Failure>,
 ) -> Outcome {
-    let result = match result {
-        Ok((turn, summary)) if matches!(summary.patch, artifact::Patch::Unavailable) => {
+    let mut result = match result {
+        Ok((turn, summary)) if matches!(summary.patch, artifact::Patch::Unavailable(_)) => {
             Err(Failure {
                 message: turn.message,
                 session_id: Some(turn.session_id),
                 root: None,
-                summary: Some(summary),
+                summary: Some(Box::new(summary)),
+                cleanup: None,
             })
         }
         other => other,
     };
+    // Keep recovery guidance ahead of provider prose, even on a combined failure.
+    if let Err(failure) = &mut result {
+        if let Some(artifact::Patch::Unavailable(reason)) =
+            failure.summary.as_ref().map(|s| &s.patch)
+        {
+            failure.message.insert_str(0, &format!("{reason}\n\n"));
+        }
+    }
     let (status, message, session_id, root, summary) = match &result {
         Ok((turn, summary)) => (
             "succeeded",
-            turn.message.trim().to_owned(),
+            turn.message.trim(),
             Some(turn.session_id.as_str()),
             None,
             Some(summary),
         ),
         Err(failure) => (
             "failed",
-            failure.message.clone(),
+            failure.message.as_str(),
             failure.session_id.as_deref(),
             failure.root.as_deref(),
-            failure.summary.as_ref(),
+            failure.summary.as_deref(),
         ),
     };
     let saved = artifact::write_session(
@@ -166,7 +214,11 @@ fn save_outcome(
             provider,
             prompt,
             status,
-            message: &message,
+            message,
+            cleanup: result
+                .as_ref()
+                .err()
+                .and_then(|failure| failure.cleanup.as_deref()),
             session_id,
             root,
             summary,
@@ -198,11 +250,15 @@ fn save_outcome(
             }
         }
         Err(failure) => {
-            let mut detail = format!(
-                "Fresh VM automation failed. Saved local artifact: {}",
+            let mut detail = String::new();
+            if let Some(cleanup) = failure.cleanup {
+                detail.push_str(&cleanup);
+                detail.push_str("\n\n");
+            }
+            detail.push_str(&format!(
+                "Fresh VM automation failed. Saved local artifact: {}\n\n",
                 artifact.directory.display()
-            );
-            detail.push_str("\n\n");
+            ));
             detail.push_str(failure.message.trim());
             if let Some(summary) = &failure.summary {
                 detail.push_str(&format!("\n\n{}", summary.detail));
@@ -218,14 +274,6 @@ fn save_outcome(
                 session_id: failure.session_id,
             }
         }
-    }
-}
-
-fn failed(message: impl Into<String>) -> Outcome {
-    Outcome {
-        result: Err(message.into()),
-        checkout: None,
-        session_id: None,
     }
 }
 
@@ -247,34 +295,19 @@ fn run(
     let mut checkout =
         provision::Checkout::new(project, base_oid, repository, pull_request).map_err(setup)?;
     let mut vm = provision::Vm::create(&mut checkout).map_err(setup)?;
-    let (machine, root) = vm.prepare(&checkout).map_err(setup)?;
-    vm.open(&checkout, &machine, &root, artifact.transcript().as_path())
-        .map_err(setup)?;
-    let session = vm.session().map_err(setup)?;
+    let (session, root) = match vm.open(&checkout, &artifact.transcript()) {
+        Ok(opened) => opened,
+        Err(error) => return Err(setup_failure(error, vm.cleanup())),
+    };
     let turn = match provider {
         AutomationProvider::Codex => {
-            codex::execute(session, &root, prompt, policy, model, effort, RUN_TIMEOUT).map(|turn| {
-                Turn {
-                    message: turn.message,
-                    session_id: turn.session_id,
-                }
-            })
+            codex::execute(session, &root, prompt, policy, model, effort, RUN_TIMEOUT)
         }
         AutomationProvider::OpenCode => {
-            opencode::execute(session, &root, prompt, policy, model, effort, RUN_TIMEOUT).map(
-                |turn| Turn {
-                    message: turn.message,
-                    session_id: turn.session_id,
-                },
-            )
+            opencode::execute(session, &root, prompt, policy, model, effort, RUN_TIMEOUT)
         }
         AutomationProvider::Antigravity => {
-            antigravity::execute(session, &root, prompt, policy, model, effort, RUN_TIMEOUT).map(
-                |turn| Turn {
-                    message: turn.message,
-                    session_id: turn.session_id,
-                },
-            )
+            antigravity::execute(session, &root, prompt, policy, model, effort, RUN_TIMEOUT)
         }
     };
     let (verified, captured) = artifact::inspect(session, &root, &checkout.pin, artifact, policy);
@@ -299,20 +332,20 @@ fn finish(
     let mut messages = Vec::new();
     messages.extend(verified.err());
     let summary = match captured {
-        Ok(summary) => Some(summary),
+        Ok(summary) => Some(Box::new(summary)),
         Err(error) => {
             messages.push(format!("The local artifact could not be saved: {error}"));
             None
         }
     };
-    if let Err(error) = cleanup {
-        let also = if messages.is_empty() && turn.is_ok() {
-            ""
+    let cleanup = cleanup.err().map(|error| {
+        let prefix = if messages.is_empty() && turn.is_ok() {
+            CLEANUP_FAILED
         } else {
-            "also "
+            ALSO_CLEANUP_FAILED
         };
-        messages.push(format!("The fresh VM was {also}not cleaned up: {error}."));
-    }
+        format!("{prefix}{}.", bounded(&error, 4096))
+    });
     let session_id = match turn {
         Ok(turn) => {
             messages.push(format!("Provider response: {}", turn.message.trim()));
@@ -328,6 +361,7 @@ fn finish(
         session_id,
         root: Some(root),
         summary,
+        cleanup,
     })
 }
 
@@ -337,16 +371,15 @@ fn setup(message: impl Into<String>) -> Failure {
         session_id: None,
         root: None,
         summary: None,
+        cleanup: None,
     }
 }
 
-fn bounded(value: &str, limit: usize) -> String {
-    if value.len() <= limit {
-        return value.to_owned();
+fn setup_failure(error: String, cleanup: Result<(), String>) -> Failure {
+    Failure {
+        cleanup: cleanup
+            .err()
+            .map(|reason| format!("{ALSO_CLEANUP_FAILED}{}.", bounded(&reason, 4096))),
+        ..setup(error)
     }
-    let mut end = limit.saturating_sub('…'.len_utf8()).min(value.len());
-    while end > 0 && !value.is_char_boundary(end) {
-        end -= 1;
-    }
-    format!("{}…", &value[..end])
 }

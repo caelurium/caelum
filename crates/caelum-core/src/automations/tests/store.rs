@@ -1,10 +1,7 @@
 use std::path::Path;
 
 use crate::automations::{
-    model::{
-        now_ms, AutomationProvider, AutomationSpec, ExecutionTarget, Policy, Trigger,
-        MAX_RUNS_PER_DEFINITION,
-    },
+    model::{now_ms, AutomationSpec, Trigger, MAX_RUNS_PER_DEFINITION},
     store::{IncomingEvent, Store},
 };
 
@@ -12,14 +9,8 @@ use super::TempDirectory;
 
 fn spec(name: &str, trigger: Trigger) -> AutomationSpec {
     AutomationSpec {
-        name: name.into(),
         prompt: "Inspect the repository.".into(),
-        trigger,
-        policy: Policy::ReadOnly,
-        provider: AutomationProvider::Codex,
-        target: ExecutionTarget::LocalWorktree,
-        model: None,
-        effort: None,
+        ..super::engine::spec(name, trigger)
     }
 }
 
