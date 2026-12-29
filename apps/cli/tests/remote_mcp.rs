@@ -326,7 +326,7 @@ fn exercise() {
     let mut client = Client::new();
     let host = client
         .app
-        .save_ssh_machine(None, "Aegis", "aegis.fixture", None)
+        .save_ssh_machine(None, "boat:prod", "aegis.fixture", None)
         .unwrap();
     let other = client
         .app
@@ -345,7 +345,7 @@ fn exercise() {
         .as_array()
         .unwrap()
         .iter()
-        .any(|m| m["id"] == host && m["name"] == "Aegis"));
+        .any(|m| m["id"] == host && m["name"] == "boat:prod"));
     let mut tasks = Vec::new();
     for number in [728, 729, 734] {
         let branch = format!("bug-{number}");
@@ -364,7 +364,7 @@ fn exercise() {
         fs::write(path.join("unsaved"), "untouched").unwrap();
         tasks.push((path, branch));
     }
-    let available = client.call("worktrees_list", json!({"machine":host}));
+    let available = client.call("worktrees_list", json!({"machine":"boat:prod"}));
     assert_eq!(available.as_array().unwrap().len(), 4);
     let alias = home.join("alias");
     std::os::unix::fs::symlink(&repo, &alias).unwrap();
@@ -388,6 +388,16 @@ fn exercise() {
         "worktrees_list",
         json!({"machine":"Offline"}),
         "Connection refused",
+    );
+    client.reject(
+        "sessions_create",
+        json!({"machine":"Offline","worktree":repo,"provider":"antigravity"}),
+        "Choose opencode or codex",
+    );
+    client.reject(
+        "sessions_create",
+        json!({"machine":"Offline","worktree":repo,"provider":"codex","effort":"high","variant":"low"}),
+        "Use either effort or variant",
     );
     client.reject(
         "sessions_create",
@@ -429,7 +439,7 @@ fn exercise() {
     let group = json!({"worktree":tasks[0].0,"projects":members});
     client.call(
         "groups_save",
-        json!({"name":"Aegis group","machine":host,"group":group}),
+        json!({"name":"Aegis group","machine":"boat:prod","group":group}),
     );
     assert_eq!(
         client.call("groups_list", json!({}))["Aegis group"]["projects"],
@@ -450,7 +460,7 @@ fn exercise() {
     client.call("groups_delete", json!({"name":"Aegis group"}));
     for number in [1, 2] {
         let branch = format!("feature-{number}");
-        let args = json!({"machine":"Aegis","worktree":repo,"base":"main","branch":branch});
+        let args = json!({"machine":"boat:prod","worktree":repo,"base":"main","branch":branch});
         let created = client.call("worktrees_create", args.clone());
         assert_eq!(created["branch"], branch);
         let path = Path::new(created["path"].as_str().unwrap()).to_owned();

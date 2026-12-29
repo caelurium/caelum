@@ -11,6 +11,47 @@ fn workspace_dir() -> tempfile::TempDir {
 }
 
 #[test]
+fn projects_folder_dialog_uses_the_project_default_instead_of_the_launcher_choice() {
+    use crate::live::{live, live_mut};
+    use caelum_core::application::{Command, Event, Provider, Reply};
+
+    let mut rt = design_runtime("sidebar-worktrees-projects", (800., 620.));
+    rt.update(|s, _| {
+        let l = live_mut(s);
+        l.app
+            .set_installed_providers(vec![Provider::Codex, Provider::OpenCode]);
+        l.app.preferences.default_provider = Provider::OpenCode;
+        l.panels.launch_provider = Provider::Codex;
+    });
+    click(&mut rt, "open-launcher");
+    click(&mut rt, "picker-manage");
+    click(&mut rt, "launch-open-folder");
+    rt.resolve_file_dialog(Some("/chosen".into())).unwrap();
+    advance(&mut rt, 0.2);
+    rt.update(|s, _| {
+        let l = live_mut(s);
+        assert!(l.panels.palette().is_none());
+        let (id, _) = l
+            .app
+            .commands()
+            .into_iter()
+            .find(|(_, c)| matches!(c, Command::Open(path) if path == "/chosen"))
+            .unwrap();
+        l.apply(Event::Completed(
+            id,
+            Ok(Reply::Project(caelum_protocol::ProjectInfo {
+                name: "Chosen".into(),
+                path: "/chosen".into(),
+            })),
+        ));
+    });
+    let app = &live(&rt.state).app;
+    let scope = &app.sessions[app.selected.unwrap()].scope;
+    assert_eq!(scope.project, "/chosen");
+    assert_eq!(scope.provider, Provider::OpenCode);
+}
+
+#[test]
 fn an_export_dialog_cannot_write_a_later_workspace_preview() {
     let mut rt = design_runtime("about", (800., 620.));
     let temp = tempfile::tempdir().unwrap();
@@ -174,8 +215,9 @@ fn desktop_shutdown_saves_the_latest_editor_and_releases_the_workspace_lock() {
         sync::{Arc, mpsc},
         time::Duration,
     };
-    let directory = workspace_dir();
-    let store = Store(directory.path().join("workspace.json"));
+    let temp = workspace_dir();
+    let directory = temp.path().join("shutdown");
+    let store = Store(directory.join("workspace.json"));
     let mut app = Application::default();
     app.new_session(Scope {
         project: "/project".into(),
@@ -214,6 +256,7 @@ fn desktop_shutdown_saves_the_latest_editor_and_releases_the_workspace_lock() {
     assert_eq!(restored.home.text, "Latest Home draft before quit");
     assert_eq!(restored.sessions[0].draft, "latest edit before quit");
     assert!(store.lock().is_ok());
+    temp.close().unwrap();
 }
 
 #[test]
@@ -299,14 +342,15 @@ fn project_url_wakes_an_idle_app_to_process_the_open_request() {
         atomic::{AtomicUsize, Ordering},
     };
 
-    let directory = tempfile::tempdir().unwrap();
+    let temp = workspace_dir();
+    let directory = temp.path().join("project-url");
     let wake_count = Arc::new(AtomicUsize::new(0));
     let mut state = Workspace::live(None);
     state
         .live
         .as_mut()
         .unwrap()
-        .start(Store(directory.path().join("workspace.json")), {
+        .start(Store(directory.join("workspace.json")), {
             let wake_count = Arc::clone(&wake_count);
             Arc::new(move || {
                 wake_count.fetch_add(1, Ordering::SeqCst);
@@ -318,4 +362,6 @@ fn project_url_wakes_an_idle_app_to_process_the_open_request() {
     crate::lifecycle::open_url(&mut state, &url, &mut rune::Tx::default());
 
     assert!(wake_count.load(Ordering::SeqCst) > before);
+    drop(state);
+    temp.close().unwrap();
 }

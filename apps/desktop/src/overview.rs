@@ -117,18 +117,10 @@ impl Frame {
         if start == 0 {
             return None;
         }
-        let elapsed = now.saturating_sub(start);
-        let (unit, suffix) = if elapsed < 3_600_000 {
-            (60_000, "m")
-        } else if elapsed < 86_400_000 {
-            (3_600_000, "h")
-        } else {
-            (86_400_000, "d")
-        };
-        let count = elapsed / unit;
-        let next = start.saturating_add((count + 1).saturating_mul(unit));
+        let (label, next) = crate::live::short_age(Some(start), now);
+        let next = next?;
         self.next_age = Some(self.next_age.map_or(next, |at| at.min(next)));
-        (count > 0).then(|| format!("{count}{suffix}"))
+        (now.saturating_sub(start) >= 60_000).then_some(label)
     }
 }
 

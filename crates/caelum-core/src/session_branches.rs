@@ -397,9 +397,10 @@ mod history {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::isolated_git as git;
     use caelum_protocol::{AntigravityEvent, CodexEvent, LineChanges, OpenCodeEvent};
     use serde_json::json;
-    use std::{fs, process::Command};
+    use std::fs;
     use tempfile::TempDir;
 
     struct Fixture(TempDir);
@@ -420,20 +421,6 @@ mod tests {
         fn path(&self) -> &str {
             self.0.path().to_str().unwrap()
         }
-    }
-
-    fn git(path: impl AsRef<Path>, args: &[&str]) {
-        let result = Command::new("git")
-            .current_dir(path)
-            .args(["-c", "user.name=Test", "-c", "user.email=test@example.com"])
-            .args(args)
-            .output()
-            .unwrap();
-        assert!(
-            result.status.success(),
-            "{}",
-            String::from_utf8_lossy(&result.stderr)
-        );
     }
 
     fn native(branch: Option<&str>, current: bool) -> SessionDetails {

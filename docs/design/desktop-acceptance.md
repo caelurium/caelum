@@ -17,7 +17,9 @@ The runner gives the test process a disposable home and an empty environment
 apart from HOME, PATH and TMPDIR. It starts real servers without model calls.
 Two concurrent creates in the same project must return distinct IDs. After
 shutdown, a fresh provider must resume both IDs concurrently. The other smoke
-checks background command output and cancellation.
+checks background command output and cancellation. The runner selects only
+these two tests. The registered-service test that sends a model prompt is
+separately opt-in.
 
 | Target | Setup | Evidence or remaining work |
 | --- | --- | --- |

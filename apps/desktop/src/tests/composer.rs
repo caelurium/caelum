@@ -93,6 +93,44 @@ fn growing_composer_leaves_transcript_space_and_all_controls_reachable() {
 }
 
 #[test]
+fn queued_preview_skips_blank_lines_without_showing_attachment_markup() {
+    use crate::panels::queued_preview;
+
+    assert_eq!(
+        queued_preview("\n \t\n  Review this  \nMore"),
+        "Review this"
+    );
+    assert_eq!(
+        queued_preview("\n\n<caelum-image-context>\nexample\n</caelum-image-context>"),
+        "<caelum-image-context>"
+    );
+    assert_eq!(
+        queued_preview("\n\n<caelum-image-context>\n{\"images\":[{}]}\n</caelum-image-context>"),
+        "<caelum-image-context>"
+    );
+    let context = r#"
+
+<caelum-file-context>
+{"version":1,"files":[{"id":"f","path":"a.rs","content":"fn main() {}","truncated":false}]}
+</caelum-file-context>"#;
+    assert_eq!(queued_preview(context), "Attached context");
+    let image = r#"
+
+<caelum-image-context>
+{"images":[{"kind":"image","id":"i","path":"a.png","content":"data:image/png;base64,AAAA","truncated":false}],"version":1}
+</caelum-image-context>"#;
+    assert_eq!(queued_preview(image), "Attached context");
+    assert_eq!(
+        queued_preview(&format!("{context}{image}")),
+        "Attached context"
+    );
+    assert_eq!(
+        queued_preview(&format!("\n\n  Inspect this{image}")),
+        "Inspect this"
+    );
+}
+
+#[test]
 fn short_panes_keep_the_waiting_task_visible_and_escape_scoped_to_the_queue() {
     let mut rt = design_runtime("thread-subagents", (800., 620.));
     let tasks = "subagents-composer-toggle";

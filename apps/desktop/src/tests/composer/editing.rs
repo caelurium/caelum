@@ -267,13 +267,6 @@ fn native_mentions_replace_only_the_caret_token_and_escape_cancels_pending_reads
 #[test]
 fn growing_composer_floats_over_transcript_without_shrinking_panes() {
     let mut rt = live_runtime_size((1280.0, 900.0));
-    rt.update(|s, _| {
-        let l = s.live.as_mut().unwrap();
-        let scope = l.app.sessions[0].scope.clone();
-        l.app.project_draft(scope);
-        l.sync_editors();
-        l.app.select(0);
-    });
     advance(&mut rt, 0.2);
 
     let single_transcript_before = element(&rt, "live-transcript-0").rect;
@@ -327,9 +320,6 @@ fn tall_composer_maintains_bottom_clearance_above_composer_when_at_bottom() {
     let mut rt = live_runtime_size((1280.0, 900.0));
     rt.update(|s, _| {
         let l = s.live.as_mut().unwrap();
-        let scope = l.app.sessions[0].scope.clone();
-        l.app.project_draft(scope);
-        l.sync_editors();
         let turns: Vec<_> = (0..12)
             .map(|n| {
                 serde_json::json!({
@@ -345,7 +335,6 @@ fn tall_composer_maintains_bottom_clearance_above_composer_when_at_bottom() {
         l.app.sessions[0]
             .conversation
             .history(Provider::Codex, &turns, false);
-        l.app.select(0);
     });
     advance(&mut rt, 0.3);
 

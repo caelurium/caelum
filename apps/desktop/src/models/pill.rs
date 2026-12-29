@@ -4,20 +4,7 @@ use rune::{El, Icon, el, icon, row, text};
 use rune_kit::Kit;
 
 pub(super) fn glyph(source: &Source) -> &'static Icon {
-    match source.id() {
-        "codex" => Brand::OpenAi.glyph(),
-        "opencode" => Brand::OpenCode.glyph(),
-        "antigravity" => &Icon {
-            name: "provider-antigravity",
-            view: 24.,
-            body: r#"<path d="M2 18c4 0 5-13 10-13s6 13 10 13" fill="none" stroke="currentColor" stroke-width="3.5" stroke-linecap="round"/>"#,
-        },
-        _ => &Icon {
-            name: "provider-pi",
-            view: 24.,
-            body: r#"<path d="M3 7h18M8 7v8c0 2-1 3-2 4m10-12v9c0 2 1 3 3 2" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"/>"#,
-        },
-    }
+    ui::provider_glyph_named(source.id())
 }
 
 pub(crate) fn pill(s: &Workspace, k: &Kit, context: Option<El>) -> El {

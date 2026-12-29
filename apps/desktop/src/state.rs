@@ -390,9 +390,17 @@ pub fn poll(s: &mut Workspace, now: f64, tx: &mut Tx) -> bool {
         if !live.app.window_background {
             changed |= live.subagents.tick(tick, tx);
         }
-        if live.app.preferences.group_tool_calls
-            && !live.app.preferences.peaceful_mode
-            && live.visible_work()
+        let runner_visible = !live.app.window_background
+            && live.panels.overlay() == Some(crate::panels::Screen::Runner)
+            && live
+                .runner
+                .project()
+                .and_then(|p| live.app.runner.running_id(p))
+                .is_some();
+        if runner_visible
+            || (live.app.preferences.group_tool_calls
+                && !live.app.preferences.peaceful_mode
+                && live.visible_work())
         {
             changed |= tick;
             wake::next_second(tx);

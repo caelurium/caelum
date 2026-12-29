@@ -5,6 +5,7 @@ use super::super::super::remote::{
     valid_branch, Backend, Host, Lifetime, Machine, Operation, Outcome, Plan, PublishedBase, Size,
     Source, Target,
 };
+use super::artifact::valid_oid;
 use crate::git::GitClient;
 use std::{
     path::Path,
@@ -127,11 +128,7 @@ impl Vm {
         checkout.source.account = inventory.account.clone();
         let account = inventory.account;
         let expected_name = checkout.expected_name.clone();
-        let environment = checkout
-            .source
-            .environment
-            .is_none()
-            .then(|| format!("caelum-{}", checkout.plan.token));
+        let environment = format!("caelum-{}", checkout.plan.token);
         let machine = match backend.execute(&Operation::Create(
             checkout.source.clone(),
             checkout.plan.clone(),
@@ -141,25 +138,18 @@ impl Vm {
                     Ok(()) => machine,
                     Err(error) => {
                         recover(&backend, &account, &expected_name);
-                        if let Some(environment) = &environment {
-                            let _ =
-                                crate::remote::native::automation_delete_environment(environment);
-                        }
+                        let _ = crate::remote::native::automation_delete_environment(&environment);
                         return Err(error);
                     }
                 }
             }
             Ok(_) => {
-                if let Some(environment) = &environment {
-                    let _ = crate::remote::native::automation_delete_environment(environment);
-                }
+                let _ = crate::remote::native::automation_delete_environment(&environment);
                 return Err("Boat returned an unexpected VM create response.".into());
             }
             Err(error) => {
                 recover(&backend, &account, &expected_name);
-                if let Some(environment) = &environment {
-                    let _ = crate::remote::native::automation_delete_environment(environment);
-                }
+                let _ = crate::remote::native::automation_delete_environment(&environment);
                 return Err(format!("Could not create the automation VM: {error}"));
             }
         };
@@ -169,12 +159,12 @@ impl Vm {
             expected_name,
             machine: Some(machine),
             session: None,
-            environment,
+            environment: Some(environment),
             _storage: storage,
         })
     }
 
-    pub(super) fn prepare(&mut self, checkout: &Checkout) -> Result<(Machine, String), String> {
+    fn prepare(&mut self, checkout: &Checkout) -> Result<(Machine, String), String> {
         let machine = self
             .machine
             .clone()
@@ -227,10 +217,9 @@ impl Vm {
     pub(super) fn open(
         &mut self,
         checkout: &Checkout,
-        machine: &Machine,
-        root: &str,
         transcript: &Path,
-    ) -> Result<(), String> {
+    ) -> Result<(&AutomationSession, String), String> {
+        let (machine, root) = self.prepare(checkout)?;
         let owned = self
             .machine
             .as_ref()
@@ -238,29 +227,22 @@ impl Vm {
         if owned.key != machine.key || owned.name != machine.name {
             return Err("Boat returned a different machine for this automation run.".into());
         }
-        owned_machine(&self.account, &self.expected_name, machine)?;
+        owned_machine(&self.account, &self.expected_name, &machine)?;
         let target = NativeTarget {
             machine: machine.key.clone(),
             repository: checkout.source.repository.clone(),
-            checkout_root: root.to_owned(),
+            checkout_root: root.clone(),
         };
         target.root()?;
         let session = AutomationSession::open(&target, self._storage.path(), Some(transcript))?;
         pin(
             &session,
-            root,
+            &root,
             &checkout.pin,
             &checkout.base.branch,
             checkout.pull_request,
         )?;
-        self.session = Some(session);
-        Ok(())
-    }
-
-    pub(super) fn session(&self) -> Result<&AutomationSession, String> {
-        self.session
-            .as_ref()
-            .ok_or_else(|| "The automation VM SSH connection is unavailable.".into())
+        Ok((self.session.insert(session), root))
     }
 
     pub(super) fn cleanup(&mut self) -> Result<(), String> {
@@ -370,10 +352,6 @@ fn recover(backend: &Backend, account: &str, name: &str) {
             let _ = backend.execute(&Operation::Delete(machine.key));
         }
     }
-}
-
-fn valid_oid(oid: &str) -> bool {
-    matches!(oid.len(), 40 | 64) && oid.bytes().all(|byte| byte.is_ascii_hexdigit())
 }
 
 fn valid_base(base: &PublishedBase) -> bool {

@@ -1,6 +1,6 @@
 use std::{
     fs::{self, File},
-    io::{Read, Take},
+    io::Read,
     path::{Component, Path, PathBuf},
     time::{Duration, Instant},
 };
@@ -275,16 +275,20 @@ pub(crate) fn directory_page(
 }
 
 pub fn read_image(project_path: impl AsRef<Path>, relative_path: &str) -> Result<String, String> {
+    use rustix::fs::{open, Mode, OFlags};
+
     let project = Project::open(project_path).map_err(|error| error.to_string())?;
     let path =
         resolve_project_path(&project, relative_path, false).map_err(|error| error.to_string())?;
-    let file = File::open(path).map_err(|error| error.to_string())?;
-    if !file
-        .metadata()
-        .map_err(|error| error.to_string())?
-        .is_file()
-    {
-        return Err("Image source is not a file".into());
+    const NOT_FILE: &str = "Image source is not a file";
+    if !fs::metadata(&path).map_err(|e| e.to_string())?.is_file() {
+        return Err(NOT_FILE.into());
+    }
+    // A FIFO can replace a regular file between stat and open.
+    let flags = OFlags::RDONLY | OFlags::CLOEXEC | OFlags::NONBLOCK;
+    let file = File::from(open(&path, flags, Mode::empty()).map_err(|e| e.to_string())?);
+    if !file.metadata().map_err(|e| e.to_string())?.is_file() {
+        return Err(NOT_FILE.into());
     }
     crate::images::data_url(file)
 }
@@ -349,7 +353,12 @@ fn bounded_bytes(
     let capacity = (metadata.len() as usize).min(limit) + 1;
     let mut bytes = Vec::with_capacity(capacity);
     let mut limited = file.take((limit + 1) as u64);
-    read_preview(&mut limited, path, &mut bytes)?;
+    limited
+        .read_to_end(&mut bytes)
+        .map_err(|source| FileBrowserError::ReadFile {
+            path: path.to_path_buf(),
+            source,
+        })?;
 
     Ok((bytes, metadata.len()))
 }
@@ -383,20 +392,6 @@ pub(crate) fn text_preview(
         size_bytes: size,
         truncated,
     })
-}
-
-fn read_preview<R: Read>(
-    reader: &mut Take<R>,
-    path: &Path,
-    bytes: &mut Vec<u8>,
-) -> Result<(), FileBrowserError> {
-    reader
-        .read_to_end(bytes)
-        .map(|_| ())
-        .map_err(|source| FileBrowserError::ReadFile {
-            path: path.to_path_buf(),
-            source,
-        })
 }
 
 fn resolve_project_path(
@@ -485,33 +480,13 @@ pub enum FileBrowserError {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::atomic::{AtomicU64, Ordering};
-
-    static NEXT_TEMP_DIR: AtomicU64 = AtomicU64::new(0);
-
-    struct TestDirectory(PathBuf);
+    use crate::test_support::TestDirectory;
 
     impl TestDirectory {
-        fn new(label: &str) -> Self {
-            let path = std::env::temp_dir().join(format!(
-                "caelum-files-test-{label}-{}-{}",
-                std::process::id(),
-                NEXT_TEMP_DIR.fetch_add(1, Ordering::Relaxed)
-            ));
-            fs::create_dir_all(&path).expect("create test directory");
-            Self(path)
-        }
-
         fn project(&self) -> PathBuf {
             let path = self.0.join("project");
             fs::create_dir_all(&path).expect("create project directory");
             path
-        }
-    }
-
-    impl Drop for TestDirectory {
-        fn drop(&mut self) {
-            let _ = fs::remove_dir_all(&self.0);
         }
     }
 
@@ -530,6 +505,16 @@ mod tests {
             std::os::unix::fs::symlink(directory.0.join("outside.png"), project.join("escape.png"))
                 .unwrap();
             assert!(read_image(&project, "escape.png").is_err());
+            use rustix::fs::{mkfifoat, Mode, CWD};
+            mkfifoat(CWD, project.join("pipe.png"), Mode::RUSR).unwrap();
+            let (tx, rx) = std::sync::mpsc::channel();
+            std::thread::spawn(move || tx.send(read_image(project, "pipe.png")).unwrap());
+            assert_eq!(
+                rx.recv_timeout(Duration::from_secs(5))
+                    .unwrap()
+                    .unwrap_err(),
+                "Image source is not a file"
+            );
         }
     }
 

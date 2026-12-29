@@ -500,7 +500,7 @@ nix develop -c cargo build --locked --release -p caelum-desktop
 # Headless interaction replay on a virtual clock.
 target/release/caelum-desktop \
   --evaluation-workload --script apps/desktop/preview/evaluation.json \
-  --fps 120 --frames 1200 --trace /path/to/output/headless.jsonl
+  --size 1280x1000 --fps 120 --frames 1200 --trace /path/to/output/headless.jsonl
 
 # Headless capture during the review step.
 target/release/caelum-desktop \

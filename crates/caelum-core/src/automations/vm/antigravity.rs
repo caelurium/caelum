@@ -2,16 +2,11 @@
 //! session-scoped permissions.
 
 use super::super::super::remote::native::{automation_diagnostic, AutomationSession};
+use super::super::providers::antigravity::{build_settings, missing_flags};
 use super::super::Policy;
-use super::install;
-use super::quote;
+use super::{install, quote, reject_symlinks, Turn};
 use serde_json::{json, Value};
-use std::time::Duration;
-
-pub(super) struct Turn {
-    pub message: String,
-    pub session_id: String,
-}
+use std::{path::Path, time::Duration};
 
 #[allow(clippy::too_many_arguments)]
 pub(super) fn execute(
@@ -119,24 +114,7 @@ fn check_cli(session: &AutomationSession, binary: &str) -> Result<(), String> {
     if output.code != 0 {
         return Err("Could not inspect the Antigravity CLI on the automation VM.".into());
     }
-    let help = format!(
-        "{}\n{}",
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr)
-    );
-    let missing = [
-        "--sandbox",
-        "--settings",
-        "--output-format",
-        "--print-timeout",
-        "--mode",
-        "--model",
-        "--effort",
-        "--disable-slash-commands",
-    ]
-    .into_iter()
-    .filter(|flag| !help.contains(flag))
-    .collect::<Vec<_>>();
+    let missing = missing_flags(&output.stdout, &output.stderr);
     if missing.is_empty() {
         Ok(())
     } else {
@@ -178,85 +156,8 @@ done
     }
 }
 
-fn reject_symlinks(session: &AutomationSession, root: &str) -> Result<(), String> {
-    let script = format!(
-        "set -eu\ncd -P {root}\ntest \"$PWD\" = {root}\ngit -c core.hooksPath=/dev/null ls-files --stage -z\n",
-        root = quote(root)
-    );
-    let output = session.exec(&script, Duration::from_secs(60), 8 * 1024 * 1024)?;
-    if output.code != 0 {
-        return Err("Could not inspect the automation checkout for symlinks.".into());
-    }
-    if let Some(entry) = output
-        .stdout
-        .split(|byte| *byte == 0)
-        .find(|entry| entry.starts_with(b"120000 "))
-    {
-        let path = entry
-            .splitn(2, |byte| *byte == b'\t')
-            .nth(1)
-            .map(|path| String::from_utf8_lossy(path).into_owned())
-            .unwrap_or_else(|| "unknown".to_owned());
-        return Err(format!(
-            "The automation checkout contains symlink `{path}`; refusing to follow it."
-        ));
-    }
-    Ok(())
-}
-
 pub(super) fn settings(root: &str, policy: Policy) -> Value {
-    let mut deny = vec![
-        "command(*)".to_owned(),
-        "mcp(*)".to_owned(),
-        "mcp_tool_use(*)".to_owned(),
-        "list_mcp_resources(*)".to_owned(),
-        "read_mcp_resource(*)".to_owned(),
-        "read_url(*)".to_owned(),
-        "read_url_content(*)".to_owned(),
-        "execute_url(*)".to_owned(),
-        "download_url(*)".to_owned(),
-        "web_search(*)".to_owned(),
-        "search_web(*)".to_owned(),
-        "google_search(*)".to_owned(),
-        "browser(*)".to_owned(),
-        "browser_subagent(*)".to_owned(),
-        "open_browser_url(*)".to_owned(),
-        "computer(*)".to_owned(),
-        "desktop(*)".to_owned(),
-        "focus_app(*)".to_owned(),
-        "unsandboxed(*)".to_owned(),
-        "ask_question(*)".to_owned(),
-    ];
-    let (agent_mode, tool_permission, allow) = match policy {
-        Policy::ReadOnly => {
-            deny.push("delete_file(*)".into());
-            deny.push("edit_file(*)".into());
-            deny.push("move_file(*)".into());
-            deny.push("write_file(*)".into());
-            ("plan", "always-proceed", Vec::new())
-        }
-        Policy::WorktreeWrite => (
-            "",
-            "proceed-in-sandbox",
-            vec![format!("edit_file({root})"), format!("write_file({root})")],
-        ),
-    };
-    for action in ["delete_file", "edit_file", "read_file", "write_file"] {
-        for path in [format!("{root}/.git"), format!("{root}/.git/*")] {
-            deny.push(format!("{action}({path})"));
-        }
-    }
-    json!({
-        "agentMode": agent_mode,
-        "toolPermission": tool_permission,
-        "enableTerminalSandbox": true,
-        "allowNonWorkspaceAccess": false,
-        "permissions": {
-            "allow": allow,
-            "ask": [],
-            "deny": deny,
-        },
-    })
+    build_settings(policy, Path::new(root), |_| {})
 }
 
 struct Parsed {
@@ -340,10 +241,40 @@ mod tests {
     }
 
     #[test]
+    fn guest_path_rules_cover_only_git_metadata() {
+        for policy in [Policy::ReadOnly, Policy::WorktreeWrite] {
+            let value = settings("/workspace/répo", policy);
+            let deny = value["permissions"]["deny"].as_array().unwrap();
+            let paths: Vec<_> = deny
+                .iter()
+                .map(|item| item.as_str().unwrap())
+                .filter(|rule| !rule.ends_with("(*)"))
+                .collect();
+            assert_eq!(
+                paths,
+                [
+                    "delete_file(/workspace/répo/.git)",
+                    "delete_file(/workspace/répo/.git/*)",
+                    "edit_file(/workspace/répo/.git)",
+                    "edit_file(/workspace/répo/.git/*)",
+                    "read_file(/workspace/répo/.git)",
+                    "read_file(/workspace/répo/.git/*)",
+                    "write_file(/workspace/répo/.git)",
+                    "write_file(/workspace/répo/.git/*)",
+                ]
+            );
+        }
+    }
+
+    #[test]
     fn worktree_write_denies_commands_and_network_tools() {
         let value = settings("/workspace/repo", Policy::WorktreeWrite);
         assert_eq!(value["enableTerminalSandbox"], true);
         assert_eq!(value["toolPermission"], "proceed-in-sandbox");
+        assert_eq!(
+            value["permissions"]["allow"],
+            json!(["edit_file(/workspace/repo)", "write_file(/workspace/repo)"])
+        );
         let deny = value
             .pointer("/permissions/deny")
             .unwrap()

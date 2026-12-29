@@ -106,17 +106,7 @@ fn workspace_monitor_only_opens_sessions_from_the_title() {
 fn wide_delivery_keeps_a_clean_branch_close_to_the_pull_request() {
     let mut rt = design_runtime("session-review-feedback", (1512., 950.));
     choose_palette(&mut rt, "Toggle delivery monitor");
-    rt.update(|s, _| {
-        let checkout = live_mut(s)
-            .app
-            .services
-            .checkouts
-            .get_mut("/projects/caelum")
-            .unwrap();
-        let git = checkout.git.as_mut().unwrap();
-        git.branch = Some("feat/session-navigation".into());
-        git.changes.clear();
-    });
+    rt.update(|s, _| crate::evaluation::delivery_git(s).changes.clear());
     advance(&mut rt, 0.3);
     let [branch, _, width, _] = element(&rt, "monitor-changes").rect;
     let [pr, _, _, _] = element(&rt, "monitor-pr").rect;
@@ -147,14 +137,7 @@ fn restored_monitor_uses_current_checkout_and_releases_performance_sampling() {
     assert!(!rt.state.performance.active());
     assert!(rt.find("monitor-pr").is_none());
     rt.update(|s, _| {
-        let l = live_mut(s);
-        let checkout = l
-            .app
-            .services
-            .checkouts
-            .get_mut("/projects/caelum")
-            .unwrap();
-        checkout.git.as_mut().unwrap().branch = Some("feat/session-navigation".into());
+        crate::evaluation::delivery_git(s);
     });
     advance(&mut rt, 0.3);
     assert!(rt.find("monitor-pr").is_some());

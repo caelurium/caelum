@@ -1,5 +1,21 @@
 use super::*;
 
+fn worktree(path: &str, name: &str, branch: &str, main: bool) -> caelum_protocol::GitWorktree {
+    caelum_protocol::GitWorktree {
+        path: path.into(),
+        project: ProjectInfo {
+            name: name.into(),
+            path: path.into(),
+        },
+        label: None,
+        branch: Some(branch.into()),
+        main,
+        locked: None,
+        prunable: None,
+        available: true,
+    }
+}
+
 #[test]
 fn directly_opened_managed_worktrees_join_the_primary_project_on_discovery() {
     let repo = crate::worktrees::TestRepository::new();
@@ -12,12 +28,12 @@ fn directly_opened_managed_worktrees_join_the_primary_project_on_discovery() {
     let primary = &listing.project.path;
     let path = &linked.project.path;
 
-    for (requester, restore) in [(path, false), (path, true), (primary, true)] {
+    for (requester, should_restore) in [(path, false), (path, true), (primary, true)] {
         let mut app = Workspace::default();
         app.projects.push(listing.project.clone());
         app.projects.push(linked.project.clone());
         let session = app.new_background_session(scope(Provider::OpenCode, path));
-        if restore {
+        if should_restore {
             // Older discovery could make the first checkout its own root
             // and assign other newly discovered worktrees to it.
             let mut snapshot = app.snapshot();
@@ -26,13 +42,7 @@ fn directly_opened_managed_worktrees_join_the_primary_project_on_discovery() {
                 .project_roots
                 .insert(sibling.project.path.clone(), path.clone());
             snapshot.managed_worktrees.insert(linked.path.clone());
-            app = Workspace::default();
-            app.enable_store("unused-worktree-grouping.json".into());
-            let load = app.commands().pop().unwrap().0;
-            app.apply(Event::Completed(
-                load,
-                Ok(Reply::Snapshot(Some(Box::new(snapshot)))),
-            ));
+            app = restore(snapshot);
         }
         app.refresh_checkout(requester);
         let request = app
@@ -132,13 +142,7 @@ fn managed_worktrees_exclude_external_checkouts_and_survive_storage_changes() {
     ));
     app.preferences.worktree_directory = "/new-location".into();
     let snapshot = serde_json::from_value(serde_json::to_value(app.snapshot()).unwrap()).unwrap();
-    let mut restored = Workspace::default();
-    restored.enable_store("unused-managed-worktrees.json".into());
-    let load = restored.commands().pop().unwrap().0;
-    restored.apply(Event::Completed(
-        load,
-        Ok(Reply::Snapshot(Some(Box::new(snapshot)))),
-    ));
+    let mut restored = restore(snapshot);
     refresh(&mut restored, "/new-location/repo");
     assert_eq!(
         restored
@@ -285,13 +289,7 @@ fn switching_worktrees_restores_each_checkout_session_without_redirecting_main()
         .insert("/main".into(), false);
     let snapshot: Snapshot =
         serde_json::from_value(serde_json::to_value(app.snapshot()).unwrap()).unwrap();
-    let mut restored = Workspace::default();
-    restored.enable_store("unused-checkout-restore.json".into());
-    let load = restored.commands().pop().unwrap().0;
-    restored.apply(Event::Completed(
-        load,
-        Ok(Reply::Snapshot(Some(Box::new(snapshot)))),
-    ));
+    let mut restored = restore(snapshot);
     assert!(restored.select_checkout("/main"));
     assert_eq!(restored.selected, Some(main));
     assert_eq!(restored.sessions[main].draft, "Main draft café");
@@ -427,21 +425,9 @@ fn removing_the_active_linked_checkout_returns_to_the_surviving_project() {
     let (id, _) = app.commands().pop().unwrap();
     app.apply(Event::Completed(
         id,
-        Ok(Reply::Task(TaskReply::Worktree(
-            caelum_protocol::GitWorktree {
-                path: "/linked".into(),
-                project: ProjectInfo {
-                    name: "Linked".into(),
-                    path: "/linked".into(),
-                },
-                label: None,
-                branch: Some("feature".into()),
-                main: false,
-                locked: None,
-                prunable: None,
-                available: true,
-            },
-        ))),
+        Ok(Reply::Task(TaskReply::Worktree(worktree(
+            "/linked", "Linked", "feature", false,
+        )))),
     ));
     assert!(app.sessions[index].archived());
     assert_eq!(app.active_project.as_deref(), Some("/main"));
@@ -478,21 +464,9 @@ fn removing_a_worktree_selects_existing_context_instead_of_creating_a_draft() {
     let request = app.commands().pop().unwrap().0;
     app.apply(Event::Completed(
         request,
-        Ok(Reply::Task(TaskReply::Worktree(
-            caelum_protocol::GitWorktree {
-                path: "/linked".into(),
-                project: ProjectInfo {
-                    name: "Linked".into(),
-                    path: "/linked".into(),
-                },
-                label: None,
-                branch: Some("feature".into()),
-                main: false,
-                locked: None,
-                prunable: None,
-                available: true,
-            },
-        ))),
+        Ok(Reply::Task(TaskReply::Worktree(worktree(
+            "/linked", "Linked", "feature", false,
+        )))),
     ));
 
     assert!(app.sessions[linked].archived());
@@ -676,21 +650,9 @@ fn multiple_worktrees_can_be_removed_concurrently_without_duplicating_the_same_t
     for (id, path) in removals {
         app.apply(Event::Completed(
             id,
-            Ok(Reply::Task(TaskReply::Worktree(
-                caelum_protocol::GitWorktree {
-                    path: path.clone(),
-                    project: ProjectInfo {
-                        name: path.clone(),
-                        path,
-                    },
-                    label: None,
-                    branch: Some("feature".into()),
-                    main: false,
-                    locked: None,
-                    prunable: None,
-                    available: true,
-                },
-            ))),
+            Ok(Reply::Task(TaskReply::Worktree(worktree(
+                &path, &path, "feature", false,
+            )))),
         ));
     }
     assert!(!app.projects.iter().any(|p| p.path == "/linked-a"));
@@ -717,19 +679,7 @@ fn created_worktree_retargets_draft_even_with_cached_listing() {
         branches: vec!["main".into()],
         default_base: "main".into(),
         suggested_branch: Some("work/session-1".into()),
-        worktrees: vec![caelum_protocol::GitWorktree {
-            path: "/main".into(),
-            project: ProjectInfo {
-                name: "main".into(),
-                path: "/main".into(),
-            },
-            label: None,
-            branch: Some("main".into()),
-            main: true,
-            locked: None,
-            prunable: None,
-            available: true,
-        }],
+        worktrees: vec![worktree("/main", "main", "main", true)],
     });
     let draft = app.new_thread(scope(Provider::OpenCode, "/main"), None);
 
@@ -746,21 +696,12 @@ fn created_worktree_retargets_draft_even_with_cached_listing() {
         .unwrap();
     app.apply(Event::Completed(
         req,
-        Ok(Reply::Task(TaskReply::Worktree(
-            caelum_protocol::GitWorktree {
-                path: "/worktrees/work-session-1".into(),
-                project: ProjectInfo {
-                    name: "work-session-1".into(),
-                    path: "/worktrees/work-session-1".into(),
-                },
-                label: None,
-                branch: Some("work/session-1".into()),
-                main: false,
-                locked: None,
-                prunable: None,
-                available: true,
-            },
-        ))),
+        Ok(Reply::Task(TaskReply::Worktree(worktree(
+            "/worktrees/work-session-1",
+            "work-session-1",
+            "work/session-1",
+            false,
+        )))),
     ));
     assert_eq!(
         app.sessions[draft].scope.project,

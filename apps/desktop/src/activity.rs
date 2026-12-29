@@ -18,6 +18,12 @@ pub(crate) mod group;
 use detail::Part;
 pub(crate) use detail::{fetch_markdown, fetch_url};
 
+fn toggle<T: Eq + std::hash::Hash>(set: &mut std::collections::HashSet<T>, key: T) {
+    if !set.remove(&key) {
+        set.insert(key);
+    }
+}
+
 pub fn session_activity(
     s: &Workspace,
     index: usize,
@@ -149,12 +155,18 @@ pub fn tool(
     {
         return view;
     }
-    let presentation = Tool::from_entry(entry, now());
     let row_id = live(s).app.sessions[index].transcript_id(entry);
     let id = row_id.to_string();
-    let expanded = live(s).expanded.contains(&(index, id.clone()));
+    let key = (index, id.clone());
+    let expanded = live(s).expanded.contains(&key);
+    let collapsed = live(s).collapsed_patches.contains(&key);
+    let (presentation, changes) = if collapsed {
+        Tool::from_entry_with_changes(entry, now())
+    } else {
+        (Tool::from_entry(entry, now()), Default::default())
+    };
     let patch = !presentation.patch.is_empty();
-    let preview = patch && !live(s).collapsed_patches.contains(&(index, id.clone()));
+    let preview = patch && !collapsed;
     let open = if patch { preview } else { expanded };
     let running = presentation.outcome == Outcome::Running;
     let narrative = entry.kind() == EntryKind::Reasoning || entry.name == "plan";
@@ -173,7 +185,7 @@ pub fn tool(
     let summary = if patch {
         let count = live(s)
             .patches
-            .get(&(index, id.clone()))
+            .get(&key)
             .map_or(presentation.paths.len().max(1), |p| p.diff.files().len());
         // Only the file count needs a path tooltip, not the gap before the timing.
         row().child(
@@ -250,9 +262,7 @@ pub fn tool(
                 } else {
                     &mut live_mut(s).expanded
                 };
-                if !set.remove(&(index, id.clone())) {
-                    set.insert((index, id.clone()));
-                }
+                toggle(set, (index, id.clone()));
             },
         )
     } else {
@@ -284,10 +294,7 @@ pub fn tool(
             )
             .on_press(move |s: &mut Workspace, tx: &mut rune::Tx| {
                 tx.keep_on_screen(format!("tool-{index}-{details_key}"));
-                let set = &mut live_mut(s).expanded;
-                if !set.remove(&(index, details_key.clone())) {
-                    set.insert((index, details_key.clone()));
-                }
+                toggle(&mut live_mut(s).expanded, (index, details_key.clone()));
             })
             .build(k)
             .key(format!("tool-details-{index}-{row_id}")),
@@ -329,7 +336,7 @@ pub fn tool(
         );
     }
     if !presentation.patch.is_empty() {
-        let owner = (index, row_id.to_string());
+        let owner = key;
         if preview && live(s).patches.contains_key(&owner) {
             let edit = owner.clone();
             let keyboard = owner.clone();
@@ -431,10 +438,7 @@ pub fn tool(
                         .variant(ButtonVariant::GhostMuted)
                         .on_press_tx(move |s: &mut Workspace, tx| {
                             tx.keep_on_screen(&anchor);
-                            let set = &mut live_mut(s).expanded;
-                            if !set.remove(&(index, full_key.clone())) {
-                                set.insert((index, full_key.clone()));
-                            }
+                            toggle(&mut live_mut(s).expanded, (index, full_key.clone()));
                         })
                         .build(k)
                         .key(format!("expand-patch-{index}-{row_id}")),
@@ -454,16 +458,8 @@ pub fn tool(
                         .join(", ")
                 },
             );
-            let added = presentation
-                .patch
-                .lines()
-                .filter(|l| l.starts_with('+') && !l.starts_with("+++"))
-                .count();
-            let removed = presentation
-                .patch
-                .lines()
-                .filter(|l| l.starts_with('-') && !l.starts_with("---"))
-                .count();
+            let added = changes.additions;
+            let removed = changes.deletions;
             content = content.child(
                 row()
                     .gap(8.0)
@@ -637,10 +633,7 @@ fn tool_output(s: &Workspace, k: &Kit, index: usize, entry: &Entry, tool: &Tool,
                 .variant(ButtonVariant::GhostMuted)
                 .on_press_tx(move |s: &mut Workspace, tx| {
                     tx.keep_on_screen(&anchor);
-                    let set = &mut live_mut(s).expanded;
-                    if !set.remove(&(index, full_id.clone())) {
-                        set.insert((index, full_id.clone()));
-                    }
+                    toggle(&mut live_mut(s).expanded, (index, full_id.clone()));
                 })
                 .build(k)
                 .h(24.0)
@@ -712,10 +705,7 @@ pub fn compaction(
             .expanded(expanded)
             .on_press(move |s: &mut Workspace, tx: &mut rune::Tx| {
                 tx.keep_on_screen(format!("compaction-{index}-{id}"));
-                let set = &mut live_mut(s).expanded;
-                if !set.remove(&(index, id.clone())) {
-                    set.insert((index, id.clone()));
-                }
+                toggle(&mut live_mut(s).expanded, (index, id.clone()));
             })
     } else {
         label.px(8.0).py(6.0).role("status").label(title)

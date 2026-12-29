@@ -2,6 +2,7 @@ use super::*;
 use crate::application::{
     Command as AppCommand, Event, Provider, ProviderRuntime, Reply, Runtime, Scope, SessionKey,
 };
+use crate::test_support::git;
 
 struct Service {
     provider: OpenCodeProvider,
@@ -590,20 +591,6 @@ fn relocation_from_discovery_verifies_the_id_and_directory_without_accessing_the
             _ => assert!(reply.is_err()),
         }
     }
-}
-
-fn git(path: &Path, args: &[&str]) {
-    let output = Command::new("git")
-        .arg("-C")
-        .arg(path)
-        .args(args)
-        .output()
-        .unwrap();
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
 }
 
 fn repository(path: &Path) {

@@ -34,9 +34,11 @@ impl Access {
                         .map_err(|e| e.to_string()),
                 );
             }
-            // The admitted runner's OpenCode adapter checks the session and
-            // shell owner through its forwarded API.
+            // These belong to the runner's authenticated OpenCode API.
             Command::Task(Task::Shell { .. }) => return None,
+            Command::Task(Task::Image { source, .. }) if source.starts_with("opencode-media:") => {
+                return None;
+            }
             Command::Task(t) => t,
             _ => return None,
         };
@@ -45,7 +47,7 @@ impl Access {
                 let root = crate::remote::boat::checkout_quote(&self.root);
                 let script = format!(
                     "cd -P {root} && test \"$PWD\" = {root} && {}",
-                    crate::templates::REMOTE_READ
+                    crate::templates::remote_read()
                 );
                 self.io
                     .block_on(self.run(&script, crate::templates::REMOTE_LIMIT, &[0]))

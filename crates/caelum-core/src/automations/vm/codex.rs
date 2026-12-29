@@ -1,16 +1,9 @@
 //! Headless Codex execution with Codex's OS sandbox and no approvals.
-use super::quote;
-
 use super::super::super::remote::native::{automation_diagnostic, AutomationSession};
 use super::super::Policy;
-use super::install;
+use super::{install, quote, reject_symlinks, Turn};
 use serde_json::Value;
 use std::time::Duration;
-
-pub(super) struct Turn {
-    pub message: String,
-    pub session_id: String,
-}
 
 #[allow(clippy::too_many_arguments)]
 pub(super) fn execute(
@@ -84,32 +77,6 @@ fn check_bwrap(session: &AutomationSession, prefix: &str) -> Result<(), String> 
                 .into(),
         )
     }
-}
-
-fn reject_symlinks(session: &AutomationSession, root: &str) -> Result<(), String> {
-    let script = format!(
-        "set -eu\ncd -P {root}\ntest \"$PWD\" = {root}\ngit -c core.hooksPath=/dev/null ls-files --stage -z\n",
-        root = quote(root)
-    );
-    let output = session.exec(&script, Duration::from_secs(60), 8 * 1024 * 1024)?;
-    if output.code != 0 {
-        return Err("Could not inspect the automation checkout for symlinks.".into());
-    }
-    if let Some(entry) = output
-        .stdout
-        .split(|byte| *byte == 0)
-        .find(|entry| entry.starts_with(b"120000 "))
-    {
-        let path = entry
-            .splitn(2, |byte| *byte == b'\t')
-            .nth(1)
-            .map(|path| String::from_utf8_lossy(path).into_owned())
-            .unwrap_or_else(|| "unknown".to_owned());
-        return Err(format!(
-            "The automation checkout contains symlink `{path}`; refusing to follow it."
-        ));
-    }
-    Ok(())
 }
 
 fn command_script(

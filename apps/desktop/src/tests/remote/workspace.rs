@@ -258,10 +258,6 @@ fn a_vm_launch_from_home_is_an_explicit_handoff_of_the_chosen_worktree() {
         Some(Screen::VmSetup),
         "Home VM is an explicit handoff, not a silent new thread"
     );
-    if live(&rt.state).app.vm_handoff().is_none() {
-        click(&mut rt, "vm-home-draft");
-        advance(&mut rt, 0.2);
-    }
     let l = live(&rt.state);
     let handoff = l.app.vm_handoff().expect("Home draft handoff");
     assert_eq!(handoff.project, tree);

@@ -45,9 +45,6 @@ jobs:
         id: filter
         if: github.event_name == 'pull_request'
         run: python3 scripts/dev/ci_scope.py
-      - name: Use full verification for packages
-        if: github.event_name != 'pull_request'
-        run: echo "PR filtering disabled"
 
   rust-structure:
     name: rust-structure
@@ -106,7 +103,7 @@ jobs:
           # PRs can restore the old combined caches until main seeds the split.
           cache-directories: &exclude-git ${{ (steps.cargo-git.outputs.cache-matched-key || github.ref == 'refs/heads/main') && '!~/.cargo/git' || '' }}
           save-if: ${{ github.ref == 'refs/heads/main' }}
-      - run: cargo clippy --locked --timings -p caelum-core -p caelum-protocol -p caelum-cli --all-targets -- -D warnings
+      - run: cargo clippy --locked --timings --workspace --exclude caelum-desktop --all-targets -- -D warnings
       - name: Upload Cargo build timings
         uses: actions/upload-artifact@v7
         if: ${{ !cancelled() }}
@@ -152,11 +149,11 @@ jobs:
         # Recovery can check out an older tag without the CI profile.
         if: hashFiles('.cargo/ci.toml') != ''
         run: cat .cargo/ci.toml >> .cargo/config.toml
-      - name: Install Spock for trace validation tests
-        run: |
-          bash scripts/dev/install_spock.sh "${{ runner.temp }}/spock-bin"
-          echo "${{ runner.temp }}/spock-bin" >> "$GITHUB_PATH"
+      - name: install-spock-for-traces
+        run: bash scripts/dev/install_spock.sh "${{ runner.temp }}/spock-bin"
       - name: test-rust-and-prepare-ssh
+        env:
+          SPOCK_BIN: ${{ runner.temp }}/spock-bin/spock
         run: |
           # Only the loopback fixture needs AsyncSSH. Join both before starting it.
           (
@@ -165,7 +162,7 @@ jobs:
           ) &
           installer=$!
           status=0
-          cargo test --locked --timings -p caelum-core -p caelum-protocol -p caelum-cli -- --test-threads=4 || status=$?
+          cargo test --locked --timings --workspace --exclude caelum-desktop -- --test-threads=4 || status=$?
           wait "$installer"
           exit "$status"
       - name: Exercise the native workspace and fake Codex over OpenSSH

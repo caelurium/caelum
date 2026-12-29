@@ -80,8 +80,7 @@ impl Workspace {
             s.title = key.id.clone();
             s.remote_id = Some(key.id);
             s.invalidate_history();
-            self.sessions.push(s);
-            self.sessions.len() - 1
+            self.push_session(s)
         };
         let s = &mut self.sessions[index];
         s.cancel_history_read();

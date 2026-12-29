@@ -51,10 +51,6 @@ pub(crate) fn poll(live: &mut Live, now: u64, tx: &mut Tx) -> bool {
     changed
 }
 
-pub(crate) fn refresh(app: &mut Application, project: &str) {
-    app.refresh_worktree_lifecycle(project);
-}
-
 pub(crate) fn capture(s: &mut Workspace, project: &str) -> bool {
     let l = live_mut(s);
     let Some(snapshot) = l.app.worktree_lifecycle(project) else {

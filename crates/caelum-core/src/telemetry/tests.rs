@@ -417,6 +417,42 @@ fn tracking_records_codex_antigravity_and_boat_native_turns() {
 }
 
 #[test]
+fn usage_setup_recovers_from_a_transient_lock() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("usage.sqlite3");
+    let previous = Connection::open(&path).unwrap();
+    previous.execute_batch("BEGIN EXCLUSIVE").unwrap();
+    let mut attempts = 0;
+    let db = open_with_retry(|| {
+        attempts += 1;
+        if attempts == 2 {
+            previous.execute_batch("ROLLBACK")?;
+        }
+        let db = Connection::open(&path)?;
+        db.busy_timeout(Duration::ZERO)?;
+        Ok(db)
+    })
+    .unwrap();
+    assert_eq!(attempts, 2);
+    db.prepare("SELECT steps, outcome FROM turns").unwrap();
+}
+
+#[test]
+fn usage_setup_surfaces_a_damaged_database_without_retrying() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("usage.sqlite3");
+    std::fs::write(&path, [b'?'; 4096]).unwrap();
+    let mut attempts = 0;
+    let error = open_with_retry(|| {
+        attempts += 1;
+        Connection::open(&path)
+    })
+    .unwrap_err();
+    assert_eq!(error.sqlite_error_code(), Some(ErrorCode::NotADatabase));
+    assert_eq!(attempts, 1);
+}
+
+#[test]
 fn local_steps_survive_reopen_and_legacy_turns_keep_their_baseline() {
     let scope = Scope {
         provider: Provider::OpenCode,

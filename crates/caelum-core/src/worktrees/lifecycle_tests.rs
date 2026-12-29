@@ -324,6 +324,58 @@ fn prefers_the_pull_request_for_the_exact_worktree_head() {
 }
 
 #[test]
+fn local_merge_does_not_inherit_an_older_closed_pull_request() {
+    let mut test = Repository::new();
+    let branch = "feature/reused";
+    let closed = pull_request(42, "CLOSED", branch, &revision(&test.repo), false);
+    test.install_github(&json!([closed]), &[(42, closed)]);
+    let entry = test.client.create(&test.repo, branch, "main", "").unwrap();
+    commit(Path::new(&entry.path), "new feature");
+    checked(
+        &test.repo,
+        &[
+            "-c",
+            "user.name=Test",
+            "-c",
+            "user.email=test@example.com",
+            "-c",
+            "commit.gpgsign=false",
+            "merge",
+            "--no-ff",
+            "-m",
+            "merge feature",
+            branch,
+        ],
+    )
+    .unwrap();
+    checked(
+        &test.repo,
+        &["update-ref", "refs/remotes/origin/main", "HEAD"],
+    )
+    .unwrap();
+
+    let project = test.repo.to_str().unwrap();
+    let managed = BTreeSet::from([entry.path.clone()]);
+    let snapshot = test
+        .client
+        .inspect_lifecycle(project, &managed, 30, &BTreeMap::new())
+        .unwrap();
+    assert!(snapshot.worktrees[0].eligible());
+    assert_eq!(snapshot.worktrees[0].pr_number, None);
+    let report = test
+        .client
+        .prune_merged(
+            project,
+            &managed,
+            &snapshot.worktrees,
+            false,
+            Arc::new(|_| false),
+        )
+        .unwrap();
+    assert_eq!(report.removed, [entry.path]);
+}
+
+#[test]
 fn prune_merged_rechecks_head_branch_pr_cleanliness_lock_and_busy_state() {
     let mut test = Repository::new();
     fs::write(test.repo.join(".gitignore"), "ignored.txt\n").unwrap();
@@ -335,6 +387,7 @@ fn prune_merged_rechecks_head_branch_pr_cleanliness_lock_and_busy_state() {
         "merged/untracked",
         "merged/ignored",
         "merged/running",
+        "merged/late-edit",
         "merged/closed",
         "merged/fork",
         "merged/locked",
@@ -420,15 +473,24 @@ fn prune_merged_rechecks_head_branch_pr_cleanliness_lock_and_busy_state() {
     }
 
     let running = target("merged/running").path.clone();
-    let busy: Arc<dyn Fn(&str) -> bool + Send + Sync> = Arc::new(move |path| path == running);
+    let late = target("merged/late-edit").path.clone();
+    let edited = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let during_probe = edited.clone();
+    let editing = late.clone();
     let report = test
         .client
-        .prune_merged(
+        .prune_merged_guarded(
             test.repo.to_str().unwrap(),
             &managed,
             &snapshot.worktrees,
             true,
-            busy,
+            move |path| {
+                if path == editing {
+                    during_probe.store(true, std::sync::atomic::Ordering::Relaxed);
+                }
+                path == running
+            },
+            move |path| path == late && edited.load(std::sync::atomic::Ordering::Relaxed),
         )
         .unwrap();
     assert!(report.automatic);
@@ -455,6 +517,7 @@ fn prune_merged_rechecks_head_branch_pr_cleanliness_lock_and_busy_state() {
     assert!(reason("merged/untracked").contains("changes"));
     assert!(reason("merged/ignored").contains("ignored"));
     assert!(reason("merged/running").contains("running"));
+    assert!(reason("merged/late-edit").contains("active"));
     assert!(reason("merged/closed").contains("freshly merged"));
     assert!(reason("merged/fork").contains("freshly merged"));
     assert!(reason("merged/locked").contains("locked"));

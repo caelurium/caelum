@@ -13,6 +13,7 @@ use std::{
 };
 
 mod git;
+pub(in crate::automations) use git::checkout_is_clean;
 pub(in crate::automations) mod ownership;
 #[cfg(test)]
 pub(super) use git::fetch_pull_request_for_test;
@@ -21,6 +22,14 @@ use git::{
 };
 
 const MAX_RUN_ID_BYTES: usize = 48;
+const CHECKOUT_STATUS: &[&str] = &[
+    "status",
+    "--porcelain=v2",
+    "-z",
+    "--untracked-files=all",
+    "--ignored=matching",
+    "--no-renames",
+];
 
 pub(super) struct Prepared {
     pub(super) cwd: PathBuf,
@@ -28,7 +37,6 @@ pub(super) struct Prepared {
     pub(super) tmp: PathBuf,
     pub(super) root: PathBuf,
     git_file: Vec<u8>,
-    dirs: RunDirs,
 }
 
 pub(super) fn prepare(
@@ -71,15 +79,9 @@ pub(super) fn prepare(
     }
 
     let worktrees = list_worktrees(&repository)?;
+    let filters = discover_filters(&repository)?;
     let mut dirs = allocate(run_id, &worktrees, roots)?;
-    let filters = match discover_filters(&repository) {
-        Ok(filters) => filters,
-        Err(error) => {
-            abort(&dirs, &[]);
-            return Err(error);
-        }
-    };
-    dirs.filters.clone_from(&filters);
+    dirs.filters = filters;
     let args = vec![
         OsString::from("worktree"),
         OsString::from("add"),
@@ -88,12 +90,9 @@ pub(super) fn prepare(
         dirs.checkout.as_os_str().to_owned(),
         OsString::from(&base_oid),
     ];
-    if let Err(error) = git_owned(&dirs, &repository, &args, &filters) {
-        abort(&dirs, &filters);
-        return Err(error);
-    }
-
     let verified = (|| {
+        let added = git_owned(&dirs, &repository, &args, &dirs.filters)?;
+        require_success(&added, "add the managed checkout")?;
         let head = git_text_at(
             &dirs,
             &dirs.checkout,
@@ -107,64 +106,33 @@ pub(super) fn prepare(
         if top != dirs.checkout {
             return Err("Managed checkout resolved to an unexpected directory.".into());
         }
-        let status = git_at(
-            &dirs,
-            &dirs.checkout,
-            &[
-                "status",
-                "--porcelain=v2",
-                "-z",
-                "--untracked-files=all",
-                "--ignored=matching",
-                "--no-renames",
-            ],
-            &filters,
-        )?;
+        let status = git_at(&dirs, &dirs.checkout, CHECKOUT_STATUS, &dirs.filters)?;
         if !status.status.success() || !status.stdout.is_empty() {
             return Err("Managed checkout was not clean after creation.".into());
         }
-        Ok(())
-    })();
-    if let Err(error) = verified {
-        abort(&dirs, &filters);
-        return Err(error);
-    }
-    if let Err(error) = reject_tracked_symlinks(&dirs, &dirs.checkout, &filters) {
-        abort(&dirs, &filters);
-        return Err(error);
-    }
-
-    let cwd = if prefix.as_os_str().is_empty() {
-        dirs.checkout.clone()
-    } else {
-        dirs.checkout.join(&prefix)
-    };
-    let cwd = cwd
-        .canonicalize()
-        .map_err(|error| format!("Could not resolve the managed project directory: {error}"))?;
-    if !cwd.starts_with(&dirs.checkout) || !cwd.is_dir() {
-        abort(&dirs, &filters);
-        return Err("Managed project directory escaped its checkout.".into());
-    }
-    let git_file = match read_git_pointer(&dirs.checkout) {
-        Ok(git_file) => git_file,
-        Err(error) => {
-            abort(&dirs, &filters);
-            return Err(error);
+        reject_tracked_symlinks(&dirs, &dirs.checkout, &dirs.filters)?;
+        let cwd = dirs
+            .checkout
+            .join(&prefix)
+            .canonicalize()
+            .map_err(|error| format!("Could not resolve the managed project directory: {error}"))?;
+        if !cwd.starts_with(&dirs.checkout) || !cwd.is_dir() {
+            return Err("Managed project directory escaped its checkout.".into());
         }
-    };
-
-    if let Err(error) = ownership::register(&dirs.checkout) {
-        abort(&dirs, &filters);
-        return Err(error);
-    }
+        let git_file = read_git_pointer(&dirs.checkout)?;
+        ownership::register(&dirs.checkout)?;
+        Ok((cwd, git_file))
+    })();
+    let (cwd, git_file) = verified.map_err(|error: String| match abort(&repository, &dirs) {
+        Ok(()) => error,
+        Err(cleanup) => format!("{error} {cleanup}"),
+    })?;
     Ok(Prepared {
         cwd,
-        home: dirs.home.clone(),
-        tmp: dirs.tmp.clone(),
-        root: dirs.checkout.clone(),
+        home: dirs.home,
+        tmp: dirs.tmp,
+        root: dirs.checkout,
         git_file,
-        dirs,
     })
 }
 
@@ -187,26 +155,7 @@ fn read_git_pointer(checkout: &Path) -> Result<Vec<u8>, String> {
 }
 
 pub(super) fn verify_unchanged(prepared: &Prepared) -> Result<(), String> {
-    let status = git_at(
-        &prepared.dirs,
-        &prepared.root,
-        &[
-            "status",
-            "--porcelain=v2",
-            "-z",
-            "--untracked-files=all",
-            "--ignored=matching",
-            "--no-renames",
-        ],
-        &prepared.dirs.filters,
-    )?;
-    if !status.status.success() {
-        return Err(format!(
-            "Could not verify the read-only checkout: {}",
-            stderr(&status)
-        ));
-    }
-    if status.stdout.is_empty() {
+    if checkout_is_clean(&prepared.root)? {
         Ok(())
     } else {
         Err("Read-only Codex run modified its managed checkout.".into())
@@ -466,7 +415,6 @@ fn secure_directory(path: &Path) -> Result<(), String> {
 }
 
 struct RunDirs {
-    root: PathBuf,
     run_dir: PathBuf,
     checkout: PathBuf,
     hooks: PathBuf,
@@ -483,7 +431,6 @@ impl RunDirs {
         let run_dir = root.join(name);
         create_private_directory(&run_dir)?;
         let dirs = Self {
-            root: root.to_path_buf(),
             checkout: run_dir.join("checkout"),
             hooks: run_dir.join("hooks"),
             home: run_dir.join("home"),
@@ -531,7 +478,7 @@ fn slug(run_id: &str) -> String {
     }
 }
 
-fn abort(dirs: &RunDirs, filters: &[String]) {
+fn abort(repository: &Path, dirs: &RunDirs) -> Result<(), String> {
     let args = vec![
         OsString::from("worktree"),
         OsString::from("remove"),
@@ -539,8 +486,11 @@ fn abort(dirs: &RunDirs, filters: &[String]) {
         OsString::from("--"),
         dirs.checkout.as_os_str().to_owned(),
     ];
-    let _ = git_owned(dirs, &dirs.root, &args, filters);
-    let _ = fs::remove_dir_all(&dirs.run_dir);
+    let removal = git_owned(dirs, repository, &args, &dirs.filters)
+        .and_then(|output| require_success(&output, "remove the managed checkout"));
+    let cleanup = fs::remove_dir_all(&dirs.run_dir)
+        .map_err(|error| format!("Could not remove the managed run directory: {error}"));
+    removal.and(cleanup)
 }
 
 fn canonical_directory(path: &Path, label: &str) -> Result<PathBuf, String> {

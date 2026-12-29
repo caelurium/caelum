@@ -6,6 +6,57 @@ use std::{hint::black_box, time::Instant};
 mod frames;
 
 #[test]
+fn switched_parent_restores_and_repaints_the_current_child_row() {
+    use caelum_core::application::{Entry, EntryKind, FeedSession};
+    let mut state = Workspace::live(None);
+    let l = state.live.as_mut().unwrap();
+    l.fixture = true;
+    l.panels.screen = crate::panels::Screen::Conversation;
+    let parent = l.app.new_session(Scope {
+        project: "/project".into(),
+        provider: Provider::Codex,
+    });
+    l.app.sessions[parent].remote_id = Some("old".into());
+    assert!(l.app.switch_provider(parent, Provider::OpenCode));
+    let scope = l.app.sessions[parent].scope.clone();
+    let child = l.app.new_background_session(scope);
+    l.app.sessions[child].remote_id = Some("ses_child".into());
+    l.app.sessions[child].last_activity = Some(1);
+    l.sync_editors();
+    let mut task = Entry::new("task".into(), EntryKind::Tool, String::new(), true);
+    task.name = "subagent".into();
+    task.metadata = json!({"sessionID":"ses_child"});
+    l.app.sessions[parent].conversation.entries.push(task);
+    let row = (parent, "previous-1-task".to_owned());
+    l.visible_entries.insert(row.clone());
+    l.park_reading(Bookmark {
+        prefix: "live",
+        owner: FeedSession::Local(parent),
+        entry: row.1.clone(),
+        inset: 12.,
+        settled: false,
+    });
+    let mut tx = Tx::default();
+    l.enter_transcript("live", parent, &mut tx);
+    assert!(l.settle_reading(&mut tx));
+
+    let delta = || {
+        Event::OpenCode(caelum_protocol::OpenCodeEvent {
+            project_path: "/project".into(),
+            event_type: "session.text.delta".into(),
+            data: json!({"sessionID":"ses_child","assistantMessageID":"answer","delta":" hi","_created":1000}),
+            id: None,
+            created: Some(1000),
+            location: None,
+        })
+    };
+    assert!(l.apply_events([delta()]));
+    assert!(!l.apply_events([delta()]));
+    l.expanded.insert(row);
+    assert!(l.apply_events([delta()]));
+}
+
+#[test]
 fn cleanup_deadline_survives_motion_and_a_sleep_past_the_due_date() {
     use std::time::{Duration, UNIX_EPOCH};
 
@@ -201,8 +252,5 @@ fn idle_polling_profile() {
             "{}",
             json!({"workload":label,"poll":stats(polls),"persistence":stats(persistence)})
         );
-
-        l.app = Application::default();
-        l.drafts.clear();
     }
 }

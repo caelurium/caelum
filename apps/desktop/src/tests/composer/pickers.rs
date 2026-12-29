@@ -285,14 +285,7 @@ fn home_tabs_and_effort_keep_native_selection_and_undo() {
     let editor = &live(&rt.state).home.editor;
     assert_eq!((editor.anchor, editor.focus), (2, 7));
     assert!(element(&rt, "home-draft").focused);
-    key(
-        &mut rt,
-        Key::Command('z'),
-        Mods {
-            cmd: true,
-            ..Default::default()
-        },
-    );
+    cmd_key(&mut rt, 'z');
     assert_eq!(live(&rt.state).home.editor.text, "");
 }
 
@@ -340,16 +333,20 @@ fn a_secondary_pane_can_change_provider_and_effort_without_selecting_the_primary
 
 #[test]
 fn a_new_worktree_opens_in_the_requesting_split_with_the_original_draft_parked() {
-    use caelum_core::application::{Command, Event, Reply, Task, TaskReply};
+    use caelum_core::application::{Event, Reply, TaskReply};
     for leave in [false, true] {
         let mut rt = live_runtime_size((1280., 900.));
-        rt.update(|s,_| {
+        rt.update(|s, _| {
             let l = live_mut(s);
             let project = l.app.sessions[1].scope.project.clone();
-            l.app.services.checkouts.entry(project.clone()).or_default().worktrees = Some(serde_json::from_value(serde_json::json!({
-                "project":{"name":"Project","path":project},"storageDirectory":"/worktrees","branches":["main","feature"],"defaultBase":"main","worktrees":[]
-            })).unwrap());
-            crate::split::open_session(s,1,crate::split::SplitOrientation::Vertical);
+            install_worktrees(
+                l,
+                &project,
+                &["main", "feature"],
+                None,
+                serde_json::json!([]),
+            );
+            crate::split::open_session(s, 1, crate::split::SplitOrientation::Vertical);
         });
         advance(&mut rt, 0.2);
         fill(&mut rt, "live-draft-1", "Parked with the old checkout");
@@ -357,19 +354,7 @@ fn a_new_worktree_opens_in_the_requesting_split_with_the_original_draft_parked()
         click(&mut rt, "checkout-new");
         fill(&mut rt, "worktree-branch", "work/example");
         key(&mut rt, Key::Enter, Mods::default());
-        let req = live_mut(&mut rt.state)
-            .app
-            .commands()
-            .into_iter()
-            .find_map(|(r, c)| match c {
-                Command::Task(Task::CreateWorktree { base, branch, .. })
-                    if base == "main" && branch == "work/example" =>
-                {
-                    Some(r)
-                }
-                _ => None,
-            })
-            .unwrap();
+        let req = create_worktree_request(live_mut(&mut rt.state), "work/example");
         rt.update(|s,_| {
             if leave {crate::split::focus_pane(s,crate::split::ActivePane::Primary);}
             live_mut(s).apply(Event::Completed(req,Ok(Reply::Task(TaskReply::Worktree(serde_json::from_value(serde_json::json!({
@@ -533,26 +518,13 @@ fn branch_popover_omits_prunable_unavailable_and_unopened_worktrees() {
             name: "Missing".into(),
             path: unavailable.into(),
         });
-        l.app
-            .services
-            .checkouts
-            .entry(project.clone())
-            .or_default()
-            .worktrees = Some(
-            serde_json::from_value(serde_json::json!({
-                "project": {"name": "Project", "path": project},
-                "storageDirectory": "/worktrees",
-                "branches": ["main", "feat/live"],
-                "defaultBase": "main",
-                "worktrees": [
-                    {"path": project, "project": {"name": "Project", "path": project}, "branch": "main", "main": true, "available": true},
-                    {"path": prunable, "project": {"name": "Prunable", "path": prunable}, "branch": "feat/prunable", "main": false, "prunable": "gitdir file points to non-existent location", "available": true},
-                    {"path": unavailable, "project": {"name": "Missing", "path": unavailable}, "branch": "feat/missing", "main": false, "available": false},
-                    {"path": external, "project": {"name": "External", "path": external}, "branch": "feat/external", "main": false, "available": true}
-                ]
-            }))
-            .unwrap(),
-        );
+        let rows = serde_json::json!([
+            {"path": project, "project": {"name": "Project", "path": project}, "branch": "main", "main": true, "available": true},
+            {"path": prunable, "project": {"name": "Prunable", "path": prunable}, "branch": "feat/prunable", "main": false, "prunable": "gitdir file points to non-existent location", "available": true},
+            {"path": unavailable, "project": {"name": "Missing", "path": unavailable}, "branch": "feat/missing", "main": false, "available": false},
+            {"path": external, "project": {"name": "External", "path": external}, "branch": "feat/external", "main": false, "available": true}
+        ]);
+        install_worktrees(l, &project, &["main", "feat/live"], None, rows);
     });
     advance(&mut rt, 0.2);
     click(&mut rt, "composer-target");
@@ -732,24 +704,10 @@ fn branch_popover_switches_branches_in_current_checkout_and_shows_errors() {
     let mut rt = live_runtime_size((1280., 900.));
     let project = live(&rt.state).app.sessions[0].scope.project.clone();
     rt.update(|s, _| {
-        let l = live_mut(s);
-        l.app
-            .services
-            .checkouts
-            .entry(project.clone())
-            .or_default()
-            .worktrees = Some(
-            serde_json::from_value(serde_json::json!({
-                "project": {"name": "Project", "path": project},
-                "storageDirectory": "/worktrees",
-                "branches": ["main", "feat/switch-me"],
-                "defaultBase": "main",
-                "worktrees": [
-                    {"path": project, "project": {"name": "Project", "path": project}, "branch": "main", "main": true, "available": true}
-                ]
-            }))
-            .unwrap(),
-        );
+        let rows = serde_json::json!([
+            {"path": project, "project": {"name": "Project", "path": project}, "branch": "main", "main": true, "available": true}
+        ]);
+        install_worktrees(live_mut(s), &project, &["main", "feat/switch-me"], None, rows);
     });
     advance(&mut rt, 0.2);
 

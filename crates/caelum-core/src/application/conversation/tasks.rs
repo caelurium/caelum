@@ -203,8 +203,10 @@ impl TaskRail {
             }
         }
     }
+}
 
-    pub(super) fn apply_entry(&mut self, entry: &Entry, at: Option<u64>) {
+impl Conversation {
+    pub(super) fn apply_task_entry(&mut self, entry: &Entry, at: Option<u64>) {
         if entry.kind() != EntryKind::Tool {
             return;
         }
@@ -233,23 +235,26 @@ impl TaskRail {
             for candidate in candidates {
                 let items = parse_plan_array(candidate);
                 if !items.is_empty() {
-                    self.replace_steps_at(items, at);
+                    self.apply_steps(items, at);
                     return;
                 }
             }
         }
-        let checklist = parse_checklist_text(&entry.output);
-        if !checklist.is_empty() {
-            self.replace_steps_at(checklist, at);
-        }
+        self.apply_steps(parse_checklist_text(&entry.output), at);
     }
-}
 
-impl Conversation {
     pub(super) fn apply_plan_value(&mut self, value: &Value, at: u64) {
-        let items = parse_plan_array(value);
+        self.apply_steps(parse_plan_array(value), Some(at));
+    }
+
+    fn apply_steps(
+        &mut self,
+        items: Vec<(Option<String>, String, TaskStepStatus)>,
+        at: Option<u64>,
+    ) {
         if !items.is_empty() {
-            self.tasks.replace_steps(items, at);
+            self.tasks.replace_steps_at(items, at);
+            self.task_revision += 1;
         }
     }
 }

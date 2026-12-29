@@ -33,6 +33,19 @@ fn details(head: &str, base: &str) -> GitHubPullRequestDetails {
     }))
     .unwrap()
 }
+#[test]
+fn oversized_pr_attachments_keep_the_label_and_a_parseable_snapshot() {
+    let mut pr = details("head", "base");
+    pr.body = "\"🦀".repeat(12_000);
+    let attachment = crate::application::Attachment::pull_request(&pr);
+    assert!(attachment.truncated);
+    assert_eq!(attachment.label(), "#42 Review");
+    assert!(attachment.content.len() <= 64 * 1024);
+    let snapshot: GitHubPullRequestDetails = serde_json::from_str(&attachment.content).unwrap();
+    assert!(!snapshot.body.is_empty() && pr.body.starts_with(&snapshot.body));
+    assert_eq!(snapshot.pull_request, pr.pull_request);
+}
+
 fn cached() -> Box<CachedReview> {
     Box::new(CachedReview {
         details: details("head", "base"),

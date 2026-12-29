@@ -147,6 +147,14 @@ fn open_variants(s: &mut Workspace, index: usize) {
 }
 
 fn set_effort(s: &mut Workspace, index: usize, value: &str) {
+    if matches!(
+        value.to_ascii_lowercase().as_str(),
+        "default" | "model default"
+    ) {
+        live_mut(s).app.set_effort(index, None);
+        return;
+    }
+
     let scope = live(s).app.sessions[index].scope.clone();
     let choices = live(s).app.choices.get(&scope);
     let model_id = live(s).app.sessions[index]
@@ -154,45 +162,23 @@ fn set_effort(s: &mut Workspace, index: usize, value: &str) {
         .model
         .clone()
         .or_else(|| choices.and_then(|choices| choices.default_model.clone()));
-    let reset = matches!(
-        value.to_ascii_lowercase().as_str(),
-        "default" | "model default"
-    );
-
-    let effort = if reset {
-        Some(None)
-    } else {
+    let model = choices.and_then(|choices| {
         choices
-            .and_then(|choices| {
-                choices
-                    .models
-                    .iter()
-                    .find(|model| Some(&model.id) == model_id.as_ref())
-            })
-            .and_then(|model| {
-                model
-                    .efforts
-                    .iter()
-                    .find(|effort| {
-                        effort.id.eq_ignore_ascii_case(value)
-                            || effort.name.eq_ignore_ascii_case(value)
-                    })
-                    .map(|effort| Some(effort.id.clone()))
-            })
-    };
-
-    if let Some(effort) = effort {
-        live_mut(s).app.set_effort(index, effort);
+            .models
+            .iter()
+            .find(|model| Some(&model.id) == model_id.as_ref())
+    });
+    if let Some(effort) = model.and_then(|model| {
+        model.efforts.iter().find(|effort| {
+            effort.id.eq_ignore_ascii_case(value) || effort.name.eq_ignore_ascii_case(value)
+        })
+    }) {
+        let id = effort.id.clone();
+        live_mut(s).app.set_effort(index, Some(id));
         return;
     }
 
-    let available = choices
-        .and_then(|choices| {
-            choices
-                .models
-                .iter()
-                .find(|model| Some(&model.id) == model_id.as_ref())
-        })
+    let available = model
         .map(|model| {
             model
                 .efforts

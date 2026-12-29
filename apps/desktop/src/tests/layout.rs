@@ -400,24 +400,9 @@ fn project_sidebar_keeps_groups_and_on_demand_search_reachable_at_compact_and_wi
         assert!(rt.find("session-search").is_none());
         click(&mut rt, "search-sessions");
         assert!(element(&rt, "session-search").focused);
-        fill(&mut rt, "session-search", "no result");
-        assert!(
-            rt.elements()
-                .iter()
-                .any(|e| e.text.as_deref() == Some("No matching sessions"))
-        );
-        key(&mut rt, Key::Escape, Mods::default());
-        advance(&mut rt, 0.2);
-        assert!(rt.find("live-session-0").is_some());
+        assert_escape_restores_session_zero(&mut rt);
         assert!(rt.find("session-search").is_none());
-        key(
-            &mut rt,
-            Key::Command('f'),
-            Mods {
-                cmd: true,
-                ..Default::default()
-            },
-        );
+        cmd_key(&mut rt, 'f');
         advance(&mut rt, 0.2);
         assert!(element(&rt, "session-search").focused);
         key(&mut rt, Key::Escape, Mods::default());
@@ -535,10 +520,8 @@ fn compact_live_inspector_and_modals_preserve_the_composer_and_focus() {
             &rt,
             if screen == "session-actions-0" {
                 "session-menu"
-            } else if screen == "Settings…" {
-                "settings-page"
             } else {
-                "workspace-dialog"
+                "settings-page"
             },
         );
         assert!(
@@ -557,9 +540,7 @@ fn compact_live_inspector_and_modals_preserve_the_composer_and_focus() {
                 "Keep this compact draft"
             );
             click(&mut rt, "live-draft-0");
-            if rt.state.live.as_ref().unwrap().panels.overlay().is_some() {
-                rt.paste("must not enter the background composer");
-            }
+            assert!(rt.state.live.as_ref().unwrap().panels.overlay().is_none());
         }
         assert_eq!(
             rt.state.live.as_ref().unwrap().drafts[0].text,

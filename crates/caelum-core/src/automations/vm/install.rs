@@ -250,12 +250,11 @@ printf '%s\n' "$bin"
     })
 }
 
-fn check_version(
+pub(super) fn read_version(
     session: &AutomationSession,
     binary: &str,
     label: &str,
-    minimum: &str,
-) -> Result<(), String> {
+) -> Result<Option<semver::Version>, String> {
     let output = session.exec(
         &format!("{} --version", quote(binary)),
         Duration::from_secs(30),
@@ -267,15 +266,16 @@ fn check_version(
         ));
     }
     let text = String::from_utf8_lossy(&output.stdout);
-    let version = text.split_whitespace().find_map(|token| {
-        let token = token.trim_start_matches('v');
-        token
-            .chars()
-            .next()
-            .is_some_and(|character| character.is_ascii_digit())
-            .then(|| semver::Version::parse(token).ok())
-            .flatten()
-    });
+    Ok(super::super::providers::parse_version(&text))
+}
+
+fn check_version(
+    session: &AutomationSession,
+    binary: &str,
+    label: &str,
+    minimum: &str,
+) -> Result<(), String> {
+    let version = read_version(session, binary, label)?;
     let minimum = pinned_version(minimum);
     match version {
         Some(version) if version >= minimum => Ok(()),

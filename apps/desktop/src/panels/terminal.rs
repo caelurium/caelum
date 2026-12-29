@@ -208,10 +208,8 @@ fn hide(s: &mut Workspace, tx: &mut Tx) {
     }
 }
 
-/// Explicit Terminal activation: show the pane, then focus the active shell for
-/// the displayed checkout or create its first one. This is the only path that
-/// may create a shell besides `+`. Showing another checkout or resizing the pane
-/// never creates a shell.
+/// Explicit Terminal activation focuses the checkout's active shell or creates its first.
+/// Switching checkouts or resizing the pane never creates a shell.
 pub(crate) fn open(s: &mut Workspace, tx: &mut Tx) {
     let l = live_mut(s);
     l.panels.terminal.repository = None;

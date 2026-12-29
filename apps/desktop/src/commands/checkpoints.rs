@@ -378,11 +378,15 @@ fn render_diff(patch: &str, k: &Kit) -> El {
         .fill(k.c.layer_01)
         .border(1.0, k.c.border_base)
         .clip_rounded(8.0);
+    let mut in_hunk = false;
     for line in patch.lines() {
-        if line.starts_with("index ") || line.starts_with("--- ") || line.starts_with("+++ ") {
+        if !in_hunk
+            && (line.starts_with("index ") || line.starts_with("--- ") || line.starts_with("+++ "))
+        {
             continue;
         }
         if let Some(rest) = line.strip_prefix("diff --git ") {
+            in_hunk = false;
             let path = rest
                 .split_whitespace()
                 .nth(1)
@@ -406,6 +410,7 @@ fn render_diff(patch: &str, k: &Kit) -> El {
             continue;
         }
         let (fill, color) = if line.starts_with("@@") {
+            in_hunk = true;
             (k.alpha(k.c.text_accent, 0.08), k.c.text_accent)
         } else if line.starts_with('+') {
             (k.alpha(k.c.success.fg, 0.12), k.c.success.fg)
@@ -454,13 +459,7 @@ fn prepare_restore(s: &mut Workspace, cp: &TurnCheckpoint) {
         return;
     };
     let paths = browser.restore_paths(diff);
-    if paths.is_empty() {
-        return;
-    }
     let edits = browser.turn.as_ref().map(|turn| turn.edits.clone());
-    if edits.as_ref().is_some_and(Vec::is_empty) {
-        return;
-    }
     let Some(route) = l.panels.route_id() else {
         return;
     };

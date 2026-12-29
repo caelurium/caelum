@@ -108,7 +108,7 @@ pub(crate) fn inspector(s: &Workspace, k: &Kit) -> El {
                         .key("refresh-remote-changes"),
                 ),
         )
-        .child(ui::metadata(super::status::branch(c).unwrap_or(&c.source.repository), k).truncate())
+        .child(ui::metadata(c.branch().unwrap_or(&c.source.repository), k).truncate())
         .child(ui::divider(k));
     let review = match l.app.remote.changes.get(id) {
         Some(Changes::Ready(r)) => r,

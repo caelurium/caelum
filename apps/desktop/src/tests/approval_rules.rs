@@ -142,6 +142,24 @@ fn approval_prompt(
     }
 }
 
+fn background_session(l: &mut crate::live::Live, thread: &str) {
+    l.app.select(0);
+    l.app.sessions[0].remote_id = Some("thread-main".into());
+    l.app.sessions[1].remote_id = Some(thread.into());
+    l.app.sessions[1].title = "Background session".into();
+}
+
+fn background_prompt(state: &Workspace, request: &str, attempt: &str) -> ApprovalPrompt {
+    approval_prompt(
+        &live(state).app.sessions[1].scope,
+        "thread-background",
+        request,
+        "Run the background checks?",
+        "cargo test -p caelum-core",
+        attempt,
+    )
+}
+
 #[test]
 fn floating_approval_queues_same_thread_requests_and_moves_past_a_blocked_one() {
     let mut rt = live_runtime_size((1280.0, 1000.0));
@@ -378,6 +396,33 @@ fn keyboard_approval_advances_once_per_space_press() {
 }
 
 #[test]
+fn inline_nonrepeatable_approval_accepts_only_one_decision_until_the_provider_updates() {
+    let mut rt = design_runtime("approval", (800., 620.));
+    let mut prompt = live(&rt.state).app.approvals[0].clone();
+    prompt.repeatable = None;
+    rt.update(|s, _| {
+        live_mut(s)
+            .app
+            .apply(Event::Approvals(vec![prompt.clone()]))
+    });
+    advance(&mut rt, 0.2);
+    click(&mut rt, "allow-once-fixture");
+    assert!(!element(&rt, "allow-once-fixture").focusable);
+    assert!(!element(&rt, "deny-fixture").focusable);
+    click(&mut rt, "deny-fixture");
+    let decisions: Vec<_> = live_mut(&mut rt.state)
+        .app
+        .commands()
+        .into_iter()
+        .filter_map(|(_, command)| match command {
+            Command::Approve(p, decision) if p == prompt => Some(decision),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(decisions, [ApprovalDecision::AllowOnce]);
+}
+
+#[test]
 fn floating_approval_shows_pending_state_and_rejects_a_repeated_click() {
     let mut rt = live_runtime_size((1280.0, 1000.0));
     let prompt = {
@@ -393,10 +438,7 @@ fn floating_approval_shows_pending_state_and_rejects_a_repeated_click() {
     };
     rt.update(|s, _| {
         let l = live_mut(s);
-        l.app.select(0);
-        l.app.sessions[0].remote_id = Some("thread-main".into());
-        l.app.sessions[1].remote_id = Some("thread-build".into());
-        l.app.sessions[1].title = "Background session".into();
+        background_session(l, "thread-build");
         l.app.apply(Event::Approvals(vec![prompt.clone()]));
     });
     advance(&mut rt, 0.3);
@@ -503,23 +545,10 @@ fn floating_approval_yields_to_inline_split_and_overview_prompts() {
                 "cargo test -p caelum-desktop",
                 "attempt-selected",
             ),
-            approval_prompt(
-                &l.app.sessions[1].scope,
-                "thread-background",
-                "inline-background",
-                "Run the background checks?",
-                "cargo test -p caelum-core",
-                "attempt-background",
-            ),
+            background_prompt(&rt.state, "inline-background", "attempt-background"),
         )
     };
-    rt.update(|s, _| {
-        let l = live_mut(s);
-        l.app.select(0);
-        l.app.sessions[0].remote_id = Some("thread-main".into());
-        l.app.sessions[1].remote_id = Some("thread-background".into());
-        l.app.sessions[1].title = "Background session".into();
-    });
+    rt.update(|s, _| background_session(live_mut(s), "thread-background"));
     advance(&mut rt, 0.2);
     click(&mut rt, "live-draft-0");
     rt.update(|s, _| {
@@ -576,23 +605,10 @@ fn floating_approval_yields_to_inline_split_and_overview_prompts() {
 #[test]
 fn floating_approval_tracks_the_visible_overview_session_list() {
     let mut rt = live_runtime_size((1280.0, 1000.0));
-    let prompt = {
-        let l = live(&rt.state);
-        approval_prompt(
-            &l.app.sessions[1].scope,
-            "thread-background",
-            "overview-filtered",
-            "Run the background checks?",
-            "cargo test -p caelum-core",
-            "overview-filtered-attempt",
-        )
-    };
+    let prompt = background_prompt(&rt.state, "overview-filtered", "overview-filtered-attempt");
     rt.update(|s, _| {
         let l = live_mut(s);
-        l.app.select(0);
-        l.app.sessions[0].remote_id = Some("thread-main".into());
-        l.app.sessions[1].remote_id = Some("thread-background".into());
-        l.app.sessions[1].title = "Background session".into();
+        background_session(l, "thread-background");
         l.app.apply(Event::Approvals(vec![prompt.clone()]));
     });
     advance(&mut rt, 0.3);
@@ -653,23 +669,10 @@ fn floating_approval_tracks_the_visible_overview_session_list() {
 #[test]
 fn overview_question_keeps_the_approval_reachable_without_duplicate_controls() {
     let mut rt = live_runtime_size((1280.0, 1000.0));
-    let prompt = {
-        let l = live(&rt.state);
-        approval_prompt(
-            &l.app.sessions[1].scope,
-            "thread-background",
-            "overview-question",
-            "Run the background checks?",
-            "cargo test -p caelum-core",
-            "overview-question-attempt",
-        )
-    };
+    let prompt = background_prompt(&rt.state, "overview-question", "overview-question-attempt");
     rt.update(|s, _| {
         let l = live_mut(s);
-        l.app.select(0);
-        l.app.sessions[0].remote_id = Some("thread-main".into());
-        l.app.sessions[1].remote_id = Some("thread-background".into());
-        l.app.sessions[1].title = "Background session".into();
+        background_session(l, "thread-background");
         let scope = l.app.sessions[1].scope.clone();
         l.app.apply(Event::Approvals(vec![prompt.clone()]));
         l.app
@@ -769,23 +772,10 @@ fn overview_approval_rechecks_checkout_readiness_before_answering() {
 #[test]
 fn routed_narrow_page_keeps_a_background_approval_reachable() {
     let mut rt = live_runtime_size((800.0, 620.0));
-    let prompt = {
-        let l = live(&rt.state);
-        approval_prompt(
-            &l.app.sessions[1].scope,
-            "thread-background",
-            "page-background",
-            "Run the background checks?",
-            "cargo test -p caelum-core",
-            "page-background-attempt",
-        )
-    };
+    let prompt = background_prompt(&rt.state, "page-background", "page-background-attempt");
     rt.update(|s, _| {
         let l = live_mut(s);
-        l.app.select(0);
-        l.app.sessions[0].remote_id = Some("thread-main".into());
-        l.app.sessions[1].remote_id = Some("thread-background".into());
-        l.app.sessions[1].title = "Background session".into();
+        background_session(l, "thread-background");
         l.app.apply(Event::Approvals(vec![prompt.clone()]));
         let owner = l.app.sessions[1].key().unwrap();
         crate::live::open_rules(l, owner);

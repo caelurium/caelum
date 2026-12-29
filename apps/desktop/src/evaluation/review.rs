@@ -158,14 +158,7 @@ pub(super) fn scene(state: &mut Workspace, name: &str) {
             previous_path: None,
             additions: 24,
             deletions: 24,
-            patch: Some(format!(
-                "@@ -1,24 +1,24 @@\n{}",
-                (0..24)
-                    .map(|i| format!(
-                        "-    restore_slot({i});\n+    restore_owned_slot(session, {i});\n"
-                    ))
-                    .collect::<String>()
-            )),
+            patch: Some(format!("@@ -1,24 +1,24 @@\n{}", super::restore_hunks())),
         });
     }
     details.changed_files = files.len() as u64;
@@ -365,10 +358,7 @@ fn inbox(state: &mut Workspace, name: &str) {
         },
     );
     let l = crate::live::live_mut(state);
-    if name.starts_with("vercel-") {
-        l.app.preferences.theme_family = "vercel".into();
-        l.app.preferences.accent_color = "theme".into();
-    }
+    super::vercel_theme(l, name.starts_with("vercel-"));
     l.panels.screen = crate::panels::Screen::Conversation;
     let owner = l.panels.review.take().unwrap();
     let review = l.app.services.reviews.get_mut(&owner).unwrap();

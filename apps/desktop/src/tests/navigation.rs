@@ -862,7 +862,6 @@ fn command_palette_opens_filters_executes_and_closes() {
     );
     assert!(element(&rt, "palette-search").focused);
 
-    // Pressing Cmd+K again toggles the palette closed.
     key(
         &mut rt,
         Key::Command('k'),
@@ -873,7 +872,6 @@ fn command_palette_opens_filters_executes_and_closes() {
     );
     assert_eq!(rt.state.live.as_ref().unwrap().panels.overlay(), None);
 
-    // Open again, filter for "Settings", and execute with Enter.
     key(
         &mut rt,
         Key::Command('k'),
@@ -889,7 +887,6 @@ fn command_palette_opens_filters_executes_and_closes() {
         Some(Screen::Settings)
     );
 
-    // Escape closes Settings; Cmd+K opens palette again and Escape closes it.
     key(&mut rt, Key::Escape, Mods::default());
     assert_eq!(rt.state.live.as_ref().unwrap().panels.overlay(), None);
     key(

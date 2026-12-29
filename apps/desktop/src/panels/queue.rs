@@ -210,11 +210,55 @@ pub fn composer_context(s: &Workspace, k: &Kit, index: usize) -> El {
 }
 
 pub(crate) fn queued_preview(text: &str) -> &str {
-    text.lines()
-        .next()
-        .map(str::trim)
-        .filter(|line| !line.is_empty())
-        .unwrap_or("Attached context")
+    let content = text.trim_start();
+    let first = content.lines().next().unwrap_or_default().trim_end();
+    if first.is_empty()
+        || (first.starts_with("<caelum-")
+            && text[..text.len() - content.len()].ends_with("\n\n")
+            && attachment_only(content))
+    {
+        return "Attached context";
+    }
+    first
+}
+
+// with_context appends one compact JSON line per kind, with images last.
+// Check the framing without deserializing or walking the base64 payload.
+fn attachment_only(mut content: &str) -> bool {
+    loop {
+        let Some((tag, body)) = content.split_once('\n') else {
+            return false;
+        };
+        let (key, close) = match tag {
+            "<caelum-file-context>" => ("\"files\":[{", "</caelum-file-context>"),
+            "<caelum-pull-request-context>" => {
+                ("\"pullRequests\":[{", "</caelum-pull-request-context>")
+            }
+            "<caelum-paste-context>" => ("\"items\":[{", "</caelum-paste-context>"),
+            "<caelum-image-context>" => ("\"images\":[{", "</caelum-image-context>"),
+            _ => return false,
+        };
+        let parts = if tag == "<caelum-image-context>" {
+            body.rsplit_once('\n')
+        } else {
+            body.split_once('\n')
+        };
+        let Some((json, tail)) = parts else {
+            return false;
+        };
+        let payload = json
+            .strip_prefix("{\"version\":1,")
+            .and_then(|s| s.strip_suffix("}]}"))
+            .or_else(|| json.strip_prefix('{')?.strip_suffix("}],\"version\":1}"));
+        if !payload.is_some_and(|s| s.starts_with(key)) {
+            return false;
+        }
+        match tail.strip_prefix(close) {
+            Some("") => return true,
+            Some(rest) if rest.starts_with("\n\n") => content = &rest[2..],
+            _ => return false,
+        }
+    }
 }
 
 fn message_row(prompt: &str, number: usize, total: usize, k: &Kit) -> El {

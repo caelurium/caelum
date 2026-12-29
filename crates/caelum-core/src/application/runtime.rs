@@ -300,97 +300,56 @@ impl ProviderRuntime {
                     .map(|project| Reply::Project(project.info()))
                     .map_err(|e| e.to_string());
             }
-            Command::List(scope) => {
+            Command::List(scope) | Command::ListArchived(scope) => {
+                let archived = matches!(command, Command::ListArchived(_));
                 let summaries = match scope.provider {
-                    Provider::Codex => self
-                        .codex
-                        .list_sessions(&scope.project)
-                        .map_err(|e| e.to_string())?
-                        .threads
-                        .into_iter()
-                        .map(|s| Summary {
-                            key: SessionKey {
-                                scope: scope.clone(),
-                                id: s.id,
-                            },
-                            parent_id: None,
-                            title: s.name.filter(|v| !v.is_empty()).unwrap_or(s.preview),
-                            updated_at: s.updated_at.map(|at| at.saturating_mul(1000)),
-                            working: s.is_working,
-                            options: Options::default(),
-                        })
-                        .collect(),
-                    Provider::OpenCode => self
-                        .opencode
-                        .list_sessions(&scope.project)
-                        .map_err(|e| e.to_string())?
-                        .sessions
-                        .into_iter()
-                        .map(|s| Summary {
-                            key: SessionKey {
-                                scope: scope.clone(),
-                                id: s.id,
-                            },
-                            parent_id: s.parent_id,
-                            title: s.title.unwrap_or_default(),
-                            updated_at: s.updated_at,
-                            working: s.is_working,
-                            options: Options {
-                                model: s.model,
-                                effort: s.effort,
-                                agent: s.agent,
-                                ..Default::default()
-                            },
-                        })
-                        .collect(),
+                    Provider::Codex => if archived {
+                        self.codex.list_archived_sessions(&scope.project)
+                    } else {
+                        self.codex.list_sessions(&scope.project)
+                    }
+                    .map_err(|e| e.to_string())?
+                    .threads
+                    .into_iter()
+                    .map(|s| Summary {
+                        key: SessionKey {
+                            scope: scope.clone(),
+                            id: s.id,
+                        },
+                        parent_id: None,
+                        title: s.name.filter(|v| !v.is_empty()).unwrap_or(s.preview),
+                        updated_at: s.updated_at.map(|at| at.saturating_mul(1000)),
+                        working: s.is_working,
+                        options: Options::default(),
+                    })
+                    .collect(),
+                    Provider::OpenCode => if archived {
+                        self.opencode.list_archived_sessions(&scope.project)
+                    } else {
+                        self.opencode.list_sessions(&scope.project)
+                    }
+                    .map_err(|e| e.to_string())?
+                    .sessions
+                    .into_iter()
+                    .map(|s| Summary {
+                        key: SessionKey {
+                            scope: scope.clone(),
+                            id: s.id,
+                        },
+                        parent_id: s.parent_id,
+                        title: s.title.unwrap_or_default(),
+                        updated_at: s.updated_at,
+                        working: s.is_working,
+                        options: Options {
+                            model: s.model,
+                            effort: s.effort,
+                            agent: s.agent,
+                            ..Default::default()
+                        },
+                    })
+                    .collect(),
+                    Provider::Antigravity if archived => self.list_archived_antigravity(scope)?,
                     Provider::Antigravity => self.list_antigravity(scope)?,
-                };
-                return Ok(Reply::Sessions(summaries));
-            }
-            Command::ListArchived(scope) => {
-                let summaries = match scope.provider {
-                    Provider::Codex => self
-                        .codex
-                        .list_archived_sessions(&scope.project)
-                        .map_err(|e| e.to_string())?
-                        .threads
-                        .into_iter()
-                        .map(|s| Summary {
-                            key: SessionKey {
-                                scope: scope.clone(),
-                                id: s.id,
-                            },
-                            parent_id: None,
-                            title: s.name.filter(|v| !v.is_empty()).unwrap_or(s.preview),
-                            updated_at: s.updated_at.map(|at| at.saturating_mul(1000)),
-                            working: s.is_working,
-                            options: Options::default(),
-                        })
-                        .collect(),
-                    Provider::OpenCode => self
-                        .opencode
-                        .list_archived_sessions(&scope.project)
-                        .map_err(|e| e.to_string())?
-                        .sessions
-                        .into_iter()
-                        .map(|s| Summary {
-                            key: SessionKey {
-                                scope: scope.clone(),
-                                id: s.id,
-                            },
-                            parent_id: s.parent_id,
-                            title: s.title.unwrap_or_default(),
-                            updated_at: s.updated_at,
-                            working: s.is_working,
-                            options: Options {
-                                model: s.model,
-                                effort: s.effort,
-                                agent: s.agent,
-                                ..Default::default()
-                            },
-                        })
-                        .collect(),
-                    Provider::Antigravity => self.list_archived_antigravity(scope)?,
                 };
                 return Ok(Reply::Sessions(summaries));
             }
@@ -464,21 +423,12 @@ impl ProviderRuntime {
                             options.effort.as_deref(),
                             options.agent.as_deref(),
                         )
-                        .map(|s| Summary {
-                            key: SessionKey {
+                        .map(|s| {
+                            let key = SessionKey {
                                 scope: scope.clone(),
-                                id: s.session.id,
-                            },
-                            parent_id: s.session.parent_id,
-                            title: s.session.title.unwrap_or_default(),
-                            updated_at: s.session.updated_at,
-                            working: s.session.is_working,
-                            options: Options {
-                                model: s.session.model,
-                                effort: s.session.effort,
-                                agent: s.session.agent,
-                                ..Default::default()
-                            },
+                                id: s.session.id.clone(),
+                            };
+                            opencode::summary(&key, s.session)
                         })
                         .map_err(|e| e.to_string()),
                     Provider::Antigravity => self.start_antigravity(scope, options),

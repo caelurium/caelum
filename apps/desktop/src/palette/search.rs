@@ -44,7 +44,7 @@ pub(super) fn matches_any(query: &str, text: &str) -> bool {
         .any(|word| find(&text, word).is_some())
 }
 
-pub(super) fn matches_terms<const N: usize>(query: &str, fields: &[&str; N]) -> bool {
+pub(crate) fn matches_terms<const N: usize>(query: &str, fields: &[&str; N]) -> bool {
     if query.is_empty() {
         return true;
     }

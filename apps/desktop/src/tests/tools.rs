@@ -518,6 +518,31 @@ fn default_patch_previews_are_lazy_and_explicit_collapse_survives_stream_updates
 }
 
 #[test]
+fn collapsed_patch_counts_header_like_fragment_lines() {
+    let mut rt = design_runtime("patch-short", (1280.0, 1000.0));
+    click(&mut rt, "tool-0-opencode-tool-patch");
+    rt.update(|s, _| {
+        let entry = s.live.as_mut().unwrap().app.sessions[0]
+            .conversation
+            .entries
+            .iter_mut()
+            .find(|entry| entry.id == "opencode-tool-patch")
+            .unwrap();
+        entry.input = serde_json::json!({
+            "filePath": "notes", "oldString": "-- old", "newString": "++ new\n++counter"
+        })
+        .to_string();
+    });
+    advance(&mut rt, 0.5);
+    assert!(rt.elements().iter().any(|e| {
+        !e.exiting
+            && e.text
+                .as_deref()
+                .is_some_and(|text| text.ends_with(" · +2 −1"))
+    }));
+}
+
+#[test]
 fn inline_patches_fit_short_changes_and_shrink_when_files_collapse() {
     for size in [(800.0, 620.0), (1280.0, 1000.0)] {
         for scene in ["patch-short", "patch-long", "patch-multi"] {

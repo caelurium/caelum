@@ -9,7 +9,7 @@
 - Authenticated GitHub CLI (`gh`) for pull requests
 
 `nix develop` supplies the Rust, Python and Make tools. macOS platform tools must
-be installed on the host. Rune and rune-kit are revision-pinned; all four crates
+be installed on the host. Rune and rune-kit are revision-pinned; all workspace crates
 share the root `Cargo.lock`. The Linux shell supplies desktop build libraries;
 the host supplies the desktop session, portals and Vulkan driver.
 

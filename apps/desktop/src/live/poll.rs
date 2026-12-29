@@ -83,7 +83,7 @@ impl Live {
                 self.app.dismiss_side_question(index);
                 false
             } else {
-                sync_text(&mut session.side_draft, &editor.text);
+                session.sync_side_draft_text(&editor.text);
                 true
             }
         });

@@ -49,6 +49,7 @@ pub struct State {
     pub menu: Option<form::Menu>,
     pub pending_delete: Option<String>,
     pub error: Option<String>,
+    service_error: Option<String>,
     pub form_error: Option<String>,
     pub revision: u64,
     pub inbox: bool,
@@ -64,6 +65,24 @@ pub struct State {
 }
 
 impl State {
+    fn banner(&self) -> Option<&String> {
+        self.error.as_ref().or(self.service_error.as_ref())
+    }
+
+    fn dismiss_error(&mut self) {
+        if self.error.take().is_none() {
+            self.take_service_error();
+        }
+    }
+
+    fn take_service_error(&mut self) -> Option<String> {
+        let error = self.service_error.take()?;
+        if let Some(service) = &self.service {
+            service.dismiss_error(&error);
+        }
+        Some(error)
+    }
+
     pub fn attach(&mut self, wake: Waker) {
         if self.service.is_some() {
             return;
@@ -114,7 +133,7 @@ pub(crate) fn sync(l: &mut Live) -> bool {
     (l.automations.definitions, l.automations.runs) = service.snapshot();
     l.automations.storage.view = service.checkout_storage();
     l.automations.reconcile_selection();
-    l.automations.error = service.error();
+    l.automations.service_error = service.error();
     l.automations.revision = revision;
     true
 }
@@ -272,18 +291,18 @@ fn save(s: &mut Workspace, tx: &mut Tx) {
     }
     let id = editor.id.clone();
     let spec = editor.spec();
-    if let Some(service) = l.automations.service() {
+    let error = if let Some(service) = l.automations.service() {
         service.save(Path::new(&project), id.as_deref(), spec);
-        l.automations.error = service.error();
         sync(l);
+        l.automations.take_service_error()
     } else if l.automations.fixture {
         // Exercise the store's validation without writing to a user's database.
-        l.automations.error = spec.validate().err();
+        spec.validate().err()
     } else {
         l.automations.form_error = Some("Automations are unavailable.".into());
         return;
-    }
-    if let Some(error) = l.automations.error.take() {
+    };
+    if let Some(error) = error {
         l.automations.form_error = Some(error);
         return;
     }
@@ -317,7 +336,6 @@ pub fn pause(s: &mut Workspace, id: &str, paused: bool) {
         return;
     };
     service.pause(Path::new(&project), id, paused);
-    l.automations.error = service.error();
     sync(l);
 }
 
@@ -342,7 +360,6 @@ pub fn delete(s: &mut Workspace, id: &str) {
         return;
     };
     service.delete(Path::new(&project), id);
-    l.automations.error = service.error();
     l.automations.pending_delete = None;
     l.automations.editor = None;
     sync(l);
@@ -357,9 +374,8 @@ pub fn run_now(s: &mut Workspace, id: &str) {
         return;
     };
     service.run_now(Path::new(&project), id);
-    l.automations.error = service.error();
     sync(l);
-    if l.automations.error.is_none() {
+    if l.automations.service_error.is_none() {
         l.automations.inbox = true;
         l.automations.expanded_run = None;
         l.automations.pending_delete = None;

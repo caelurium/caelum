@@ -152,8 +152,8 @@ pub(super) fn activate(s: &mut Workspace, tx: &mut Tx, action: &Action) {
             let Some(project) = project.clone() else {
                 return;
             };
-            let provider = crate::worktree::provider(live(s), &project);
             close_and_settle(s);
+            let provider = crate::worktree::provider(live(s), &project);
             crate::worktree::open(s, project, provider);
         }
         Action::ManageWorktrees(project) => {

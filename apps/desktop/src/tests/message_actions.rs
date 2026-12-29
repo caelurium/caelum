@@ -107,12 +107,7 @@ fn unmapped_history_offers_copy_without_fork_timestamp_or_steering() {
     assert!(rt.find("copy-response-0-opencode-reply").is_some());
     assert!(rt.find("response-time-0-opencode-reply").is_none());
     assert!(rt.find("fork-response-0-opencode-reply").is_none());
-    assert!(rt.elements().into_iter().all(|element| {
-        element
-            .key
-            .as_deref()
-            .is_none_or(|key| !key.starts_with("steering-"))
-    }));
+    assert_no_key_prefix(&rt, "steering-");
 }
 
 #[test]

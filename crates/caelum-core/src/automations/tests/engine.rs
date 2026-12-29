@@ -172,7 +172,7 @@ fn enabled_config() -> Config {
     }
 }
 
-fn spec(name: &str, trigger: Trigger) -> AutomationSpec {
+pub(super) fn spec(name: &str, trigger: Trigger) -> AutomationSpec {
     AutomationSpec {
         name: name.into(),
         prompt: name.into(),
@@ -214,7 +214,7 @@ fn wait_terminal(service: &AutomationService, project: &Path, count: usize) -> V
 
 #[test]
 fn restart_dispatches_queued_manual_work_without_a_timer_or_user_input() {
-    let directory = TempDirectory::new("queued-restart");
+    let directory = TempDirectory::storage("queued-restart");
     let project = directory.path();
     {
         let mut store = Store::open(directory.database()).unwrap();
@@ -235,7 +235,7 @@ fn restart_dispatches_queued_manual_work_without_a_timer_or_user_input() {
 
 #[test]
 fn inbox_tracks_projects_and_persists_read_archive_and_retry_state() {
-    let directory = TempDirectory::new("inbox");
+    let directory = TempDirectory::storage("inbox");
     let backend = FakeBackend::new();
     let project = directory.path();
     let other = project.join("other");
@@ -267,7 +267,7 @@ fn inbox_tracks_projects_and_persists_read_archive_and_retry_state() {
 
 #[test]
 fn cancelling_queued_and_running_work_does_not_launch_a_second_worker() {
-    let directory = TempDirectory::new("cancel");
+    let directory = TempDirectory::storage("cancel");
     let project = directory.path();
     let backend = FakeBackend::new();
     let gate = backend.block();
@@ -292,7 +292,7 @@ fn cancelling_queued_and_running_work_does_not_launch_a_second_worker() {
 
 #[test]
 fn manual_runs_are_durable_across_reopen_and_crud_applies_immediately() {
-    let directory = TempDirectory::new("engine-manual");
+    let directory = TempDirectory::storage("engine-manual");
     let project = directory.path();
     let backend = FakeBackend::new();
     {
@@ -329,7 +329,7 @@ fn manual_runs_are_durable_across_reopen_and_crud_applies_immediately() {
 
 #[test]
 fn model_and_effort_reach_the_execution_backend() {
-    let directory = TempDirectory::new("engine-model");
+    let directory = TempDirectory::storage("engine-model");
     let project = directory.path();
     let backend = FakeBackend::new();
     let service = open(&directory, &backend, enabled_config());
@@ -349,7 +349,7 @@ fn model_and_effort_reach_the_execution_backend() {
 
 #[test]
 fn invalid_schedules_fail_closed_and_do_not_replace_saved_state() {
-    let directory = TempDirectory::new("engine-invalid");
+    let directory = TempDirectory::storage("engine-invalid");
     let project = directory.path();
     let backend = FakeBackend::new();
     let service = open(&directory, &backend, enabled_config());
@@ -377,7 +377,7 @@ fn invalid_schedules_fail_closed_and_do_not_replace_saved_state() {
 
 #[test]
 fn persisted_invalid_cron_is_paused_but_remains_deletable() {
-    let directory = TempDirectory::new("engine-invalid-persisted");
+    let directory = TempDirectory::storage("engine-invalid-persisted");
     let project = directory.path();
     let now = now_ms();
     let id = {
@@ -424,7 +424,7 @@ fn persisted_invalid_cron_is_paused_but_remains_deletable() {
 
 #[test]
 fn poll_errors_keep_the_cursor_and_success_resumes_from_it() {
-    let directory = TempDirectory::new("engine-poll-error");
+    let directory = TempDirectory::storage("engine-poll-error");
     let project = directory.path();
     let backend = FakeBackend::new();
     let valid_from = now_ms();
@@ -449,7 +449,7 @@ fn poll_errors_keep_the_cursor_and_success_resumes_from_it() {
 
 #[test]
 fn replay_limit_fails_closed_without_advancing_the_cursor() {
-    let directory = TempDirectory::new("engine-replay-limit");
+    let directory = TempDirectory::storage("engine-replay-limit");
     let project = directory.path();
     let backend = FakeBackend::new();
     let start = now_ms() + 60_000;
@@ -475,7 +475,7 @@ fn replay_limit_fails_closed_without_advancing_the_cursor() {
 
 #[test]
 fn event_baseline_skips_history_and_repeated_events_run_once() {
-    let directory = TempDirectory::new("engine-events");
+    let directory = TempDirectory::storage("engine-events");
     let project = directory.path();
     let backend = FakeBackend::new();
     let valid_from = now_ms();
@@ -498,7 +498,7 @@ fn event_baseline_skips_history_and_repeated_events_run_once() {
 
 #[test]
 fn event_cursor_survives_reopen_without_replaying_handled_events() {
-    let directory = TempDirectory::new("engine-event-reopen");
+    let directory = TempDirectory::storage("engine-event-reopen");
     let project = directory.path();
     let backend = FakeBackend::new();
     let first_at;
@@ -528,7 +528,7 @@ fn event_cursor_survives_reopen_without_replaying_handled_events() {
 
 #[test]
 fn pause_suppresses_events_and_resume_starts_from_a_fresh_baseline() {
-    let directory = TempDirectory::new("engine-pause");
+    let directory = TempDirectory::storage("engine-pause");
     let project = directory.path();
     let backend = FakeBackend::new();
     let mut config = enabled_config();
@@ -549,7 +549,7 @@ fn pause_suppresses_events_and_resume_starts_from_a_fresh_baseline() {
 
 #[test]
 fn failures_keep_checkout_and_session_links_for_attention() {
-    let directory = TempDirectory::new("engine-failure");
+    let directory = TempDirectory::storage("engine-failure");
     let project = directory.path();
     let backend = FakeBackend::new();
     backend.set_result(
@@ -574,7 +574,7 @@ fn failures_keep_checkout_and_session_links_for_attention() {
 
 #[test]
 fn deadline_marks_stale_attempt_and_late_artifacts_do_not_overwrite_it() {
-    let directory = TempDirectory::new("engine-deadline");
+    let directory = TempDirectory::storage("engine-deadline");
     let project = directory.path();
     let backend = FakeBackend::new();
     backend.set_result(
@@ -610,8 +610,41 @@ fn deadline_marks_stale_attempt_and_late_artifacts_do_not_overwrite_it() {
 }
 
 #[test]
+fn late_vm_cleanup_failure_augments_the_deadline_without_replacing_it() {
+    let directory = TempDirectory::storage("late-vm-cleanup");
+    let project = directory.path();
+    let backend = FakeBackend::new();
+    let gate = backend.block();
+    backend.set_result(
+        Err(format!("The fresh VM was also not cleaned up: Boat deletion failed. {}\n\nProvider response: done", "é".repeat(10_000))),
+        None,
+        Some("late-session".into()),
+    );
+    let mut config = enabled_config();
+    config.run_deadline_ms = 50;
+    let service = open(&directory, &backend, config);
+    let mut definition = spec("deadline", Trigger::Manual);
+    definition.target = ExecutionTarget::FreshVm;
+    let id = save(&service, project, definition);
+    service.run_now(project, &id);
+    let expired = wait_terminal(&service, project, 1).remove(0);
+    gate.release();
+    wait_until("late VM completion", Duration::from_secs(2), || {
+        service.runs(project)[0].session_id.is_some()
+    });
+    let run = &service.runs(project)[0];
+    assert!(run.terminal && run.status == "failed");
+    assert_eq!(run.timestamp_ms, expired.timestamp_ms);
+    assert!(expired.detail.contains("deadline"));
+    assert!(run.detail.starts_with(&expired.detail));
+    assert!(run.detail.contains("not cleaned up: Boat deletion failed"));
+    assert!(run.detail.len() <= crate::automations::model::MAX_DETAIL_BYTES);
+    assert!(!run.detail.contains("Provider response"));
+}
+
+#[test]
 fn global_and_per_definition_concurrency_limits_hold() {
-    let directory = TempDirectory::new("engine-concurrency");
+    let directory = TempDirectory::storage("engine-concurrency");
     let project = directory.path();
     let backend = FakeBackend::new();
     let gate = backend.block();
@@ -647,7 +680,7 @@ fn global_and_per_definition_concurrency_limits_hold() {
 
 #[test]
 fn events_are_queued_when_every_execution_slot_is_busy() {
-    let directory = TempDirectory::new("engine-capacity");
+    let directory = TempDirectory::storage("engine-capacity");
     let project = directory.path();
     let backend = FakeBackend::new();
     let gate = backend.block();
@@ -690,7 +723,7 @@ fn hourly_schedule(now: i64) -> (Trigger, i64) {
 
 #[test]
 fn restart_coalesces_missed_cron_occurrences_to_one_run() {
-    let directory = TempDirectory::new("engine-cron-restart");
+    let directory = TempDirectory::storage("engine-cron-restart");
     let project = directory.path();
     let (trigger, next) = hourly_schedule(now_ms());
     let missed = next - 3 * 60 * 60_000;
@@ -714,7 +747,7 @@ fn restart_coalesces_missed_cron_occurrences_to_one_run() {
 
 #[test]
 fn cron_timer_wakes_without_commands_and_advances_the_schedule() {
-    let directory = TempDirectory::new("engine-cron-timer");
+    let directory = TempDirectory::storage("engine-cron-timer");
     let project = directory.path();
     let now = now_ms();
     let (trigger, next) = hourly_schedule(now);
@@ -739,7 +772,7 @@ fn cron_timer_wakes_without_commands_and_advances_the_schedule() {
 
 #[test]
 fn waker_and_revision_report_visible_changes() {
-    let directory = TempDirectory::new("engine-waker");
+    let directory = TempDirectory::storage("engine-waker");
     let project = directory.path();
     let backend = FakeBackend::new();
     let service = open(&directory, &backend, enabled_config());
@@ -757,7 +790,7 @@ fn waker_and_revision_report_visible_changes() {
 
 #[test]
 fn a_second_process_owner_reports_an_error_and_leaves_the_first_running() {
-    let directory = TempDirectory::new("engine-owner");
+    let directory = TempDirectory::storage("engine-owner");
     let project = directory.path();
     let backend = FakeBackend::new();
     let first = open(&directory, &backend, enabled_config());

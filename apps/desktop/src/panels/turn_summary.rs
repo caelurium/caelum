@@ -554,13 +554,11 @@ fn diff_counts(additions: u64, deletions: u64, k: &Kit) -> El {
 }
 
 fn counts(summary: &TurnSummary) -> Option<(u64, u64)> {
-    let additions = summary.files.iter().filter_map(|file| file.additions);
-    let deletions = summary.files.iter().filter_map(|file| file.deletions);
-    let additions: u64 = additions.sum();
-    let deletions: u64 = deletions.sum();
-    (summary.files.iter().any(|file| file.additions.is_some())
-        || summary.files.iter().any(|file| file.deletions.is_some()))
-    .then_some((additions, deletions))
+    summary
+        .files
+        .iter()
+        .any(|file| file.additions.is_some() || file.deletions.is_some())
+        .then(|| (summary.additions(), summary.deletions()))
 }
 
 fn plural(count: usize) -> &'static str {

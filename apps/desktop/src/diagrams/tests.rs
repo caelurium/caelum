@@ -56,8 +56,6 @@ fn bare_declarations_must_open_a_closed_unlabelled_fence() {
         "```\nclassDiagram is a diagram\n```\n",
         "```\nclassDiagram-v2\nclass A\n```\n",
         "```\nsequenceDiagram; autonumber\n```\n",
-        "```,foo\nflowchart LR\nA --> B\n```\n",
-        "```merm&#97;id\nflowchart LR\nA --> B\n```\n",
         "```text\nflowchart LR\nA --> B\n```\n",
         "```rust\n// graph TD\nA --> B\n```\n",
         "    ```\n    flowchart LR\n    ```\n",
@@ -66,6 +64,16 @@ fn bare_declarations_must_open_a_closed_unlabelled_fence() {
         "````text\n```\nflowchart LR\n```\n````\n",
         "~~~rust\n```\nflowchart LR\n```\n~~~\n",
         "` ```\nflowchart LR\n``` `",
+    ] {
+        assert!(plan(source).is_none(), "{source}");
+    }
+}
+
+#[test]
+fn decoded_info_never_mislabels_raw_source_or_extends_bare_to_comma_info() {
+    for source in [
+        "```merm&#97;id\nflowchart LR\nA --> B\n```\n",
+        "```,foo\nflowchart LR\nA --> B\n```\n",
     ] {
         assert!(plan(source).is_none(), "{source}");
     }

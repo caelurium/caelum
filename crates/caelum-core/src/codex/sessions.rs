@@ -478,7 +478,7 @@ impl CodexProvider {
             options,
             projects,
         )?;
-        self.start_turn(&connection, thread_id, "turn/start", params)
+        self.start_turn(&connection, "turn/start", params)
     }
 
     pub(crate) fn run_command(
@@ -504,26 +504,18 @@ impl CodexProvider {
                 "review/start"
             }
         };
-        self.start_turn(&connection, thread_id, method, params)
-            .map(drop)
+        self.start_turn(&connection, method, params).map(drop)
     }
 
     fn start_turn(
         &self,
         connection: &CodexConnection,
-        thread_id: &str,
         method: &str,
         params: Value,
     ) -> Result<Option<String>, CodexError> {
         let _guard = self.guard_turn_start()?;
-        connection.queue_turn(thread_id);
-        match connection.request(method, params) {
-            Ok(result) => Ok(connection.complete_turn_start(thread_id, &result)),
-            Err(error) => {
-                connection.remove_pending_turn(thread_id);
-                Err(error)
-            }
-        }
+        let result = connection.request(method, params)?;
+        Ok(result["turn"]["id"].as_str().map(str::to_owned))
     }
 
     pub(crate) fn steer_prompt(

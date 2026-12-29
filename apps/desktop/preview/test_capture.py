@@ -7,7 +7,7 @@ import threading
 import unittest
 from unittest.mock import patch
 
-from capture import EXPECTATIONS, READINESS_AT, Expect, capture_all, capture_plan, check_expectations, check_window_chrome
+from capture import EXPECTATIONS, READINESS_AT, Expect, NotReady, capture_all, capture_plan, check_expectations, check_window_chrome
 
 MERMAID = (("figure", "Mermaid"), ("img", "Mermaid diagram"))
 FALLBACK_SOURCE = "flowchart LR\n  A -->"
@@ -219,20 +219,16 @@ class CaptureTests(unittest.TestCase):
         check_expectations({"elements": elements}, Expect(MERMAID))
 
     def test_malformed_fallback_needs_the_raw_source_block(self):
-        with self.assertRaisesRegex(ValueError, "raw source block is missing"):
-            check_expectations(
-                {"elements": [{"role": "code", "rect": [0, 0, 100, 10]}]},
-                Expect(source=FALLBACK_SOURCE),
-            )
-        check_expectations(
-            {
-                "elements": [
-                    {"role": "code", "rect": [0, 0, 100, 10]},
-                    {"role": "text", "text": FALLBACK_SOURCE, "rect": [0, 0, 100, 10]},
-                ]
-            },
-            Expect(source=FALLBACK_SOURCE),
-        )
+        expect = Expect(source=FALLBACK_SOURCE)
+        elements = [{"role": "code", "rect": [0, 0, 100, 10]}]
+        with self.assertRaisesRegex(NotReady, "raw source block is missing"):
+            check_expectations({"elements": elements}, expect)
+        source = {"role": "text", "text": FALLBACK_SOURCE, "rect": [0, 0, 100, 10], "opacity": 0}
+        elements.append(source)
+        with self.assertRaisesRegex(NotReady, "raw source block is missing"):
+            check_expectations({"elements": elements}, expect)
+        source["opacity"] = 1
+        check_expectations({"elements": elements}, expect)
 
     def test_readiness_retries_until_the_visible_figure_mounts_and_keeps_logs(self):
         with tempfile.TemporaryDirectory() as directory:

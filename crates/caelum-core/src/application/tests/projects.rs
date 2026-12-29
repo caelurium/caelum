@@ -105,13 +105,7 @@ fn project_navigation_keeps_unsent_worktree_context_across_restart() {
     assert_eq!(app.selected, Some(other));
     let snapshot: Snapshot =
         serde_json::from_value(serde_json::to_value(app.snapshot()).unwrap()).unwrap();
-    let mut restored = Workspace::default();
-    restored.enable_store("unused-project-navigation.json".into());
-    let load = restored.commands().pop().unwrap().0;
-    restored.apply(Event::Completed(
-        load,
-        Ok(Reply::Snapshot(Some(Box::new(snapshot)))),
-    ));
+    let mut restored = restore(snapshot);
     assert_eq!(restored.projects[0].path, "/other");
     assert_eq!(restored.group_path("/linked"), "/main");
     restored.select_project("/main");
@@ -141,13 +135,7 @@ fn manual_group_order_round_trips_and_keeps_hidden_roots_and_worktrees_in_place(
     app.order_project_groups(&["/other".into(), "".into(), "/main".into()]);
     let snapshot: Snapshot =
         serde_json::from_value(serde_json::to_value(app.snapshot()).unwrap()).unwrap();
-    let mut restored = Workspace::default();
-    restored.enable_store("unused-project-order.json".into());
-    let load = restored.commands().pop().unwrap().0;
-    restored.apply(Event::Completed(
-        load,
-        Ok(Reply::Snapshot(Some(Box::new(snapshot)))),
-    ));
+    let mut restored = restore(snapshot);
     assert_eq!(restored.preferences.project_order, ["/other", "", "/main"]);
     assert_eq!(
         restored
@@ -255,13 +243,7 @@ fn closing_project_groups_keeps_sessions_work_and_drafts_through_reopen_and_rest
     assert_eq!(app.active_project, None);
     let snapshot: Snapshot =
         serde_json::from_value(serde_json::to_value(app.snapshot()).unwrap()).unwrap();
-    let mut restored = Workspace::default();
-    restored.enable_store("unused-project-close.json".into());
-    let load = restored.commands().pop().unwrap().0;
-    restored.apply(Event::Completed(
-        load,
-        Ok(Reply::Snapshot(Some(Box::new(snapshot)))),
-    ));
+    let mut restored = restore(snapshot);
     assert!(restored.projects.is_empty());
     assert!(restored.selected.is_none());
     assert!(!restored

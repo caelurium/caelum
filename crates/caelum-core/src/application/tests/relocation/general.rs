@@ -16,17 +16,6 @@ fn project(path: &str) -> ProjectInfo {
     }
 }
 
-fn restore(saved: Snapshot) -> Workspace {
-    let mut app = Workspace::default();
-    app.enable_store("unused-relocation-test.json".into());
-    let load = app.commands().pop().unwrap().0;
-    app.apply(Event::Completed(
-        load,
-        Ok(Reply::Snapshot(Some(Box::new(saved)))),
-    ));
-    app
-}
-
 #[test]
 fn verified_move_promotes_the_same_thread_and_saves_it_as_a_project_session() {
     let (mut app, index) = chat();

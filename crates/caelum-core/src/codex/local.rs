@@ -1,10 +1,10 @@
 //! A local app-server belongs to the Codex home, not to a checkout or a window.
 //! The launch lock covers discovery, protocol initialization and publication.
 use super::{websocket, CodexConnection, CodexError, CodexProvider, Project};
+use crate::digest;
 use rustix::process::{getpgid, kill_process, Pid, Signal};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use sha2::{Digest, Sha256};
 use std::{
     fs, io,
     net::{Ipv4Addr, TcpListener},
@@ -22,13 +22,6 @@ use std::{
     time::{Duration, Instant, SystemTime},
 };
 use uuid::Uuid;
-
-fn digest(bytes: &[u8]) -> String {
-    Sha256::digest(bytes)
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect()
-}
 
 #[derive(Deserialize, Serialize, PartialEq)]
 struct Executable {

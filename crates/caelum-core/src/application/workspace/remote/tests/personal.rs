@@ -198,6 +198,7 @@ fn personal_turn_and_reconnect_do_not_fall_back_to_boat() {
     for event in app.native_connection_lost(&project) {
         app.apply(event);
     }
+    assert_eq!(app.sessions[index].draft, "keep me");
     assert!(app.commands().is_empty());
     app.native_connected(&project);
     let reconnect = app.commands();

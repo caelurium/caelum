@@ -357,6 +357,10 @@ impl Workspace {
             .retain(|_, pending| !pending.location_read(index));
         let session = &mut self.sessions[index];
         session.detach_shells(&mut self.services);
+        // The provider has already moved the session, so cancel cleanup at its destination.
+        self.worktree_lifecycle
+            .guard
+            .mark_busy(&change.project.path);
         session.scope.project.clone_from(&change.project.path);
         let promoted = session.promote_relocated_chat();
         session.observe_archive(change.archived, request);

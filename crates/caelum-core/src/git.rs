@@ -26,6 +26,14 @@ pub(crate) const PORCELAIN_STATUS_ARGS: &[&str] = &[
     "--untracked-files=all",
     "--no-renames",
 ];
+const STAGED_DIFF_ARGS: &[&str] = &[
+    "diff",
+    "--cached",
+    "--no-ext-diff",
+    "--no-textconv",
+    "--color=never",
+];
+const UNSTAGED_DIFF_ARGS: &[&str] = &["diff", "--no-ext-diff", "--no-textconv", "--color=never"];
 
 /// Git operations for projects opened in Caelum.
 #[derive(Clone, Debug)]
@@ -199,49 +207,21 @@ impl GitClient {
         let need_unstaged = change.worktree_status != " " && change.worktree_status != "?";
         let (staged, unstaged) = if need_staged && need_unstaged {
             std::thread::scope(|scope| {
-                let staged_handle = scope.spawn(|| {
-                    self.diff_output(
-                        &repository_project,
-                        &[
-                            "diff",
-                            "--cached",
-                            "--no-ext-diff",
-                            "--no-textconv",
-                            "--color=never",
-                        ],
-                        &git_path,
-                    )
-                });
-                let unstaged = self.diff_output(
-                    &repository_project,
-                    &["diff", "--no-ext-diff", "--no-textconv", "--color=never"],
-                    &git_path,
-                )?;
+                let staged_handle = scope
+                    .spawn(|| self.diff_output(&repository_project, STAGED_DIFF_ARGS, &git_path));
+                let unstaged =
+                    self.diff_output(&repository_project, UNSTAGED_DIFF_ARGS, &git_path)?;
                 let staged = staged_handle.join().expect("staged diff worker panicked")?;
                 Ok::<_, GitError>((staged, unstaged))
             })?
         } else {
             let staged = if need_staged {
-                self.diff_output(
-                    &repository_project,
-                    &[
-                        "diff",
-                        "--cached",
-                        "--no-ext-diff",
-                        "--no-textconv",
-                        "--color=never",
-                    ],
-                    &git_path,
-                )?
+                self.diff_output(&repository_project, STAGED_DIFF_ARGS, &git_path)?
             } else {
                 String::new()
             };
             let unstaged = if need_unstaged {
-                self.diff_output(
-                    &repository_project,
-                    &["diff", "--no-ext-diff", "--no-textconv", "--color=never"],
-                    &git_path,
-                )?
+                self.diff_output(&repository_project, UNSTAGED_DIFF_ARGS, &git_path)?
             } else {
                 String::new()
             };
@@ -297,14 +277,9 @@ impl GitClient {
         self.require_success(&output, "read working-tree status")?;
         let (branch, mut changes) = parse_status_with_branch(&output.stdout)?;
         for change in &mut changes {
-            let repository_relative_path = Path::new(&change.path);
-            let project_relative_path = if project_prefix.as_os_str().is_empty() {
-                repository_relative_path
-            } else {
-                repository_relative_path
-                    .strip_prefix(&project_prefix)
-                    .map_err(|_| GitError::OutsideProject(change.path.clone()))?
-            };
+            let project_relative_path = Path::new(&change.path)
+                .strip_prefix(&project_prefix)
+                .map_err(|_| GitError::OutsideProject(change.path.clone()))?;
             change.path = git_path_string(project_relative_path);
             if let Ok(metadata) = fs::symlink_metadata(project.path().join(&change.path)) {
                 change.modified_at = metadata
@@ -337,14 +312,9 @@ impl GitClient {
         let output = self.run_os(repository_project, &arguments)?;
         self.require_success(&output, "read working-tree status")?;
         for mut change in parse_status(&output.stdout)? {
-            let repository_relative_path = Path::new(&change.path);
-            let project_relative_path = if project_prefix.as_os_str().is_empty() {
-                repository_relative_path
-            } else {
-                repository_relative_path
-                    .strip_prefix(project_prefix)
-                    .map_err(|_| GitError::OutsideProject(change.path.clone()))?
-            };
+            let project_relative_path = Path::new(&change.path)
+                .strip_prefix(project_prefix)
+                .map_err(|_| GitError::OutsideProject(change.path.clone()))?;
             change.path = git_path_string(project_relative_path);
             if change.path == file_path {
                 return Ok(Some(change));
@@ -375,7 +345,7 @@ impl GitClient {
             OsString::from("--no-textconv"),
             OsString::from("--color=never"),
             OsString::from("--"),
-            null_device_path(),
+            OsString::from("/dev/null"),
             OsString::from(file_path),
         ];
         let output = self.run_os(project, &arguments)?;
@@ -493,17 +463,6 @@ fn command_error(operation: &'static str, message: String) -> GitError {
     }
 }
 
-fn null_device_path() -> OsString {
-    #[cfg(windows)]
-    {
-        OsString::from("NUL")
-    }
-    #[cfg(not(windows))]
-    {
-        OsString::from("/dev/null")
-    }
-}
-
 #[derive(Debug, Error)]
 pub enum GitError {
     #[error(transparent)]
@@ -544,24 +503,10 @@ pub enum GitError {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::{git, TestDirectory};
     use std::fs;
-    use std::sync::atomic::{AtomicU64, Ordering};
-
-    static NEXT_TEMP_DIR: AtomicU64 = AtomicU64::new(0);
-
-    struct TestDirectory(PathBuf);
 
     impl TestDirectory {
-        fn new(label: &str) -> Self {
-            let path = std::env::temp_dir().join(format!(
-                "caelum-git-test-{label}-{}-{}",
-                std::process::id(),
-                NEXT_TEMP_DIR.fetch_add(1, Ordering::Relaxed)
-            ));
-            fs::create_dir_all(&path).expect("create test directory");
-            Self(path)
-        }
-
         fn init_repository(&self) -> PathBuf {
             let project = self.0.join("project");
             fs::create_dir_all(&project).expect("create project directory");
@@ -576,26 +521,6 @@ mod tests {
             git(&project, &["commit", "--quiet", "-m", "initial"]);
             project
         }
-    }
-
-    impl Drop for TestDirectory {
-        fn drop(&mut self) {
-            let _ = fs::remove_dir_all(&self.0);
-        }
-    }
-
-    fn git(directory: &Path, args: &[&str]) {
-        let output = Command::new("git")
-            .arg("-C")
-            .arg(directory)
-            .args(args)
-            .output()
-            .expect("run Git in test");
-        assert!(
-            output.status.success(),
-            "git {args:?} failed: {}",
-            String::from_utf8_lossy(&output.stderr)
-        );
     }
 
     #[test]

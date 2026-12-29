@@ -12,7 +12,7 @@ use std::{
 
 use super::{
     engine::{self, Backend, Command, Config, Engine, Inbound},
-    model::{AutomationSpec, AutomationView, RunView},
+    model::{project_key, AutomationSpec, AutomationView, RunView},
     retention::{CheckoutActivity, CheckoutStorage, Guard, Request},
     store,
 };
@@ -76,8 +76,15 @@ impl Shared {
     }
 
     pub fn clear_error(&self) {
+        self.clear_matching_error(None);
+    }
+
+    fn clear_matching_error(&self, expected: Option<&str>) {
         let changed = {
             let mut current = self.error.lock().unwrap_or_else(|error| error.into_inner());
+            if expected.is_some() && current.as_deref() != expected {
+                return;
+            }
             current.take().is_some()
         };
         if changed {
@@ -275,7 +282,7 @@ impl AutomationService {
     }
 
     pub fn definitions(&self, project: &Path) -> Vec<AutomationView> {
-        let key = store::key_for(project);
+        let key = project_key(project);
         self.shared
             .views
             .read()
@@ -287,7 +294,7 @@ impl AutomationService {
     }
 
     pub fn runs(&self, project: &Path) -> Vec<RunView> {
-        let key = store::key_for(project);
+        let key = project_key(project);
         self.shared
             .views
             .read()
@@ -306,6 +313,11 @@ impl AutomationService {
             .clone()
     }
 
+    /// Keep any newer failure that arrived after the banner was shown.
+    pub fn dismiss_error(&self, shown: &str) {
+        self.shared.clear_matching_error(Some(shown));
+    }
+
     pub fn revision(&self) -> u64 {
         self.shared.revision.load(Ordering::Acquire)
     }
@@ -320,4 +332,21 @@ impl AutomationService {
             .unwrap_or_else(|error| error.into_inner()) = Some(waker);
         self.shared.wake();
     }
+}
+
+#[test]
+fn dismiss_only_acknowledges_the_displayed_failure() {
+    let service = AutomationService {
+        shared: Arc::new(Shared::new(mpsc::channel().0)),
+    };
+    service.shared.fail("run failed");
+    service.shared.fail("storage failed");
+    service.dismiss_error("run failed");
+    assert_eq!(service.error().as_deref(), Some("storage failed"));
+    let before = service.revision();
+    service.dismiss_error("storage failed");
+    assert!(service.revision() > before);
+    assert_eq!(service.error(), None);
+    service.shared.fail("storage failed");
+    assert_eq!(service.error().as_deref(), Some("storage failed"));
 }

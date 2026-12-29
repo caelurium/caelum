@@ -113,7 +113,6 @@ fn remove(
         return Err(WorktreeError::Locked);
     }
 
-    let path = Path::new(&entry.path);
     match (
         WorktreeChanges::inspect(&entry, &inventory.common)?,
         discard,
@@ -127,7 +126,7 @@ fn remove(
         }
         (_, Some(_)) => return Err(WorktreeError::WorktreeChanged),
         (None, None) => {
-            if !try_fast_remove(project.path(), path)? {
+            if !try_fast_remove(project.path(), &entry.path)? {
                 checked(project.path(), &["worktree", "remove", "--", &entry.path])?;
             }
         }
@@ -157,10 +156,11 @@ fn trash_cleanup_sender() -> &'static mpsc::Sender<(PathBuf, PathBuf)> {
 }
 
 /// Stage a clean worktree into a same-filesystem sibling trash folder so
-/// `git worktree prune` finishes immediately and recursive deletion runs off
+/// `git worktree remove` only unregisters this checkout and recursive deletion runs off
 /// the worktree actor. The caller has checked local files; submodules fall back to Git.
-fn try_fast_remove(project: &Path, worktree: &Path) -> Result<bool, WorktreeError> {
+fn try_fast_remove(project: &Path, path: &str) -> Result<bool, WorktreeError> {
     static TRASH_COUNTER: AtomicU64 = AtomicU64::new(0);
+    let worktree = Path::new(path);
     if !worktree.is_dir() || worktree.join(".gitmodules").exists() {
         return Ok(false);
     }
@@ -185,7 +185,7 @@ fn try_fast_remove(project: &Path, worktree: &Path) -> Result<bool, WorktreeErro
         let _ = fs::remove_dir(&trash_root);
         return Ok(false);
     }
-    if let Err(error) = checked(project, &["worktree", "prune", "--expire=now"]) {
+    if let Err(error) = checked(project, &["worktree", "remove", "--", path]) {
         let _ = fs::rename(&staged, worktree);
         let _ = fs::remove_dir(&trash_root);
         return Err(error);

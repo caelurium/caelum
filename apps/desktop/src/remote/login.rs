@@ -393,9 +393,7 @@ pub(crate) fn view(s: &Workspace, k: &Kit) -> El {
                         ui::Button::new("Open sign-in page")
                             .variant(ButtonVariant::Contrast)
                             .on_press_tx(move |_: &mut Workspace, tx| {
-                                if safe_url(&open) {
-                                    let _ = tx.open_url(&open);
-                                }
+                                let _ = tx.open_url(&open);
                             })
                             .build(k)
                             .key("vm-login-open")

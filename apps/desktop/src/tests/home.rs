@@ -176,14 +176,7 @@ fn home_keeps_native_selection_undo_and_both_drafts_across_navigation() {
         selection
     );
     assert!(element(&rt, "home-draft").focused);
-    key(
-        &mut rt,
-        Key::Command('z'),
-        Mods {
-            cmd: true,
-            ..Default::default()
-        },
-    );
+    cmd_key(&mut rt, 'z');
     assert_eq!(live(&rt.state).home.editor.text, "");
     assert_eq!(live(&rt.state).drafts[0].text, "Session draft");
 }

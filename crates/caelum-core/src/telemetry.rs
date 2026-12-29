@@ -1,13 +1,14 @@
 //! Local completed-turn accounting. The writer accepts bounded numeric records,
 //! never conversation content. Queries run behind already accepted writes.
 use caelum_protocol::{OpenCodeStats, OpenCodeStatsFilter, StatsProvider};
-use rusqlite::{params, Connection};
+use rusqlite::{params, Connection, ErrorCode};
 use std::{
     path::Path,
     sync::{
         atomic::{AtomicU64, Ordering},
         Arc, OnceLock,
     },
+    time::{Duration, Instant},
 };
 
 mod meter;
@@ -183,7 +184,29 @@ impl Store {
 }
 
 fn open(path: &Path) -> rusqlite::Result<Connection> {
-    let db = Connection::open(path)?;
+    open_with_retry(|| Connection::open(path))
+}
+
+fn open_with_retry(
+    mut connect: impl FnMut() -> rusqlite::Result<Connection>,
+) -> rusqlite::Result<Connection> {
+    // The previous writer can still be closing its WAL after workspace recovery.
+    // SQLite may return BUSY here without waiting for its normal busy timeout.
+    let deadline = Instant::now() + Duration::from_millis(250);
+    loop {
+        match connect().and_then(initialize) {
+            Err(e)
+                if e.sqlite_error_code() == Some(ErrorCode::DatabaseBusy)
+                    && Instant::now() < deadline =>
+            {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            result => return result,
+        }
+    }
+}
+
+fn initialize(db: Connection) -> rusqlite::Result<Connection> {
     db.execute_batch("PRAGMA journal_mode=WAL;
         CREATE TABLE IF NOT EXISTS turns (
             project_path TEXT NOT NULL,provider TEXT NOT NULL,session_id TEXT NOT NULL,turn_id TEXT NOT NULL,model TEXT NOT NULL,

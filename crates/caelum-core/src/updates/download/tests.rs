@@ -84,7 +84,7 @@ fn only_exact_official_platform_release_urls_are_installable() {
     }
 }
 
-fn read_request(stream: &mut std::net::TcpStream) -> String {
+pub(in crate::updates) fn read_request(stream: &mut std::net::TcpStream) -> String {
     stream
         .set_read_timeout(Some(Duration::from_secs(5)))
         .unwrap();

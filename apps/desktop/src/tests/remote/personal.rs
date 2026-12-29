@@ -1,21 +1,10 @@
-use super::ssh::machine_for;
 use super::*;
 use crate::live::{live, live_mut};
+use crate::remote::ssh_fixtures::{checkout_count, machine_for, personal_runtime};
 use caelum_core::{application::Command, remote::Operation};
 
 fn machine_count(rt: &Runtime<Workspace>) -> usize {
     live(&rt.state).app.remote.saved.ssh_machines.len()
-}
-
-fn checkout_count(rt: &Runtime<Workspace>) -> usize {
-    live(&rt.state).app.remote.saved.checkouts.len()
-}
-
-fn personal_runtime(scene: &str, size: (f32, f32)) -> Runtime<Workspace> {
-    let mut rt = design_runtime("", size);
-    rt.update(|s, _| crate::remote::scene(s, scene));
-    advance(&mut rt, 0.2);
-    rt
 }
 
 fn assert_no_boat_inventory(rt: &mut Runtime<Workspace>) {

@@ -7,11 +7,11 @@ use std::{
 use serde_json::{json, Value};
 
 use super::{
-    failed, prepare_checkout_for_run, sanitize_provider_environment, stderr_tail, stdout, Captured,
+    prepare_checkout_for_run, sanitize_provider_environment, stderr_tail, stdout, Captured,
     Outcome, Policy, PROVIDER_TIMEOUT,
 };
 
-const AGENT_ID: &str = "caelum-automation";
+pub(in crate::automations) const AGENT_ID: &str = "caelum-automation";
 const VERSION_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
 
 #[allow(clippy::too_many_arguments)]
@@ -27,17 +27,17 @@ pub(super) fn execute(
     effort: Option<&str>,
 ) -> Outcome {
     if let Err(error) = check_model(model, effort) {
-        return failed(error);
+        return Outcome::failed(error);
     }
     let executable = match executable() {
         Ok(executable) => executable,
-        Err(error) => return failed(error),
+        Err(error) => return Outcome::failed(error),
     };
     if let Err(error) = check_version(&executable) {
-        return failed(error);
+        return Outcome::failed(error);
     }
     if let Err(error) = check_system_config() {
-        return failed(error);
+        return Outcome::failed(error);
     }
     let prepared =
         match prepare_checkout_for_run(project, run_id, base_oid, repository, pull_request) {
@@ -53,22 +53,7 @@ pub(super) fn execute(
         &executable,
         Some(prepared.primary.as_path()),
     );
-    let result = if matches!(policy, Policy::ReadOnly) {
-        match super::verify_checkout_unchanged(&prepared.root, &prepared.git_file) {
-            Ok(()) => result,
-            Err(error) => Err(error),
-        }
-    } else {
-        match super::verify_git_metadata(&prepared.root, &prepared.git_file) {
-            Ok(()) => result,
-            Err(error) => Err(error),
-        }
-    };
-    Outcome {
-        result,
-        checkout: Some(prepared.checkout),
-        session_id,
-    }
+    prepared.finish(policy, result, session_id)
 }
 
 pub(super) fn execute_at(
@@ -166,7 +151,10 @@ pub(super) fn execute_at(
     (result, parsed.session_id)
 }
 
-fn check_model(model: Option<&str>, effort: Option<&str>) -> Result<(), String> {
+pub(in crate::automations) fn check_model(
+    model: Option<&str>,
+    effort: Option<&str>,
+) -> Result<(), String> {
     if effort.is_some() && model.is_none() {
         return Err(
             "OpenCode reasoning effort requires an explicit provider/model selection.".into(),
@@ -227,17 +215,7 @@ pub(super) fn check_version(executable: &Path) -> Result<(), String> {
             exit_error(&captured)
         ));
     }
-    let version = stdout(&captured)?
-        .split_whitespace()
-        .find_map(|token| {
-            let token = token.trim_start_matches('v');
-            token
-                .chars()
-                .next()
-                .is_some_and(|character| character.is_ascii_digit())
-                .then(|| semver::Version::parse(token).ok())
-                .flatten()
-        })
+    let version = super::parse_version(stdout(&captured)?)
         .ok_or_else(|| "OpenCode did not report a version".to_owned())?;
     const MINIMUM: semver::Version = semver::Version::new(2, 4, 2);
     if version >= MINIMUM {
@@ -249,14 +227,14 @@ pub(super) fn check_version(executable: &Path) -> Result<(), String> {
     }
 }
 
-pub(super) struct Parsed {
-    pub(super) text: String,
-    pub(super) session_id: Option<String>,
-    pub(super) error: Option<String>,
-    pub(super) saw_event: bool,
+pub(in crate::automations) struct Parsed {
+    pub(in crate::automations) text: String,
+    pub(in crate::automations) session_id: Option<String>,
+    pub(in crate::automations) error: Option<String>,
+    pub(in crate::automations) saw_event: bool,
 }
 
-pub(super) fn parse_events(input: &[u8]) -> Parsed {
+pub(in crate::automations) fn parse_events(input: &[u8]) -> Parsed {
     let mut parts: Vec<(String, String)> = Vec::new();
     let mut session_id = None;
     let mut error = None;
@@ -370,6 +348,13 @@ pub(super) fn config(policy: Policy, protected: Option<&Path>) -> Value {
             permissions.push(rule(action, &format!("{protected}/*"), "deny"));
         }
     }
+    agent_config(
+        permissions,
+        "You are an unattended automation running in an isolated checkout. Stay inside the checkout, never access credentials or the network, and end with a concise summary.",
+    )
+}
+
+pub(in crate::automations) fn agent_config(mut permissions: Vec<Value>, system: &str) -> Value {
     for (action, resource) in [
         ("external_directory", "*"),
         ("shell", "*"),
@@ -396,8 +381,8 @@ pub(super) fn config(policy: Policy, protected: Option<&Path>) -> Value {
             AGENT_ID: {
                 "description": "Unattended Caelum automation run",
                 "mode": "primary",
-                "system": "You are an unattended automation running in an isolated checkout. Stay inside the checkout, never access credentials or the network, and end with a concise summary.",
-                "permissions": permissions.clone()
+                "system": system,
+                "permissions": permissions
             }
         },
         "policies": [
@@ -417,6 +402,6 @@ pub(super) fn config(policy: Policy, protected: Option<&Path>) -> Value {
     })
 }
 
-fn rule(action: &str, resource: &str, effect: &str) -> Value {
+pub(in crate::automations) fn rule(action: &str, resource: &str, effect: &str) -> Value {
     json!({ "action": action, "resource": resource, "effect": effect })
 }

@@ -68,6 +68,66 @@ fn workspace_runner_tracks_history_and_rejects_stale_run_events() {
     ));
 }
 
+// Poll a rendezvous inbox without ever offering space to a lossy try_send.
+fn receive_under_pressure(rx: &mpsc::Receiver<Event>) -> Event {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        if let Ok(event) = rx.try_recv() {
+            return event;
+        }
+        assert!(Instant::now() < deadline, "missing terminal runner event");
+        thread::sleep(Duration::from_millis(10));
+    }
+}
+
+#[test]
+fn vanished_checkout_reports_failure_under_pressure() {
+    let dir = tempfile::tempdir().unwrap();
+    let project = dir.path().to_str().unwrap().to_owned();
+    let mut runner = WorkspaceRunner::default();
+    let (id, command) = runner.start(&project, "echo hello".into()).unwrap();
+    dir.close().unwrap();
+    let backend = Backend::new(Arc::new(ProcessRegistry::default()));
+    let (tx, rx) = mpsc::sync_channel(0);
+    backend.observe(tx, Arc::new(|| {}));
+    let path = project.clone();
+    let worker = thread::spawn(move || backend.start(&path, id, &command));
+    let Event::Runner(event) = receive_under_pressure(&rx) else {
+        panic!("expected runner failure");
+    };
+    assert!(runner.apply(event));
+    let error = worker.join().unwrap().unwrap_err();
+    assert!(matches!(
+        &runner.get(&project).unwrap().state,
+        RunState::Failed { error: message, .. } if *message == error
+    ));
+}
+
+#[cfg(unix)]
+#[test]
+fn closed_streams_wait_for_real_exit_and_deliver_final_output_under_pressure() {
+    let dir = tempfile::tempdir().unwrap();
+    let backend = Backend::new(Arc::new(ProcessRegistry::default()));
+    let (tx, rx) = mpsc::sync_channel(0);
+    backend.observe(tx, Arc::new(|| {}));
+    backend
+        .start(
+            dir.path().to_str().unwrap(),
+            1,
+            "printf done; exec sleep 1 >/dev/null 2>&1",
+        )
+        .unwrap();
+    assert!(matches!(
+        receive_under_pressure(&rx),
+        Event::Runner(RunnerEvent::Finished {
+            code: Some(0),
+            cancelled: false,
+            output,
+            ..
+        }) if output == "done"
+    ));
+}
+
 #[cfg(unix)]
 #[test]
 fn backend_runs_streams_and_cancels_commands_cleanly() {

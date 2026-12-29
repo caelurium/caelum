@@ -126,14 +126,10 @@ pub(crate) const SCENES: &[Scene] = &[
     ("turn-timing", turns::timed_turn),
     ("overlapping-edits", |s| turns::overlapping_edits(s, false)),
     ("overlapping-edits-many", |s| {
-        turns::overlapping_edits(s, true)
+        scene(s, "overlapping-edits-many")
     }),
-    ("turn-summary", |s| {
-        turns::turn_summary(s, "patch-multi", true)
-    }),
-    ("turn-summary-compact", |s| {
-        turns::turn_summary(s, "patch-short", false)
-    }),
+    ("turn-summary", |s| scene(s, "turn-summary")),
+    ("turn-summary-compact", |s| scene(s, "turn-summary-compact")),
     ("message-actions", |s| turns::message_actions(s)),
     ("steering", |s| turns::steering(s)),
     ("work-fold", |s| super::work::fold(s, "work-fold")),
@@ -252,15 +248,7 @@ pub(crate) const SCENES: &[Scene] = &[
         session.remote_id = Some("session-cost".into());
         session.conversation.used_tokens = Some(184_000);
         session.conversation.context_window = Some(200_000);
-        l.preview_spend(
-            0,
-            caelum_core::telemetry::SessionSpend {
-                turns: 12,
-                priced: 10,
-                estimated: 2,
-                usd: Some(1.486),
-            },
-        );
+        preview_spend(l);
     }),
     ("translucent", |s| {
         scene(s, "messages");
@@ -317,12 +305,8 @@ pub(crate) const SCENES: &[Scene] = &[
     ("models-empty", |s| scene(s, "models-empty")),
     ("usage-loading", |s| scene(s, "usage-loading")),
     ("files", |s| scene(s, "files")),
-    ("mermaid", |s| {
-        super::mermaid::scene(s, "mermaid");
-    }),
-    ("mermaid-architecture", |s| {
-        super::mermaid::scene(s, "mermaid-architecture");
-    }),
+    ("mermaid", |s| scene(s, "mermaid")),
+    ("mermaid-architecture", |s| scene(s, "mermaid-architecture")),
     ("diagram-inspector", |s| {
         super::mermaid::scene(s, "mermaid-architecture");
         let (_, fence) = include_str!("../../preview/fixtures/architecture.md")
@@ -331,15 +315,9 @@ pub(crate) const SCENES: &[Scene] = &[
         let (source, _) = fence.split_once("\n```").unwrap();
         crate::diagrams::inspect(s, source.into());
     }),
-    ("mermaid-sequence", |s| {
-        super::mermaid::scene(s, "mermaid-sequence");
-    }),
-    ("mermaid-fallback", |s| {
-        super::mermaid::scene(s, "mermaid-fallback");
-    }),
-    ("markdown-preview", |s| {
-        super::mermaid::scene(s, "markdown-preview");
-    }),
+    ("mermaid-sequence", |s| scene(s, "mermaid-sequence")),
+    ("mermaid-fallback", |s| scene(s, "mermaid-fallback")),
+    ("markdown-preview", |s| scene(s, "markdown-preview")),
     ("files-loading", |s| scene(s, "files-loading")),
     ("changes-empty", |s| scene(s, "changes-empty")),
     ("changes-statuses", |s| scene(s, "changes-statuses")),
@@ -452,15 +430,7 @@ pub(crate) const SCENES: &[Scene] = &[
         });
         let l = crate::live::live_mut(s);
         l.app.sessions[0].remote_id = Some("monitor-session".into());
-        l.preview_spend(
-            0,
-            caelum_core::telemetry::SessionSpend {
-                turns: 12,
-                priced: 10,
-                estimated: 2,
-                usd: Some(1.486),
-            },
-        );
+        preview_spend(l);
         crate::monitor::preview(s, caelum_core::application::MonitorKind::Session);
     }),
     ("monitor-workspace", |s| {
@@ -469,14 +439,7 @@ pub(crate) const SCENES: &[Scene] = &[
     }),
     ("monitor-delivery", |s| {
         scene(s, "session-review-feedback");
-        let l = crate::live::live_mut(s);
-        let checkout = l
-            .app
-            .services
-            .checkouts
-            .get_mut("/projects/caelum")
-            .unwrap();
-        checkout.git.as_mut().unwrap().branch = Some("feat/session-navigation".into());
+        super::delivery_git(s);
         crate::monitor::preview(s, caelum_core::application::MonitorKind::Delivery);
     }),
     ("performance", |s| {
@@ -521,6 +484,18 @@ pub(crate) const SCENES: &[Scene] = &[
         super::density_scene(s, TranscriptDensity::Relaxed)
     }),
 ];
+
+fn preview_spend(l: &mut crate::live::Live) {
+    l.preview_spend(
+        0,
+        caelum_core::telemetry::SessionSpend {
+            turns: 12,
+            priced: 10,
+            estimated: 2,
+            usd: Some(1.486),
+        },
+    );
+}
 
 fn history(state: &mut Workspace, action: caelum_core::application::HistoryAction) {
     use caelum_core::application::{Command, Event, Provider, Reply, Scope};

@@ -100,3 +100,76 @@ async fn websocket_writes_wait_until_the_socket_has_sent_the_message() {
     );
     server.await.unwrap();
 }
+
+#[test]
+fn reply_then_completion_before_write_confirmation_releases_the_turn_id() {
+    use super::{transport, AtomicBool, CodexError, Project, TestDirectory, Value};
+
+    let dir = TestDirectory::new();
+    let project = Project::open(dir.project()).unwrap();
+    let provider = dir.provider();
+    let events = provider.subscribe();
+    let (tx, mut writes) = tokio::sync::mpsc::channel::<websocket::Outgoing>(1);
+    let (stop, _closing) = tokio::sync::watch::channel(false);
+    let (input, messages) = std::sync::mpsc::channel();
+    let writer = transport::Writer {
+        tx,
+        stop,
+        live: AtomicBool::new(true).into(),
+    };
+    std::thread::scope(|scope| {
+        let client = scope.spawn(|| {
+            let connection = provider
+                .initialize(
+                    &project,
+                    AtomicBool::new(true).into(),
+                    writer,
+                    Box::new(messages.into_iter()),
+                )
+                .unwrap();
+            let start = |id| connection.request("turn/start", json!({"threadId":id}));
+            start("first").unwrap();
+            start("second").unwrap();
+            assert!(matches!(
+                start("unconfirmed"),
+                Err(CodexError::Transport(_))
+            ));
+            assert!(matches!(
+                start("blocked"),
+                Err(CodexError::ConnectionClosed)
+            ));
+        });
+        let mut read = || {
+            let (line, ack) = writes.blocking_recv().unwrap();
+            (
+                serde_json::from_str::<Value>(&line).unwrap()["id"].clone(),
+                ack,
+            )
+        };
+        let send = |message: Value| input.send(Ok(message.to_string())).unwrap();
+        let (init, ack) = read();
+        send(json!({"id":init, "result":{"userAgent":"caelum/0.143.0"}}));
+        ack.send(Ok(())).unwrap();
+        read().1.send(Ok(())).unwrap(); // initialized
+        let reply = |id: Value| send(json!({"id":id,"result":{"turn":{"id":"same"}}}));
+        let event = |method: &str, owner: &str| {
+            send(json!({"method":method,"params":{"turn":{"id":"same"}}}));
+            let event = events.recv_timeout(Duration::from_secs(2)).unwrap();
+            assert_eq!(event.method, method);
+            assert_eq!(event.params["threadId"], owner);
+        };
+        // Hold the caller in the write until the reader has published completion.
+        let (id, ack) = read();
+        reply(id);
+        event("turn/completed", "first");
+        ack.send(Ok(())).unwrap();
+        let (id, ack) = read();
+        event("turn/started", "second");
+        event("turn/completed", "second");
+        reply(id);
+        ack.send(Ok(())).unwrap();
+        drop(read().1); // Enqueued, but no write confirmation.
+        drop(writes);
+        client.join().unwrap();
+    });
+}

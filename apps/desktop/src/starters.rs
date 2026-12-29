@@ -9,8 +9,6 @@ use rune_kit::Kit;
 
 use crate::{Workspace, live::live_mut, ui};
 
-const MAX_ACTIONS: usize = 3;
-
 struct Starter {
     label: String,
     prompt: String,
@@ -120,7 +118,6 @@ fn suggestions(app: &Application, project: &str) -> Vec<Starter> {
             prompt: "Review the uncommitted changes in this checkout. Summarize what changed, then flag risks and missing tests.".into(),
         });
     }
-    starters.truncate(MAX_ACTIONS);
     starters
 }
 
