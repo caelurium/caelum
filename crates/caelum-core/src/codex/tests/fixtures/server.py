@@ -127,6 +127,9 @@ class Client(BaseHTTPRequestHandler):
             return
         if rid is None:
             return
+        if method in ('thread/start', 'thread/resume', 'thread/fork') and (cwd / 'record-mcp').exists():
+            with (cwd / 'mcp.jsonl').open('a') as log:
+                log.write(json.dumps([method, params.pop('config', None)]) + '\n')
         if method == 'initialize':
             assert params['capabilities']['experimentalApi'] is True
             if (root / f'reject-{os.getpid()}').exists():
@@ -231,6 +234,10 @@ class Client(BaseHTTPRequestHandler):
         elif method == 'config/read':
             assert params['cwd'] == str(project)
             config = {'model': 'configured-model', 'model_context_window': 96000}
+            if (project / 'config-unavailable').exists():
+                return error('config unavailable')
+            if (project / 'mcp-servers.json').exists():
+                config['mcp_servers'] = json.loads((project / 'mcp-servers.json').read_text())
             if (project / 'fast-config').exists():
                 config['service_tier'] = 'fast'
             reply(config=config)

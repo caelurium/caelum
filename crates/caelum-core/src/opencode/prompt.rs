@@ -78,6 +78,7 @@ impl OpenCodeProvider {
         let server = self.server(&project)?;
         let session = self.session_metadata(&server, &project, session_id)?;
         select_model(&server, &project, &session, model, effort)?;
+        self.ensure_mcp(&server, &project);
         server.prompt(session_id, prompt, message_id, skills, None)
     }
 
@@ -114,6 +115,7 @@ impl OpenCodeProvider {
         let project = self.project(project_path)?;
         let server = self.server(&project)?;
         self.session_metadata(&server, &project, session_id)?;
+        self.ensure_mcp(&server, &project);
         server.prompt(session_id, prompt, Some(message_id), skills, Some(delivery))
     }
 }

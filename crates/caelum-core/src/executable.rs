@@ -5,7 +5,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-fn directories() -> Vec<PathBuf> {
+pub(crate) fn directories() -> Vec<PathBuf> {
     search_paths(env::var_os("PATH"), env::var_os("HOME"))
 }
 

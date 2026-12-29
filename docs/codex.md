@@ -24,6 +24,13 @@ New threads default to **Ask** (`workspace-write`, `untrusted`). **Ask** and **A
 
 Local projects share a detached `codex app-server` for the same Codex home. Each checkout has its own authenticated loopback WebSocket. Quitting or rebuilding Caelum disconnects those clients and leaves running turns on the server. Reopening a checkout resumes its active threads, including pending questions and approvals. Use **Cancel turn** to stop a turn. [VM sessions](remote-machines.md) forward the VM’s WebSocket app-server instead.
 
+For [desktop session tools](api.md#mcp-in-local-sessions), Caelum checks the
+checkout’s effective `config/read` result before `thread/start`, `thread/fork`
+and `thread/resume`. It supplies only `mcp_servers.caelum` as a request
+override and skips it if the name is already configured (even if disabled) or
+the configuration cannot be read. Codex keeps the existing configuration of
+already loaded threads. No `config.toml` changes are needed.
+
 The implementation follows the current [Codex app-server documentation](https://developers.openai.com/codex/app-server) and [authentication documentation](https://developers.openai.com/codex/auth). JSON-RPC responses are correlated independently from notifications; output deltas and item lifecycle events are forwarded to the desktop. Command execution and file-change approval requests are shown inline in the requesting session. Cancelling a turn sends `turn/interrupt`. If the server itself exits, Caelum starts a new one on reconnect and can recover persisted history. After a CLI update, Caelum replaces the old server on an idle reconnect.
 
 History uses `thread/turns/list` with `itemsView: "full"`, newest-first pages and opaque cursors. Native items cross the desktop boundary intact and share stable identities with live events.

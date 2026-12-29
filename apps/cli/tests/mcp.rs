@@ -8,6 +8,60 @@ use std::{
     time::Duration,
 };
 
+#[cfg(unix)]
+#[test]
+fn chat_exposes_its_own_stdio_adapter_only_for_a_live_desktop() {
+    use std::{fs, os::unix::fs::PermissionsExt, path::Path};
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().canonicalize().unwrap();
+    let agy = root.join("agy");
+    fs::write(
+        &agy,
+        include_str!("../../../crates/caelum-core/src/antigravity/tests/fixtures/server.py"),
+    )
+    .unwrap();
+    fs::set_permissions(&agy, fs::Permissions::from_mode(0o755)).unwrap();
+    let cli = Path::new(env!("CARGO_BIN_EXE_caelum"))
+        .canonicalize()
+        .unwrap();
+    let state = root.join("custom workspace.json");
+    let api = state.with_extension("api.json");
+    let chat = || {
+        let output = Command::new(&cli)
+            .current_dir(&root)
+            .env("HOME", &root)
+            .env("CAELUM_ANTIGRAVITY_BIN", &agy)
+            .env_remove("CAELUM_STATE")
+            .env("CAELUM_RUNE_STATE", "custom workspace.json")
+            .args(["chat", "--provider", "antigravity"])
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+    };
+    let server = Server::start(api.clone(), || {}).unwrap();
+    chat();
+    let stale = fs::read(&api).unwrap();
+    drop(server);
+    fs::write(api, stale).unwrap();
+    chat();
+
+    let requests: Vec<Value> = fs::read_to_string(root.join("mcp.jsonl"))
+        .unwrap()
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    assert_eq!(
+        json!(requests),
+        json!([
+            ["session/new", [{
+                "name": "caelum", "command": cli, "args": ["mcp"],
+                "env": [{"name": "CAELUM_STATE", "value": state}]
+            }]],
+            ["session/new", []]
+        ])
+    );
+}
+
 #[test]
 fn stdio_client_can_discover_and_prompt_an_existing_session() {
     let mut app = Workspace::default();

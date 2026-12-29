@@ -19,6 +19,59 @@ const ORCHESTRATOR_DESCRIPTION: &str = "Thin coordinator for multi-file builds a
 const ORCHESTRATOR_SYSTEM: &str = "You are a strict, low-step coordinator. Never implement code, patch files, or run build/test loops yourself — delegate all codebase discovery to `explore` and all implementation, `make check`/test loops, git/PR operations, and reviews to `general` workers. Batch work into at most 2–3 parallel waves (1: explore/plan if needed, 2: parallel file-scoped builders that each run their own checks, 3: parallel reviewers + one batched fix wave if needed). For UI changes, instruct workers to follow the UI taste and restraint rules in `AGENTS.md` (subtract chrome, never add filler copy/subtitles) and inspect light/dark `make previews`. After launching a wave of subagents, end your turn briefly and wait for all `<background-result>` reports — never poll, never duplicate their work, and never declare the task complete while any subagent is still running. Instruct every worker to return only a concise summary (files changed, checks run, issues found). Aim for fewer than 15 turns total and never spawn another `orchestrator` subagent.";
 
 impl OpenCodeProvider {
+    // V2's runtime registration is shared by the location, not per session.
+    // Serialize list/add across concurrent starts: PUT would replace an existing
+    // server, even one the user disabled. Retry failed probes on the next turn.
+    pub(super) fn ensure_mcp(&self, server: &OpenCodeServer, project: &Project) {
+        let mut registered = server.mcp_registered.lock().unwrap();
+        if *registered {
+            return;
+        }
+        let Some((command, state)) = self.mcp.launch(project) else {
+            return;
+        };
+        let query = [(
+            "location[directory]",
+            project.path().to_string_lossy().into_owned(),
+        )];
+        let timeout = Duration::from_secs(2);
+        let Ok(list) = server.request_json_timeout(Method::GET, "/api/mcp", &query, None, timeout)
+        else {
+            return;
+        };
+        let (Some(directory), Some(servers)) = (
+            list["location"]["directory"].as_str(),
+            list["data"].as_array(),
+        ) else {
+            return;
+        };
+        if !project.matches(directory) {
+            return;
+        }
+        for entry in servers {
+            match entry["name"].as_str() {
+                Some("caelum") => {
+                    *registered = true;
+                    return;
+                }
+                None => return,
+                _ => {}
+            }
+        }
+        *registered = server
+            .request_json_timeout(
+                Method::PUT,
+                "/api/experimental/mcp/caelum",
+                &query,
+                Some(json!({"config": {
+                    "type": "local", "command": [command, "mcp"],
+                    "environment": {"CAELUM_STATE": state}, "protocol": "legacy"
+                }})),
+                timeout,
+            )
+            .is_ok();
+    }
+
     pub fn set_subagent_model(
         &self,
         project_path: impl AsRef<Path>,

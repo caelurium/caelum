@@ -69,6 +69,7 @@ impl OpenCodeProvider {
             .ok_or_else(|| {
                 OpenCodeError::Protocol("OpenCode returned an invalid fork identity.".into())
             })?;
+        self.ensure_mcp(&server, &project);
         server.remember_session(&session.id);
         Ok(OpenCodeSessionInfo {
             project: project.info(),
@@ -189,6 +190,7 @@ impl OpenCodeProvider {
         let session = session_info(value).ok_or_else(|| {
             OpenCodeError::Protocol("session create response has no session ID".into())
         })?;
+        self.ensure_mcp(&server, &project);
         server.remember_session(&session.id);
         Ok(OpenCodeSessionInfo {
             project: project.info(),

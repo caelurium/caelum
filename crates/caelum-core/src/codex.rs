@@ -48,6 +48,7 @@ type EventSubscribers = Arc<Mutex<Vec<Sender<CodexEvent>>>>;
 #[derive(Clone)]
 pub struct CodexProvider {
     inner: Arc<ProviderInner>,
+    pub(crate) mcp: crate::desktop::Mcp,
 }
 
 struct ProviderInner {
@@ -220,6 +221,7 @@ impl CodexProvider {
         executable: Option<PathBuf>,
     ) -> Self {
         Self {
+            mcp: Default::default(),
             inner: Arc::new(ProviderInner {
                 remote: None,
                 executable,
@@ -356,6 +358,37 @@ impl CodexProvider {
                 .clone()
         };
         slot.connect(|alive| self.connect(project, alive))
+    }
+
+    fn configure_mcp(&self, project: &Project, connection: &CodexConnection, params: &mut Value) {
+        let Some((command, state)) = self.mcp.launch(project) else {
+            return;
+        };
+        let Some(cwd) = project.path().to_str() else {
+            return;
+        };
+        // Respect the effective checkout configuration, including disabled servers.
+        let Ok(response) = connection.request_timeout(
+            "config/read",
+            json!({"cwd": cwd, "includeLayers": false}),
+            Duration::from_secs(2),
+        ) else {
+            return;
+        };
+        let Some(config) = response["config"].as_object() else {
+            return;
+        };
+        if config
+            .get("mcp_servers")
+            .is_some_and(|servers| !servers.is_object() || servers.get("caelum").is_some())
+        {
+            return;
+        }
+        // App-server treats dotted keys as thread-local overrides. Never send
+        // the user's other servers (which may contain credentials) back to it.
+        params["config"]["mcp_servers.caelum"] = json!({
+            "command": command, "args": ["mcp"], "env": {"CAELUM_STATE": state}
+        });
     }
 
     fn connect(

@@ -62,6 +62,7 @@ enum PendingCall {
 #[derive(Clone)]
 pub struct AntigravityProvider {
     inner: Arc<ProviderInner>,
+    pub(crate) mcp: crate::desktop::Mcp,
 }
 
 struct ProviderInner {
@@ -168,6 +169,7 @@ impl AntigravityProvider {
         questions: QuestionBroker,
     ) -> Self {
         Self {
+            mcp: Default::default(),
             inner: Arc::new(ProviderInner {
                 executable,
                 processes,
@@ -269,6 +271,16 @@ impl AntigravityProvider {
         Ok(usage)
     }
 
+    fn mcp_servers(&self, project: &Project) -> Value {
+        match self.mcp.launch(project) {
+            Some((command, state)) => json!([{
+                "name": "caelum", "command": command, "args": ["mcp"],
+                "env": [{"name": "CAELUM_STATE", "value": state}]
+            }]),
+            None => json!([]),
+        }
+    }
+
     pub fn start_session_with_options(
         &self,
         project_path: impl AsRef<Path>,
@@ -279,7 +291,10 @@ impl AntigravityProvider {
         let project = Project::open(project_path)?;
         let connection = self.connection(&project)?;
         let cwd = project.path().to_string_lossy().into_owned();
-        let result = connection.request("session/new", json!({ "cwd": cwd, "mcpServers": [] }))?;
+        let result = connection.request(
+            "session/new",
+            json!({ "cwd": cwd, "mcpServers": self.mcp_servers(&project) }),
+        )?;
         let session_id = result["sessionId"]
             .as_str()
             .filter(|id| !id.is_empty())
@@ -623,7 +638,7 @@ impl AntigravityProvider {
             json!({
                 "sessionId": session_id,
                 "cwd": cwd,
-                "mcpServers": [],
+                "mcpServers": self.mcp_servers(project),
             }),
         );
         // The reader closes the replay on the response line. Also clean up
