@@ -19,6 +19,23 @@ class ScopeTests(unittest.TestCase):
         self.assertEqual(fixture["native_desktop"], "true")
         self.assertIn("home", fixture["previews"].split())
 
+    def test_only_application_paths_use_one_linux_package(self):
+        for path in ("apps/cli/src/main.rs", "apps/desktop/src/main.rs",
+                     "crates/caelum-core/src/application/persistence.rs"):
+            with self.subTest(path=path):
+                checks = scope([path, "README.md"])
+                self.assertEqual(checks["macos_package"], "true")
+                self.assertEqual(checks["linux_package"], "true")
+                self.assertEqual(checks["package_arm64"], "false")
+
+        for path in ("scripts/release/linux_appimage.py", ".github/workflows/ci.yml",
+                     "apps/desktop/assets/linux/AppRun", "Cargo.lock", "apps/desktop/build.rs",
+                     "crates/caelum-core/Cargo.toml", ".cargo/config.toml", "scripts/dev/ci_scope.py"):
+            with self.subTest(path=path):
+                checks = scope(["apps/desktop/src/main.rs", path])
+                self.assertEqual(checks["package_arm64"], "true")
+        self.assertEqual(scope([])["package_arm64"], "true")
+
     def test_package_changes_always_exercise_release_paths(self):
         jobs = {"native_desktop", "linux_package", "macos_package"}
 
@@ -33,7 +50,9 @@ class ScopeTests(unittest.TestCase):
         linux = ".github/workflows/linux-desktop.yml"
         mac = "scripts/release/package_macos_assets.sh"
         self.assertEqual(selected(tooling + [linux]), {"linux_package"})
+        self.assertEqual(scope(tooling + [linux])["package_arm64"], "true")
         self.assertEqual(selected([mac]), {"macos_package"})
+        self.assertEqual(scope([mac])["package_arm64"], "false")
         self.assertEqual(selected([mac, "scripts/release/package_linux_assets.sh"]),
                          {"macos_package", "linux_package"})
         previews = ".github/workflows/previews.yml"
