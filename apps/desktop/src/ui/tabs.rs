@@ -18,7 +18,6 @@ use std::{rc::Rc, time::Duration};
 use crate::{
     PLUS, Workspace,
     live::{live, live_mut},
-    ui,
 };
 use caelum_core::{
     application::{FeedSession, Workspace as Application},
@@ -435,7 +434,7 @@ fn identity<'a>(app: &'a Application, tab: &Open) -> (&'a str, &'static str) {
             let session = &app.sessions[*index];
             (
                 title_line(session.display_title()),
-                ui::provider_name(session.scope.provider),
+                session.scope.provider.name(),
             )
         }
         Open::Vm(link) => link
@@ -609,7 +608,7 @@ pub(super) fn plus(k: &Kit) -> El {
 
 pub(crate) fn strip(s: &Workspace, k: &Kit, viewport: Option<f32>) -> El {
     if let Some((rail, width)) = pins::rail(s, k, viewport) {
-        let room = viewport.map(|v| (v - width - layout::GAP).max(0.));
+        let room = viewport.map(|v| (v - width).max(0.));
         return row()
             .center_y()
             .w_full()

@@ -350,6 +350,24 @@ fn execution(s: &Workspace, k: &Kit, layers: &mut Vec<El>, editor: &Editor, comp
 
 fn model_and_effort(s: &Workspace, k: &Kit, layers: &mut Vec<El>, editor: &Editor) -> (El, El) {
     const DEFAULT: &str = "Provider default";
+
+    fn options(
+        saved: &str,
+        catalog: impl Iterator<Item = (String, String)>,
+    ) -> (Vec<(String, String)>, Vec<String>, usize) {
+        let mut items = vec![(DEFAULT.into(), String::new())];
+        items.extend(catalog);
+        let index = items
+            .iter()
+            .position(|(_, id)| id == saved)
+            .unwrap_or_else(|| {
+                items.push((saved.to_owned(), saved.to_owned()));
+                items.len() - 1
+            });
+        let labels = items.iter().map(|(label, _)| label.clone()).collect();
+        (items, labels, index)
+    }
+
     let l = live(s);
     let provider = super::application_provider(editor.provider);
     let scope = l
@@ -384,20 +402,14 @@ fn model_and_effort(s: &Workspace, k: &Kit, layers: &mut Vec<El>, editor: &Edito
         return (model, effort);
     };
     let saved_model = editor.model.text.trim();
-    let mut models: Vec<(String, String)> = vec![(DEFAULT.into(), String::new())];
-    for m in &catalog.models {
-        models.push((m.name.clone(), m.id.clone()));
-    }
-    if !saved_model.is_empty() && !models.iter().any(|(_, id)| id == saved_model) {
-        models.push((saved_model.to_owned(), saved_model.to_owned()));
-    }
-    let model_labels: Vec<String> = models.iter().map(|(label, _)| label.clone()).collect();
-    let current_model_label = models
-        .iter()
-        .find(|(_, id)| id == saved_model)
-        .map(|(label, _)| label.as_str())
-        .unwrap_or(DEFAULT);
-    let model_pairs = models.clone();
+    let (model_pairs, model_labels, index) = options(
+        saved_model,
+        catalog
+            .models
+            .iter()
+            .map(|m| (m.name.clone(), m.id.clone())),
+    );
+    let current_model_label = model_labels[index].as_str();
     let catalog_models = catalog.models.clone();
     let model_control = choices::select(s, Menu::Model, &model_labels, Some(current_model_label))
         .on_choose(move |s: &mut Workspace, value, _| {
@@ -432,24 +444,18 @@ fn model_and_effort(s: &Workspace, k: &Kit, layers: &mut Vec<El>, editor: &Edito
     let saved_effort = editor.effort.text.trim();
     let effort_control =
         if let Some(efforts) = selected_model.map(|m| &m.efforts).filter(|e| !e.is_empty()) {
-            let mut items: Vec<(String, String)> = vec![(DEFAULT.into(), String::new())];
-            for e in efforts {
-                let label = if e.name.trim().is_empty() {
-                    e.id.clone()
-                } else {
-                    e.name.clone()
-                };
-                items.push((label, e.id.clone()));
-            }
-            if !saved_effort.is_empty() && !items.iter().any(|(_, id)| id == saved_effort) {
-                items.push((saved_effort.to_owned(), saved_effort.to_owned()));
-            }
-            let labels: Vec<String> = items.iter().map(|(label, _)| label.clone()).collect();
-            let current = items
-                .iter()
-                .find(|(_, id)| id == saved_effort)
-                .map(|(label, _)| label.as_str())
-                .unwrap_or(DEFAULT);
+            let (items, labels, index) = options(
+                saved_effort,
+                efforts.iter().map(|e| {
+                    let label = if e.name.trim().is_empty() {
+                        &e.id
+                    } else {
+                        &e.name
+                    };
+                    (label.clone(), e.id.clone())
+                }),
+            );
+            let current = labels[index].as_str();
             choices::select(s, Menu::Effort, &labels, Some(current))
                 .on_choose(move |s: &mut Workspace, value, _| {
                     let id = items

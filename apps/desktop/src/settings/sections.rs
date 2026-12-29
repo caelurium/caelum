@@ -32,6 +32,31 @@ fn reset_worktrees(s: &mut Workspace) {
     p.projects_directory.clear();
 }
 
+fn pick_path(
+    page: Page,
+    folder: bool,
+    accept: fn(&mut Workspace, String),
+) -> impl Fn(&mut Workspace, &mut rune::Tx) {
+    move |s, tx| {
+        let route = live(s).panels.route_id();
+        let picked = move |s: &mut Workspace, result: rune::FileDialogResult, _: &mut rune::Tx| {
+            if !picker_owner(s, route, page) {
+                return;
+            }
+            match result {
+                Ok(Some(path)) => accept(s, path.to_string_lossy().into_owned()),
+                Err(error) => live_mut(s).app.error = Some(error.to_string()),
+                Ok(None) => {}
+            }
+        };
+        if folder {
+            tx.open_folder(FileDialogOptions::default(), picked);
+        } else {
+            tx.open_file(FileDialogOptions::default(), picked);
+        }
+    }
+}
+
 fn projects_directory(s: &Workspace, k: &Kit) -> El {
     let root = &live(s).app.preferences.projects_directory;
     let path = if root.is_empty() { "~/Projects" } else { root };
@@ -50,25 +75,9 @@ fn projects_directory(s: &Workspace, k: &Kit) -> El {
         .child(
             Button::new("Browse…")
                 .variant(ButtonVariant::Neutral)
-                .on_press_tx(|s: &mut Workspace, tx| {
-                    let route = live(s).panels.route_id();
-                    tx.open_folder(
-                        FileDialogOptions::default(),
-                        move |s: &mut Workspace, result, _| {
-                            if !picker_owner(s, route, Page::Worktrees) {
-                                return;
-                            }
-                            match result {
-                                Ok(Some(path)) => {
-                                    live_mut(s).app.preferences.projects_directory =
-                                        path.to_string_lossy().into_owned()
-                                }
-                                Err(error) => live_mut(s).app.error = Some(error.to_string()),
-                                Ok(None) => {}
-                            }
-                        },
-                    );
-                })
+                .on_press_tx(pick_path(Page::Worktrees, true, |s, path| {
+                    live_mut(s).app.preferences.projects_directory = path;
+                }))
                 .build(k)
                 .key("projects-directory-browse"),
         );
@@ -135,27 +144,9 @@ pub(super) fn worktrees(s: &Workspace, k: &Kit) -> El {
                 .child(
                     Button::new("Browse…")
                         .variant(ButtonVariant::Neutral)
-                        .on_press_tx(|s: &mut Workspace, tx| {
-                            let route = live(s).panels.route_id();
-                            tx.open_folder(
-                                FileDialogOptions::default(),
-                                move |s: &mut Workspace, result, _| {
-                                    if !picker_owner(s, route, Page::Worktrees) {
-                                        return;
-                                    }
-                                    match result {
-                                        Ok(Some(path)) => live_mut(s)
-                                            .panels
-                                            .directory
-                                            .replace_text(path.to_string_lossy().into_owned()),
-                                        Err(error) => {
-                                            live_mut(s).app.error = Some(error.to_string())
-                                        }
-                                        _ => {}
-                                    }
-                                },
-                            )
-                        })
+                        .on_press_tx(pick_path(Page::Worktrees, true, |s, path| {
+                            live_mut(s).panels.directory.replace_text(path);
+                        }))
                         .build(k)
                         .key("worktree-browse")
                         .self_center(),
@@ -474,24 +465,9 @@ pub(super) fn about(s: &Workspace, k: &Kit) -> El {
         row().justify_end().child(
             Button::new("Import JSON…")
                 .variant(ButtonVariant::Neutral)
-                .on_press_tx(|s: &mut Workspace, tx| {
-                    let route = live(s).panels.route_id();
-                    tx.open_file(
-                        FileDialogOptions::default(),
-                        move |s: &mut Workspace, result, _| {
-                            if !picker_owner(s, route, Page::About) {
-                                return;
-                            }
-                            match result {
-                                Ok(Some(path)) => live_mut(s).app.task(Task::ImportSettings {
-                                    path: path.to_string_lossy().into_owned(),
-                                }),
-                                Err(error) => live_mut(s).app.error = Some(error.to_string()),
-                                _ => {}
-                            }
-                        },
-                    )
-                })
+                .on_press_tx(pick_path(Page::About, false, |s, path| {
+                    live_mut(s).app.task(Task::ImportSettings { path });
+                }))
                 .build(k)
                 .key("import-settings"),
         ),

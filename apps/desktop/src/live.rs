@@ -380,7 +380,17 @@ impl Live {
         }
         crate::worktree::discard_stale(self);
         let worktree = crate::worktree::Completion::capture(self, &event);
+        let sync_directory = matches!(
+            &event,
+            Event::Completed(_, Ok(Reply::Task(TaskReply::Preferences(_))))
+        ) && self.panels.directory_loaded
+            && self.panels.directory.text == self.app.preferences.worktree_directory;
         self.app.apply(event);
+        if sync_directory && self.panels.directory.text != self.app.preferences.worktree_directory {
+            self.panels
+                .directory
+                .replace_text(self.app.preferences.worktree_directory.clone());
+        }
         if restoring {
             self.tabs.restore(&self.app);
             if !recovered
@@ -569,13 +579,10 @@ pub fn open_project(s: &mut Workspace, tx: &mut Tx) {
         return;
     }
     let l = live(s);
-    let launcher = crate::palette::destinations::shown(l).then(|| {
-        (
-            l.panels.palette_id(),
-            l.panels.launch_provider,
-            l.app.selected,
-        )
-    });
+    let destination =
+        crate::palette::destinations::shown(l).then(|| (l.panels.palette_id(), l.app.selected));
+    let provider = (destination.is_some() && !crate::palette::destinations::picker_shown(l))
+        .then_some(l.panels.launch_provider);
     tx.open_folder(
         FileDialogOptions {
             title: "Open a project".into(),
@@ -584,15 +591,17 @@ pub fn open_project(s: &mut Workspace, tx: &mut Tx) {
         move |s: &mut Workspace, result, _| match result {
             Ok(Some(path)) => {
                 let l = live_mut(s);
-                if let Some((id, provider, selected)) = launcher {
+                if let Some((id, selected)) = destination {
                     if l.panels.palette_id() != id || l.app.selected != selected {
                         return;
                     }
                     l.panels.set_overlay(None);
-                    l.app
-                        .launch_project(path.to_string_lossy().into_owned(), provider);
+                }
+                let path = path.to_string_lossy().into_owned();
+                if let Some(provider) = provider {
+                    l.app.launch_project(path, provider);
                 } else {
-                    l.app.open_project(path.to_string_lossy().into_owned());
+                    l.app.open_project(path);
                 }
                 l.panels.screen = crate::panels::Screen::Conversation;
             }

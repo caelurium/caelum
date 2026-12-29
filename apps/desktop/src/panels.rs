@@ -1,5 +1,6 @@
 //! Native workspace views; all reads, mutations and response ownership are in core.
 mod appearance;
+mod breakdown;
 mod changes;
 mod context_breakdown;
 mod feedback;
@@ -37,8 +38,7 @@ mod turn_latency;
 mod turn_summary;
 
 pub use crate::palette::destinations::open_launcher;
-pub(crate) use appearance::State as AppearanceState;
-pub(crate) use appearance::{appearance_settings, sync as sync_appearance};
+pub(crate) use appearance::{State as AppearanceState, appearance_settings};
 pub use changes::select_change;
 pub(crate) use changes::{change_row, layout as diff_layout, status_badge};
 pub use context_breakdown::context_meter;
@@ -209,7 +209,6 @@ pub struct Panels {
     change_hash: u64,
     change_positions: std::collections::HashMap<Target, crate::code_view::Position>,
     selection: Option<Selection>,
-    preview_page: usize,
     pub rename_worktree: Option<crate::worktree::RenameForm>,
     pub(crate) worktree_form: Option<Box<crate::worktree::Form>>,
     pub(crate) directory: TextEdit,
@@ -275,7 +274,6 @@ impl Default for Panels {
             change_hash: 0,
             change_positions: Default::default(),
             selection: None,
-            preview_page: 0,
             rename_worktree: None,
             worktree_form: None,
             directory: TextEdit::new(""),
@@ -312,19 +310,15 @@ impl Panels {
         for ((project, path), document) in &self.documents {
             if let Some(offset) = document.position.get() {
                 let line = (offset[1] / 22.0) as usize + 1;
-                if let Some(saved) = app.preferences.files.get_mut(project) {
-                    if saved.scroll.get(path) == Some(&offset)
-                        && saved.line.get(path) == Some(&line)
-                    {
-                        continue;
-                    }
-                    saved.scroll.insert(path.clone(), offset);
-                    saved.line.insert(path.clone(), line);
-                } else {
-                    let saved = app.preferences.files.entry(project.clone()).or_default();
-                    saved.scroll.insert(path.clone(), offset);
-                    saved.line.insert(path.clone(), line);
+                let saved = match app.preferences.files.get_mut(project) {
+                    Some(saved) => saved,
+                    None => app.preferences.files.entry(project.clone()).or_default(),
+                };
+                if saved.scroll.get(path) == Some(&offset) && saved.line.get(path) == Some(&line) {
+                    continue;
                 }
+                saved.scroll.insert(path.clone(), offset);
+                saved.line.insert(path.clone(), line);
             }
         }
     }

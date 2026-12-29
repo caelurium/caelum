@@ -3,7 +3,7 @@
 use super::Live;
 use caelum_core::application::{Entry, EntryKind, presentation::Tool};
 use rune::Tx;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::time::Duration;
 
 #[cfg(test)]
@@ -18,7 +18,7 @@ const SCROLL_SETTLE_SECS: f64 = 0.08;
 pub(super) struct Inputs {
     values: HashMap<Key, Source>,
     bytes: usize,
-    last_scroll: Option<(usize, u32)>,
+    last_scroll: [Option<(usize, u32)>; 2],
     scroll_settle_at: Option<f64>,
 }
 
@@ -71,9 +71,9 @@ impl Inputs {
         }
     }
 
-    fn retain(&mut self, visible: &HashSet<Key>) {
+    fn retain(&mut self, visible: impl Fn(&Key) -> bool) {
         self.values.retain(|key, source| {
-            if visible.contains(key) {
+            if visible(key) {
                 true
             } else {
                 self.bytes -= key.1.len() + source.bytes();
@@ -85,30 +85,24 @@ impl Inputs {
 
 impl Live {
     pub(super) fn sync_patches_for_poll(&mut self, tx: &mut Tx) -> bool {
-        let current_scroll = (self.panels.screen == crate::panels::Screen::Conversation)
+        let primary = (self.panels.screen == crate::panels::Screen::Conversation)
             .then_some(self.app.selected)
-            .flatten()
-            .filter(|&index| index < self.reading.len())
-            .and_then(|index| {
-                let position = self.reading_position(index);
-                (position.offset[1] < position.max[1] - 1.0)
-                    .then_some((index, position.offset[1].to_bits()))
-            });
-        match (self.patch_inputs.last_scroll, current_scroll) {
-            (Some((prev_index, prev_bits)), Some((index, bits)))
-                if prev_index == index && prev_bits != bits =>
-            {
-                self.patch_inputs.last_scroll = Some((index, bits));
-                self.patch_inputs.scroll_settle_at = Some(self.clock + SCROLL_SETTLE_SECS);
-                tx.wake_after(Duration::from_secs_f64(SCROLL_SETTLE_SECS));
-                return false;
-            }
-            _ => {
-                self.patch_inputs.last_scroll = current_scroll;
-                if current_scroll.is_none() {
-                    self.patch_inputs.scroll_settle_at = None;
-                }
-            }
+            .flatten();
+        let current = [primary, self.secondary_session()].map(|index| {
+            let index = index?;
+            let position = self.reading.get(index)?.current();
+            (position.offset[1] < position.max[1] - 1.0)
+                .then_some((index, position.offset[1].to_bits()))
+        });
+        let previous = std::mem::replace(&mut self.patch_inputs.last_scroll, current);
+        if current == [None, None] {
+            self.patch_inputs.scroll_settle_at = None;
+        } else if previous
+            .into_iter()
+            .zip(current)
+            .any(|pair| matches!(pair, (Some((i, old)), Some((j, new))) if i == j && old != new))
+        {
+            self.patch_inputs.scroll_settle_at = Some(self.clock + SCROLL_SETTLE_SECS);
         }
         if let Some(deadline) = self.patch_inputs.scroll_settle_at {
             if self.clock < deadline {
@@ -121,9 +115,12 @@ impl Live {
     }
 
     pub(super) fn sync_patches(&mut self) -> bool {
-        self.patch_inputs.retain(&self.visible_entries);
+        let visible = |key: &Key| {
+            self.visible_entries.contains(key) || self.secondary_visible_entries.contains(key)
+        };
+        self.patch_inputs.retain(visible);
         let mut changed = false;
-        for key @ (index, id) in &self.visible_entries {
+        for key @ (index, id) in self.visible_entries.union(&self.secondary_visible_entries) {
             if self.collapsed_patches.contains(key) {
                 continue;
             }
@@ -170,8 +167,7 @@ impl Live {
             self.patch_inputs.remember(key, position, entry);
         }
         if self.patches.len() > MAX_ENTRIES {
-            self.patches
-                .retain(|key, _| self.visible_entries.contains(key));
+            self.patches.retain(|key, _| visible(key));
         }
         changed
     }

@@ -73,8 +73,7 @@ pub(super) fn comment_view(
                 .on_press(move |_: &mut Workspace, tx: &mut rune::Tx| {
                     let _ = tx.open_url(&link);
                 })
-                .build(k)
-                .label("Open comment on GitHub"),
+                .build(k),
         );
     let body = super::review::markdown(
         s,

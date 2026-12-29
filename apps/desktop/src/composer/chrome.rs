@@ -335,6 +335,13 @@ fn target_button(l: &Live, kind: Kind, glyph: &'static Icon, value: &str, k: &Ki
         .on_press(move |s: &mut Workspace| open(s, kind))
 }
 
+fn switch_branch_query(project: &str) -> caelum_core::application::Task {
+    caelum_core::application::Task::SwitchBranch {
+        project: project.into(),
+        branch: String::new(),
+    }
+}
+
 fn target_chip(l: &Live, draft: &Draft, k: &Kit) -> Option<El> {
     if let Some(pending) = &l.remote.ssh_switch {
         let label = format!("Opening {}…", pending.name());
@@ -346,14 +353,9 @@ fn target_chip(l: &Live, draft: &Draft, k: &Kit) -> Option<El> {
         );
     }
     let checkout = draft.checkout(l);
-    let switching = draft.project(l).is_some_and(|project| {
-        l.app
-            .services
-            .busy(&caelum_core::application::Task::SwitchBranch {
-                project: project.into(),
-                branch: String::new(),
-            })
-    });
+    let switching = draft
+        .project(l)
+        .is_some_and(|project| l.app.services.busy(&switch_branch_query(project)));
     let value = if switching {
         "Switching…".to_owned()
     } else if let Some(remote) = checkout {
@@ -506,12 +508,7 @@ pub(crate) fn dock(
     };
     let branch_error = draft
         .project(l)
-        .map(|project| caelum_core::application::Task::SwitchBranch {
-            project: project.into(),
-            branch: String::new(),
-        })
-        .as_ref()
-        .and_then(|task| l.app.services.error(task));
+        .and_then(|project| l.app.services.error(&switch_branch_query(project)));
     menu::popup(s, k, &draft, layers);
     let stack = col()
         .w_full()

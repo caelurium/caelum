@@ -86,7 +86,6 @@ pub(crate) fn start_displayed(s: &mut Workspace, id: &str) {
 }
 
 pub(crate) fn new_boat_conversation(s: &mut Workspace, id: &str) -> bool {
-    use caelum_core::remote::VmProvider;
     let l = live_mut(s);
     let Some(c) = l.app.remote.saved.checkouts.get(id) else {
         return false;

@@ -200,9 +200,7 @@ fn export(s: &mut Workspace, tx: &mut Tx) {
             if !still_open(s, &visit) {
                 return;
             }
-            let Some(state) = &mut live_mut(s).recovery else {
-                return;
-            };
+            let state = live_mut(s).recovery.as_mut().expect("open recovery visit");
             let Some(preview) = &state.preview else {
                 return;
             };
@@ -229,9 +227,7 @@ fn locate(s: &mut Workspace, old: String, tx: &mut Tx) {
             if !still_open(s, &visit) {
                 return;
             }
-            let Some(state) = &mut live_mut(s).recovery else {
-                return;
-            };
+            let state = live_mut(s).recovery.as_mut().expect("open recovery visit");
             let Some(preview) = &mut state.preview else {
                 return;
             };

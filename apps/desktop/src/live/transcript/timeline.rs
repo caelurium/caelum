@@ -172,7 +172,7 @@ pub(super) fn timeline_row(
                 let scope = session.scope.clone();
                 content = content.child(
                     dismissible_notice(
-                        &format!("Connect {}", ui::provider_name(session.scope.provider)),
+                        &format!("Connect {}", session.scope.provider.name()),
                         error,
                         connection_action(s, index, k),
                         "Dismiss connection notice",
@@ -277,7 +277,7 @@ pub(super) fn timeline_row(
                     owner: &FeedSession::Local(index),
                     message: &message,
                     provider: (source.provider != session.scope.provider)
-                        .then(|| ui::provider_name(source.provider)),
+                        .then(|| source.provider.name()),
                     complete: entry.complete(),
                     streaming: !entry.complete() && session.working(),
                     reduced,

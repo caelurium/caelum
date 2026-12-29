@@ -348,7 +348,9 @@ fn review_actions(
     });
     let project = project.to_owned();
     let url = url.to_owned();
-    let compact = compact();
+    let count = review.selected_comments.len();
+    let selected = if compact() { "" } else { "selected " };
+    let plural = if count == 1 { "" } else { "s" };
     let clear_project = project.clone();
     let clear_url = url.clone();
     row()
@@ -392,43 +394,23 @@ fn review_actions(
                 .key("clear-selected-comments")
         }))
         .child(
-            Button::new(if compact {
-                format!(
-                    "Address {} comment{}",
-                    review.selected_comments.len(),
-                    if review.selected_comments.len() == 1 {
-                        ""
-                    } else {
-                        "s"
+            Button::new(format!("Address {count} {selected}comment{plural}"))
+                .variant(ButtonVariant::Contrast)
+                .disabled(blocker.is_some() || review.selected_comments.is_empty())
+                .on_press_tx(move |s: &mut Workspace, tx| {
+                    let Some(index) = index else {
+                        return;
+                    };
+                    let l = live_mut(s);
+                    if l.app.address_review(index, &project, &url) {
+                        l.panels.screen = Screen::Conversation;
+                        l.focus_session(index);
+                        tx.scroll_to_bottom_instant(format!("live-transcript-{index}"));
                     }
-                )
-            } else {
-                format!(
-                    "Address {} selected comment{}",
-                    review.selected_comments.len(),
-                    if review.selected_comments.len() == 1 {
-                        ""
-                    } else {
-                        "s"
-                    }
-                )
-            })
-            .variant(ButtonVariant::Contrast)
-            .disabled(blocker.is_some() || review.selected_comments.is_empty())
-            .on_press_tx(move |s: &mut Workspace, tx| {
-                let Some(index) = index else {
-                    return;
-                };
-                let l = live_mut(s);
-                if l.app.address_review(index, &project, &url) {
-                    l.panels.screen = Screen::Conversation;
-                    l.focus_session(index);
-                    tx.scroll_to_bottom_instant(format!("live-transcript-{index}"));
-                }
-            })
-            .build(k)
-            .help("Start a new turn with the selected feedback")
-            .key("address-comments"),
+                })
+                .build(k)
+                .help("Start a new turn with the selected feedback")
+                .key("address-comments"),
         )
 }
 

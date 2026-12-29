@@ -92,9 +92,7 @@ pub(crate) fn view(s: &Workspace, k: &Kit) -> El {
                     // Clearing removes the heading badge that owned focus. Keep
                     // keyboard ownership on the open route so Escape still
                     // returns to the workspace.
-                    if l.app.approval_rules(&key).is_empty() {
-                        l.panels.focus_route("workspace-back");
-                    }
+                    l.panels.focus_route("workspace-back");
                 })
                 .build(k)
                 .key("clear-approval-rules"),
@@ -140,26 +138,30 @@ pub(crate) fn approval_detail(prompt: &ApprovalPrompt) -> String {
 }
 
 pub(crate) fn actions(l: &Live, prompt: &ApprovalPrompt, k: &Kit) -> El {
-    let busy = l.app.scoped_approval_pending(prompt)
-        || !crate::remote::native::project_ready(l, &prompt.project_path);
-    let allow = prompt.clone();
+    let owner = owner_index(l, prompt);
+    let busy = owner.is_none_or(|index| blocker(l, index, prompt).is_some());
+    let answer = |decision| {
+        let prompt = prompt.clone();
+        move |s: &mut Workspace, tx: &mut rune::Tx| {
+            if let Some(index) = owner {
+                respond(s, tx, &None, index, prompt.clone(), decision);
+            }
+        }
+    };
     let grant = prompt.clone();
-    let deny = prompt.clone();
     let detail = prompt
         .repeatable
         .as_ref()
         .map(|r| r.to_string().replace('`', ""));
     let can_similar = l.app.can_allow_similar(prompt);
-    let vm_codex_ask = (prompt.provider == "codex"
-        && caelum_core::remote::native::checkout_id(&prompt.project_path).is_some())
-    .then(|| owner_index(l, prompt))
-    .flatten()
-    .filter(|&index| {
-        l.app.sessions[index]
-            .options
-            .permissions
-            .unwrap_or_default()
-            == caelum_core::application::CodexPermissions::Ask
+    let vm_codex_ask = owner.filter(|&index| {
+        prompt.provider == "codex"
+            && caelum_core::remote::native::checkout_id(&prompt.project_path).is_some()
+            && l.app.sessions[index]
+                .options
+                .permissions
+                .unwrap_or_default()
+                == caelum_core::application::CodexPermissions::Ask
     });
     col()
         .w_full()
@@ -179,11 +181,7 @@ pub(crate) fn actions(l: &Live, prompt: &ApprovalPrompt, k: &Kit) -> El {
                     Button::new("Allow once")
                         .variant(ButtonVariant::Contrast)
                         .disabled(busy)
-                        .on_press(move |s: &mut Workspace| {
-                            live_mut(s)
-                                .app
-                                .approve(allow.clone(), ApprovalDecision::AllowOnce)
-                        })
+                        .on_press_tx(answer(ApprovalDecision::AllowOnce))
                         .build(k)
                         .key(format!("allow-once-{}", prompt.request_id)),
                 )
@@ -220,19 +218,11 @@ pub(crate) fn actions(l: &Live, prompt: &ApprovalPrompt, k: &Kit) -> El {
                     Button::new("Deny")
                         .variant(ButtonVariant::GhostMuted)
                         .disabled(busy)
-                        .on_press(move |s: &mut Workspace| {
-                            live_mut(s)
-                                .app
-                                .approve(deny.clone(), ApprovalDecision::Deny)
-                        })
+                        .on_press_tx(answer(ApprovalDecision::Deny))
                         .build(k)
                         .key(format!("deny-{}", prompt.request_id)),
                 ),
         )
-}
-
-fn page_obscured(l: &Live) -> bool {
-    l.panels.placement(l.window_width.get()) == Some(crate::panels::Placement::Page)
 }
 
 fn visible_inline(l: &Live, index: usize, page: bool) -> bool {
@@ -252,15 +242,11 @@ fn overview_rows(l: &Live) -> Option<std::collections::HashSet<usize>> {
 
 fn session_matches(l: &Live, index: usize, prompt: &ApprovalPrompt) -> bool {
     let session = &l.app.sessions[index];
-    !session.archived()
-        && session.interactive()
-        && !session.forgotten()
-        && prompt.project_path == session.scope.project
-        && prompt.provider == session.scope.provider.as_str()
-        && match &prompt.session_id {
-            Some(id) => Some(id) == session.remote_id.as_ref(),
-            None => session.working() || session.stopping() || !session.shells.is_empty(),
-        }
+    prompt_matches_session(l, index, prompt)
+        && (prompt.session_id.is_some()
+            || session.working()
+            || session.stopping()
+            || !session.shells.is_empty())
 }
 
 fn owner_index(l: &Live, prompt: &ApprovalPrompt) -> Option<usize> {
@@ -325,7 +311,7 @@ fn candidates(l: &Live) -> Vec<Candidate<'_>> {
     if l.app.approvals.is_empty() {
         return Vec::new();
     }
-    let page = page_obscured(l);
+    let page = l.panels.placement(l.window_width.get()) == Some(crate::panels::Placement::Page);
     let overview_rows = (!page).then(|| overview_rows(l)).flatten();
     let mut seen = std::collections::HashSet::new();
     let mut candidates = Vec::new();
@@ -352,12 +338,7 @@ fn candidates(l: &Live) -> Vec<Candidate<'_>> {
 }
 
 fn blocker(l: &Live, index: usize, prompt: &ApprovalPrompt) -> Option<&'static str> {
-    if !l.app.approvals.contains(prompt) {
-        return Some("This request is no longer pending.");
-    }
-    let Some(session) = l.app.sessions.get(index) else {
-        return Some("This request is no longer pending.");
-    };
+    let session = &l.app.sessions[index];
     if !session.can_answer_request() {
         return Some("Reconnect the session before answering this request.");
     }
@@ -425,7 +406,7 @@ pub(crate) fn background(s: &Workspace, k: &Kit, docked: bool) -> Option<El> {
     let prompt = candidate.prompt;
     let session = &l.app.sessions[index];
     let project = crate::checkouts::project_name(&l.app, l.app.group_path(&session.scope.project));
-    let provider = ui::provider_name(session.scope.provider);
+    let provider = session.scope.provider.name();
     let thread = if prompt.session_id.is_some() {
         session
             .title

@@ -6,8 +6,8 @@ use rune::Tx;
 impl Live {
     /// Keep the runtime's sans/mono slots and the appearance editors in step with
     /// preferences. A density change re-anchors both visible transcripts first.
-    pub(super) fn sync_appearance(&mut self, tx: &mut Tx) -> bool {
-        crate::panels::sync_appearance(&mut self.panels.appearance, &self.app.preferences);
+    pub(super) fn sync_appearance(&mut self, tx: &mut Tx) {
+        crate::panels::AppearanceState::sync(&mut self.panels.appearance, &self.app.preferences);
         if self.density_applied != self.app.preferences.density {
             self.density_anchor.borrow_mut().clear();
             self.density_hidden =
@@ -35,7 +35,6 @@ impl Live {
             tx.set_font_families(&fonts.0, &fonts.1);
             self.fonts_applied = Some(fonts);
         }
-        false
     }
 
     fn current_reading_marks(&self) -> Vec<super::reading::Bookmark> {

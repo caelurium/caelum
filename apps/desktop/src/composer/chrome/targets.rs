@@ -223,13 +223,7 @@ pub(super) fn worktrees_and_branches(s: &Workspace, owner: &Draft) -> (Vec<Item>
     let ready = ssh.is_none() || crate::remote::native::git_ready(l, project);
     let provider = owner.provider(l);
     let current_branch = branch(l, owner);
-    let switching = l
-        .app
-        .services
-        .busy(&caelum_core::application::Task::SwitchBranch {
-            project: project.into(),
-            branch: String::new(),
-        });
+    let switching = l.app.services.busy(&super::switch_branch_query(project));
     let creating = l
         .app
         .services
@@ -438,7 +432,7 @@ pub(super) fn worktrees_and_branches(s: &Workspace, owner: &Draft) -> (Vec<Item>
         } else {
             "Choose a base branch or name"
         },
-        move |s, _| crate::worktree::open_from(s, root.clone(), provider, None),
+        move |s, _| crate::worktree::open(s, root.clone(), provider),
     )
     .compact(vm.is_none())
     .enabled(enabled && !switching);

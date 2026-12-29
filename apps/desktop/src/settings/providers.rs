@@ -127,7 +127,7 @@ pub(super) fn providers(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {
         .label("Reset provider defaults")
         .help(format!(
             "Reset {} defaults\n{}",
-            ui::provider_name(provider),
+            provider.name(),
             provider_location(live(s))
         ))
     }));
@@ -139,20 +139,14 @@ pub(super) fn providers(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {
         .gap(8.)
         .child(super::scope::selector(s, k, layers));
     if available.len() > 1 {
-        let names: Vec<String> = available
-            .iter()
-            .map(|&p| ui::provider_name(p).to_owned())
-            .collect();
-        let current = ui::provider_name(app.default_provider_for(project.as_deref()));
+        let names: Vec<String> = available.iter().map(|p| p.name().to_owned()).collect();
+        let current = app.default_provider_for(project.as_deref()).name();
         let destination = project.clone();
         let providers_list = available.clone();
         let title = "Default for new sessions";
         let default_select =
             picker_field(s, "default-provider", &names, current, move |s, value| {
-                if let Some(&chosen) = providers_list
-                    .iter()
-                    .find(|&&p| ui::provider_name(p) == value)
-                {
+                if let Some(&chosen) = providers_list.iter().find(|p| p.name() == value) {
                     live_mut(s)
                         .app
                         .set_default_provider_for(destination.as_deref(), chosen);
@@ -184,7 +178,7 @@ pub(super) fn providers(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {
     for &p in Provider::for_project(project.as_deref()) {
         let installed = available.contains(&p);
         tabs = tabs.child(
-            ui::segment(ui::provider_name(p), p == provider, k)
+            ui::segment(p.name(), p == provider, k)
                 .on_press(move |s: &mut Workspace| {
                     live_mut(s).panels.diagnostics = None;
                     live_mut(s).panels.settings_provider = p;
@@ -226,7 +220,7 @@ pub(super) fn providers(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {
             .child(
                 ui::caption(status_label, k)
                     .role("status")
-                    .label(format!("{}: {status_label}", ui::provider_name(provider))),
+                    .label(format!("{}: {status_label}", provider.name())),
             )
             .child(
                 crate::quiet_button(&ui::REFRESH, "Refresh provider status")

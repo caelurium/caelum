@@ -11,9 +11,9 @@ use rune::{El, col, icon, row, text};
 use rune_kit::Kit;
 
 pub(super) fn checkout(k: &Kit, source: &Source) -> El {
-    if source.published_tip.is_none() {
+    let Some(tip) = source.published_tip.as_deref() else {
         return ui::caption("Could not verify a published branch or origin/main. Check Git access and reopen VM setup.", k).wrap();
-    }
+    };
     if let Some(publication) = &source.publish {
         let destination = match publication {
             caelum_core::remote::BranchPublication::Named(name) => format!("origin/{name}"),
@@ -22,18 +22,13 @@ pub(super) fn checkout(k: &Kit, source: &Source) -> El {
         return ui::caption(
             format!(
                 "Create {destination} from origin/main ({}), then start the VM.",
-                source
-                    .published_tip
-                    .as_deref()
-                    .and_then(|tip| tip.get(..8))
-                    .unwrap_or("published tip")
+                tip.get(..8).unwrap_or("published tip")
             ),
             k,
         )
         .wrap()
         .key("handoff-base");
     }
-    let tip = source.published_tip.as_deref().unwrap_or("");
     row()
         .w_full()
         .center_y()

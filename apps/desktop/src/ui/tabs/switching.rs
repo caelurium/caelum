@@ -11,17 +11,21 @@ pub(super) fn ring(k: &Kit) -> El {
         .a11y_hidden()
 }
 
+pub(super) fn activity(status: TabItemStatus, k: &Kit) -> (&'static str, El) {
+    match status {
+        TabItemStatus::Busy => ("Working", ring(k)),
+        TabItemStatus::Attention => ("Needs attention", ui::status_dot(k.c.warning.fg)),
+        TabItemStatus::Failed => ("Failed", ui::status_dot(k.c.danger.fg)),
+        TabItemStatus::Unread => ("Unread", ui::status_dot(k.c.text_accent)),
+        TabItemStatus::Saved => ("Saved", ui::status_dot(k.c.success.fg)),
+    }
+}
+
 pub(crate) fn menu_row(l: &Live, k: &Kit, id: &str, item: MenuItem) -> MenuItem {
     let Some((i, tab)) = l.tabs.visible().enumerate().find(|(_, tab)| tab.id() == id) else {
         return item.disabled(true);
     };
-    let mark = status(&l.app, tab, false).map(|status| match status {
-        TabItemStatus::Busy => ring(k),
-        TabItemStatus::Attention => ui::status_dot(k.c.warning.fg),
-        TabItemStatus::Failed => ui::status_dot(k.c.danger.fg),
-        TabItemStatus::Unread => ui::status_dot(k.c.text_accent),
-        TabItemStatus::Saved => ui::status_dot(k.c.success.fg),
-    });
+    let mark = status(&l.app, tab, false).map(|status| activity(status, k).1);
     let badge = l
         .feed
         .project_badge(&l.app, tab.feed().project_group(&l.app), k);

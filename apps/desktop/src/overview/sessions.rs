@@ -568,7 +568,7 @@ fn session_row(s: &Workspace, id: &FeedSession, section: Section, width: f32, k:
             (
                 session.display_title().to_owned(),
                 meta,
-                ui::provider_name(session.scope.provider),
+                session.scope.provider.name(),
                 l.overview.age(session.last_activity, l.feed.displayed_at()),
                 detail,
                 pr,

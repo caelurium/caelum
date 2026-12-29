@@ -354,11 +354,11 @@ pub fn overlays(s: &Workspace, k: &Kit, layers: &mut Vec<El>) {
     } else if screen == Screen::Palette
         && (crate::palette::destinations::shown(live(s)) || crate::palette::clone::shown(live(s)))
     {
-        let (width, height) = fixed_dialog_size(s, screen);
+        let (width, height) = fixed_dialog_size(screen);
         let available = shell.map_or(height, |r| (r[3] - 170.0).max(220.0));
         (width, frame.shrink().max_h(height.min(available)))
     } else {
-        let (width, height) = fixed_dialog_size(s, screen);
+        let (width, height) = fixed_dialog_size(screen);
         let available = shell.map_or(height, |r| (r[3] - 170.0).max(220.0));
         (width, frame.h(height.min(available)))
     };
@@ -374,23 +374,9 @@ pub fn overlays(s: &Workspace, k: &Kit, layers: &mut Vec<El>) {
     layers.extend(menus);
 }
 
-fn fixed_dialog_size(s: &Workspace, screen: Screen) -> (f32, f32) {
+fn fixed_dialog_size(screen: Screen) -> (f32, f32) {
     match screen {
         Screen::Palette => (580.0, 440.0),
-        Screen::RemoveVm => (
-            460.0,
-            if live(s).panels.removal().is_some_and(|removal| {
-                live(s)
-                    .app
-                    .remote
-                    .delete_errors
-                    .contains_key(&removal.checkout)
-            }) {
-                320.0
-            } else {
-                276.0
-            },
-        ),
         Screen::Fork => (580.0, 420.0),
         Screen::Handoff => (700., 580.),
         Screen::Worktrees => (660.0, 560.0),

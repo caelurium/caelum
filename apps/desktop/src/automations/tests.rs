@@ -1,18 +1,24 @@
 use super::format;
+use chrono::{TimeZone, Utc};
 
-fn utc(year: i64, month: i64, day: i64, hour: i64, minute: i64) -> i64 {
-    let days = days_from_civil(year, month, day);
-    (days * 1_440 + hour * 60 + minute) * 60_000
+fn utc(year: i32, month: u32, day: u32, hour: u32, minute: u32) -> i64 {
+    Utc.with_ymd_and_hms(year, month, day, hour, minute, 0)
+        .unwrap()
+        .timestamp_millis()
 }
 
-fn days_from_civil(mut year: i64, month: i64, day: i64) -> i64 {
-    year -= i64::from(month <= 2);
-    let era = if year >= 0 { year } else { year - 399 } / 400;
-    let year_of_era = year - era * 400;
-    let month_prime = if month > 2 { month - 3 } else { month + 9 };
-    let day_of_year = (153 * month_prime + 2) / 5 + day - 1;
-    let day_of_era = year_of_era * 365 + year_of_era / 4 - year_of_era / 100 + day_of_year;
-    era * 146_097 + day_of_era - 719_468
+#[test]
+fn dismiss_only_removes_the_visible_automation_error() {
+    let mut state = super::State {
+        error: Some("missing artifact".into()),
+        service_error: Some("storage unavailable".into()),
+        ..Default::default()
+    };
+    assert_eq!(state.banner().unwrap(), "missing artifact");
+    state.dismiss_error();
+    assert_eq!(state.banner().unwrap(), "storage unavailable");
+    state.dismiss_error();
+    assert!(state.banner().is_none());
 }
 
 #[test]
@@ -68,8 +74,6 @@ fn editor_preserves_trigger_provider_target_and_permission() {
     use caelum_core::automations::{AutomationProvider, ExecutionTarget, Policy, Trigger};
 
     let mut editor = Editor::new();
-    editor.name.replace_text("Review labels");
-    editor.prompt.replace_text("Inspect the linked issue.");
     editor.trigger = TriggerKind::IssueLabeled;
     editor.label.replace_text("needs-triage");
     editor.provider = AutomationProvider::OpenCode;
