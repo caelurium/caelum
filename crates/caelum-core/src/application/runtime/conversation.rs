@@ -244,7 +244,7 @@ impl ProviderRuntime {
         to: &str,
     ) -> Result<Reply, String> {
         if matches!(key.scope.provider, Provider::Codex | Provider::Antigravity) {
-            return crate::checkpoints::diff_since(&key.scope.project, from).map(|diff| {
+            return crate::checkpoints::paths_since(&key.scope.project, from).map(|diff| {
                 Reply::ReviewedCheckpointFiles {
                     paths: diff.paths,
                     working_tree: diff.working_tree,

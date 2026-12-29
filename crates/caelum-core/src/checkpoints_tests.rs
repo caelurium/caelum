@@ -66,6 +66,12 @@ fn captures_diffs_and_restores_modified_deleted_and_untracked_files_without_touc
     );
     assert!(diff.diff.contains("edited-by-agent"));
     assert!(!diff.truncated);
+    let listed = paths_since(root, &cp.tree_oid).unwrap();
+    assert_eq!(listed.paths, diff.paths);
+    assert_eq!(listed.working_tree, diff.working_tree);
+    assert!(!listed.working_tree.is_empty());
+    assert!(listed.diff.is_empty());
+    assert!(!listed.truncated);
     fs::write(dir.path().join("draft.txt"), "newer local edit\n").unwrap();
     assert!(restore_reviewed(root, &cp.tree_oid, Some(&diff.working_tree), None).is_err());
     assert!(dir.path().join("new_dir_file.txt").is_file());
@@ -101,6 +107,10 @@ fn captures_diffs_and_restores_modified_deleted_and_untracked_files_without_touc
     assert_eq!(String::from_utf8_lossy(&cached.stdout).trim(), "staged.txt");
     // After restore, diff_since is empty.
     assert!(diff_since(root, &cp.tree_oid).unwrap().paths.is_empty());
+    assert_eq!(
+        paths_since(root, &cp.tree_oid).unwrap(),
+        CheckpointDiff::default()
+    );
 
     prune_ref(root, &cp.ref_name);
 }
