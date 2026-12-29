@@ -4,6 +4,7 @@ use super::{Workspace, spec};
 
 mod appearance;
 mod approval_rules;
+mod archive_notice;
 mod attention;
 mod auto_resume;
 mod automations;
