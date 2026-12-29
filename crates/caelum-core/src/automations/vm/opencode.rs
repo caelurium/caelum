@@ -24,7 +24,6 @@ pub(super) fn execute(
     effort: Option<&str>,
     timeout: Duration,
 ) -> Result<Turn, String> {
-    check_selection(model, effort)?;
     let installed = install::opencode(session)?;
     check_version(session, &installed.binary)?;
     reject_symlinks(session, root)?;
@@ -73,7 +72,7 @@ pub(super) fn execute(
     })
 }
 
-fn check_selection(model: Option<&str>, effort: Option<&str>) -> Result<(), String> {
+pub(super) fn check_selection(model: Option<&str>, effort: Option<&str>) -> Result<(), String> {
     if effort.is_some() && model.is_none() {
         return Err(
             "OpenCode reasoning effort requires an explicit provider/model selection.".into(),
