@@ -151,16 +151,24 @@ fn execute_with(
     effort: Option<&str>,
     run: impl FnOnce(Request<'_>, &artifact::Artifact) -> Result<(Turn, artifact::Summary), Failure>,
 ) -> Outcome {
-    let result = run(
-        Request {
-            prompt,
-            policy,
-            provider,
-            model,
-            effort,
-        },
-        &artifact,
-    );
+    let selection = if matches!(provider, AutomationProvider::OpenCode) {
+        super::providers::opencode::check_model(model, effort)
+    } else {
+        Ok(())
+    };
+    let result = match selection {
+        Ok(()) => run(
+            Request {
+                prompt,
+                policy,
+                provider,
+                model,
+                effort,
+            },
+            &artifact,
+        ),
+        Err(message) => Err(setup(message)),
+    };
     save_outcome(&artifact, run_id, provider, prompt, result)
 }
 

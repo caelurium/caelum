@@ -614,6 +614,26 @@ fn project_sessions_can_be_listed_started_resumed_and_cancelled() {
 }
 
 #[test]
+fn raw_listed_models_and_picker_choices_share_ids_but_not_defaults() {
+    let directory = TestDirectory::new();
+    let project_path = directory.project();
+    let provider = directory.provider();
+    let project = provider.project(&project_path).unwrap();
+    let connection = provider.connection(&project).unwrap();
+    let listed = CodexProvider::listed_models(&connection).unwrap();
+    let configured = provider.choices(&project_path).unwrap();
+    let listed_ids: Vec<_> = listed.models.iter().map(|model| &model.id).collect();
+    let configured_ids: Vec<_> = configured.models.iter().map(|model| &model.id).collect();
+    assert_eq!(listed_ids, configured_ids);
+    assert_eq!(listed.default_model.as_deref(), Some("test-model"));
+    assert_eq!(
+        configured.default_model.as_deref(),
+        Some("configured-model")
+    );
+    provider.shutdown();
+}
+
+#[test]
 fn local_websocket_loads_history_over_32_mib_and_stays_open() {
     let directory = TestDirectory::new();
     let project = Project::open(directory.project()).unwrap();

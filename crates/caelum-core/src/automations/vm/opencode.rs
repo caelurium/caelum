@@ -1,8 +1,6 @@
 //! One-shot OpenCode V2 execution with an isolated config and explicit rules.
 use super::super::super::remote::native::{automation_diagnostic, AutomationSession};
-use super::super::providers::opencode::{
-    agent_config, check_model as check_selection, parse_events as parse, rule, AGENT_ID,
-};
+use super::super::providers::opencode::{agent_config, parse_events as parse, rule, AGENT_ID};
 use super::super::Policy;
 use super::{install, quote, reject_symlinks, Turn};
 use serde_json::Value;
@@ -18,7 +16,6 @@ pub(super) fn execute(
     effort: Option<&str>,
     timeout: Duration,
 ) -> Result<Turn, String> {
-    check_selection(model, effort)?;
     let installed = install::opencode(session)?;
     check_version(session, &installed.binary)?;
     reject_symlinks(session, root)?;
