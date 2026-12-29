@@ -85,11 +85,13 @@ end-to-end input latency. Synthetic work omits provider/network/storage cost.
 ```sh
 target/release/caelum-desktop \
   --evaluation-workload --script apps/desktop/preview/evaluation.json \
-  --fps 120 --frames 1200 --trace /path/to/output/headless.jsonl
+  --size 1280x1000 --fps 120 --frames 1200 --trace /path/to/output/headless.jsonl
 ```
 
-The headless replay opens a patch, returns to chat, types, navigates and pastes
-independent drafts on a virtual clock. Its timing describes headless CPU work.
+The replay opens **Pull requests**, presses Enter to review the only result,
+then selects `src/file-0.rs` under **Files changed**. It goes back twice to return to
+chat, types a draft, pastes another in the second session and returns to the
+first. A virtual clock schedules the input; the trace reports headless CPU work.
 Use the running application for native input, OS-menu and end-to-end latency checks.
 
 ### Session hover and focus observation
