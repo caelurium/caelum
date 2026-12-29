@@ -3,7 +3,7 @@ PROJECT ?= .
 STRUCTURE_ARGS ?=
 PACKAGES := --workspace
 HOST := $(shell uname -s)
-TEST_SESSION := $(if $(filter Linux,$(HOST)),dbus-run-session --,)
+TEST_SESSION ?= $(if $(filter Linux,$(HOST)),dbus-run-session --,)
 
 SPOCK ?= spock
 
