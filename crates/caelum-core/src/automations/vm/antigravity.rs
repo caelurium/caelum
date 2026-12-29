@@ -25,7 +25,6 @@ pub(super) fn execute(
 ) -> Result<Turn, String> {
     let installed = install::antigravity(session)?;
     check_cli(session, &installed.binary)?;
-    check_version(session, &installed.binary)?;
     check_global_customizations(session)?;
     reject_symlinks(session, root)?;
     let settings = settings(root, policy).to_string();
@@ -145,36 +144,6 @@ fn check_cli(session: &AutomationSession, binary: &str) -> Result<(), String> {
             "Antigravity CLI is missing required hardened flags: {}.",
             missing.join(", ")
         ))
-    }
-}
-
-const MINIMUM_VERSION: semver::Version = semver::Version::new(1, 5, 24);
-
-fn check_version(session: &AutomationSession, binary: &str) -> Result<(), String> {
-    let output = session.exec(
-        &format!("{} --version", quote(binary)),
-        Duration::from_secs(30),
-        8 * 1024,
-    )?;
-    if output.code != 0 {
-        return Err("Could not read the Antigravity version on the automation VM.".into());
-    }
-    let text = String::from_utf8_lossy(&output.stdout);
-    let version = text.split_whitespace().find_map(|token| {
-        let token = token.trim_start_matches('v');
-        token
-            .chars()
-            .next()
-            .is_some_and(|character| character.is_ascii_digit())
-            .then(|| semver::Version::parse(token).ok())
-            .flatten()
-    });
-    match version {
-        Some(version) if version >= MINIMUM_VERSION => Ok(()),
-        Some(version) => Err(format!(
-            "Antigravity {version} is not supported for unattended VM automations; {MINIMUM_VERSION} or newer is required."
-        )),
-        None => Err("Antigravity did not report a version on the automation VM.".into()),
     }
 }
 
