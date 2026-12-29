@@ -126,9 +126,6 @@ impl Request {
     }
 
     pub fn apply(self, app: &mut Workspace) -> Reply {
-        if !app.restored() {
-            return error(503, "Restoring workspace");
-        }
         let id = match self {
             Self::Machines => return (200, Value::Array(app.remote.saved.ssh_machines.iter()
                 .map(|(id,m)| json!({"id":id,"name":m.name,"address":m.display_address()})).chain(crate::boat::machines(app)).collect())),
