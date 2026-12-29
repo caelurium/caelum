@@ -7,7 +7,7 @@ TEST_SESSION ?= $(if $(filter Linux,$(HOST)),dbus-run-session --,)
 
 SPOCK ?= spock
 
-.PHONY: help dev app build cli cli-run format lint structure test specs check previews
+.PHONY: help dev app build cli cli-run format lint structure test specs check check-preview previews
 help:
 	@printf '%s\n' \
 	  'Caelum native development:' \
@@ -16,6 +16,7 @@ help:
 	  '  make cli               Build the standalone CLI' \
 	  '  make cli-run PROJECT=. Open a project in the installed app' \
 	  '  make previews          Capture native reference screens' \
+	  '  make check-preview     Run checks and build the preview executable' \
 	  '  make specs             Run Spock formal specs' \
 	  '  make check             Structure, format, lint and test'
 ifeq ($(HOST),Darwin)
@@ -56,5 +57,8 @@ test:
 specs:
 	$(SPOCK) test specs/
 check: structure format lint test
+check-preview: export CARGO_TARGET_DIR := target
+check-preview: check
+	cargo build --locked -p caelum-desktop
 previews:
 	python3 apps/desktop/preview/capture.py $(PREVIEW_ARGS)

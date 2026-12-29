@@ -32,6 +32,18 @@ with the repository's pinned development tools on the builder. For Linux
 packaging, use `nova --no-artifacts make app` or specify the desired AppImage
 with `--artifact`.
 
+When you need both checks and native previews, use a builder matching your
+machine. These commands share one builder slot and Cargo target directory for
+the checks and desktop build, then capture locally using the returned binary:
+
+```sh
+nova --compact nix develop -c make check-preview
+make previews PREVIEW_ARGS="--binary target/debug/caelum-desktop"
+```
+
+Only run the second command after the first succeeds. Nova can seed a fresh
+target from a compatible idle worktree on copy-on-write filesystems.
+
 On macOS, set `CAELUM_DEV_BUILDER=nova` to compile `make dev` and `make cli-run`
 on your default builder using the pinned Nix toolchain. Use a builder matching
 your Mac. Nova retrieves the debug executable; signing, registration, project
