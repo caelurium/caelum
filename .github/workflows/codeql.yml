@@ -13,11 +13,40 @@ permissions:
   contents: read
 
 concurrency:
-  group: codeql-cached-${{ github.event.pull_request.number || github.ref }}
+  # A version bump must not displace a pending scan of the merge it tags.
+  group: codeql-cached-${{ github.event.pull_request.number || (github.event_name == 'push' && github.actor == 'caelum-release[bot]' && github.sha) || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  release-diff:
+    if: github.event_name == 'push' && github.actor == 'caelum-release[bot]'
+    runs-on: ubuntu-24.04
+    outputs:
+      version-only: ${{ steps.compare.outputs.version-only }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: compare-release-tree
+        id: compare
+        env:
+          BEFORE: ${{ github.event.before }}
+        run: |
+          if [[ "$(git rev-parse HEAD^)" != "$BEFORE" ]]; then exit 0; fi
+          git switch --detach "$BEFORE"
+          python3 - <<'PY'
+          from pathlib import Path
+          from scripts.release.create_version_tag import bump_patch_version, update_version_files, validate_version
+          update_version_files(Path("."), bump_patch_version(validate_version("HEAD")))
+          PY
+          if git diff --quiet "$GITHUB_SHA" --; then
+            echo 'version-only=true' >> "$GITHUB_OUTPUT"
+          fi
+
   analyze:
+    needs: release-diff
+    if: ${{ !cancelled() && needs.release-diff.outputs.version-only != 'true' }}
     name: CodeQL cached (${{ matrix.language }})
     runs-on: ubuntu-latest
     permissions:
