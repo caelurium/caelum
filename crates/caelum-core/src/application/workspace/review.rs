@@ -362,12 +362,9 @@ impl Workspace {
 
     pub(super) fn complete_ci_fix_worktree(
         &mut self,
-        request: u64,
+        pending: PendingCiFix,
         worktree: &caelum_protocol::GitWorktree,
-    ) -> bool {
-        let Some(pending) = self.pending_ci_fixes.remove(&request) else {
-            return false;
-        };
+    ) {
         if !self
             .projects
             .iter()
@@ -376,7 +373,6 @@ impl Workspace {
             self.projects.push(worktree.project.clone());
         }
         self.create_ci_fix_session(&worktree.project.path, pending);
-        true
     }
 
     pub(super) fn attach_check_logs_to_child(
@@ -420,6 +416,7 @@ impl Workspace {
             "Fix the failing CI check `{}` on pull request #{} ({}).\n\nInspect the attached failure logs, reproduce the failure locally, apply the minimal fix, and verify the relevant checks pass.",
             pending.check_name, pending.pr_number, pending.pr_url
         );
+        self.worktree_lifecycle.guard.protect_draft(session);
         session.origin = Some(SessionOrigin::PullRequestCheck {
             parent_session_id: pending.parent_session_id,
             project: pending.project,

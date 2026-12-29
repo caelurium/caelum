@@ -180,6 +180,38 @@ fn missing_mount_and_offline_provider_keep_unrelated_work_and_exact_ownership() 
 }
 
 #[test]
+fn locate_relinks_saved_bindings_and_groups_even_for_closed_projects() {
+    use crate::application::{Access, Binding, ProjectGroup};
+
+    let temp = tempfile::tempdir().unwrap();
+    let old = temp.path().join("missing").to_str().unwrap().to_owned();
+    let mut state = sample();
+    let binding = Binding {
+        worktree: old.clone(),
+        access: Access::Read,
+    };
+    state.sessions[0].projects = Some(vec![binding.clone()]);
+    state.preferences.project_groups.insert(
+        "saved".into(),
+        ProjectGroup {
+            worktree: old.clone(),
+            projects: vec![binding],
+        },
+    );
+    let mut preview = RecoveryPreview::new(state);
+    preview.locate(&old, temp.path()).unwrap();
+    let new = temp.path().canonicalize().unwrap();
+    let group = &preview.snapshot().preferences.project_groups["saved"];
+    assert_eq!(group.worktree, new.to_str().unwrap());
+    assert_eq!(group.projects[0].worktree, group.worktree);
+    assert_eq!(group.projects[0].access, Access::Read);
+    assert_eq!(
+        preview.snapshot().sessions[0].projects.as_ref(),
+        Some(&group.projects)
+    );
+}
+
+#[test]
 fn recovery_disarms_due_timers_and_preserves_unconfirmed_work_across_restart() {
     let temp = tempfile::tempdir().unwrap();
     let store = Store(temp.path().join("work.json"));

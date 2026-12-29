@@ -332,7 +332,11 @@ impl Workspace {
 
     /// Move the Home editor to an unsent project tab for checkout selection.
     pub fn home_project_draft(&mut self) -> Option<usize> {
-        if self.home.opening() || self.home.attaching > 0 || !self.home_project_available() {
+        if !self.restored()
+            || self.home.opening()
+            || self.home.attaching > 0
+            || !self.home_project_available()
+        {
             return None;
         }
         self.home.draft.project.as_ref()?;
@@ -344,6 +348,7 @@ impl Workspace {
         session.options = options;
         session.draft = std::mem::take(&mut self.home.draft.text);
         session.attachments = std::mem::take(&mut self.home.draft.attachments).into();
+        self.worktree_lifecycle.guard.protect_draft(session);
         self.reset_home_permissions();
         self.home.generation += 1;
         self.home.error = None;
@@ -352,7 +357,8 @@ impl Workspace {
     }
 
     pub fn send_home(&mut self) -> Option<usize> {
-        if self.home.opening()
+        if !self.restored()
+            || self.home.opening()
             || self.home.attaching > 0
             || (self.home.draft.text.trim().is_empty() && self.home.draft.attachments.is_empty())
         {
@@ -384,8 +390,7 @@ impl Workspace {
         session.unbound = unbound;
         session.options = options;
         session.attachments = self.home.draft.attachments.clone().into();
-        let index = self.sessions.len();
-        self.sessions.push(session);
+        let index = self.push_session(session);
         if !self.send_draft(index, prompt, skills) {
             self.home.error = self.sessions.pop().and_then(|s| s.error);
             return None;

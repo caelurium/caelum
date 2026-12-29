@@ -118,11 +118,7 @@ impl ProcessRegistry {
 
     /// Stop accepting children and terminate/reap every child that remains.
     pub fn shutdown(&self) {
-        if let Some(state) = self.owner().call(Option::take).flatten() {
-            for (_, child) in state.children {
-                let _ = child.terminate();
-            }
-        }
+        drop(self.owner().call(Option::take));
     }
 }
 

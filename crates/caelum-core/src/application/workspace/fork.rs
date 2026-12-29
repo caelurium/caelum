@@ -262,7 +262,6 @@ impl Workspace {
             .ok_or("Send a message before choosing a conversation boundary.")?;
         if s.archived()
             || s.forgotten()
-            || s.deleting()
             || s.archiving()
             || s.relocation.pending()
             || !self.project_is_open(&s.scope.project)
@@ -472,11 +471,11 @@ impl Workspace {
                             paths,
                             working_tree,
                         }) if picker.source.scope.provider == Provider::Codex
-                            && !working_tree.is_empty() =>
+                            && (paths.is_empty() || !working_tree.is_empty()) =>
                         {
                             FilePreview::Available {
                                 paths,
-                                working_tree: Some(working_tree),
+                                working_tree: (!working_tree.is_empty()).then_some(working_tree),
                             }
                         }
                         Ok(Reply::CheckpointFiles(paths))
@@ -669,8 +668,7 @@ impl Workspace {
                         s.remote_id = Some(child.key.id.clone());
                         s.invalidate_history();
                         update_summary(&mut s, child, request);
-                        self.sessions.push(s);
-                        let i = self.sessions.len() - 1;
+                        let i = self.push_session(s);
                         if self.project_is_open(&source.scope.project) {
                             self.detail_queue.push(i);
                         }
@@ -687,6 +685,7 @@ impl Workspace {
                     {
                         child.draft = draft.text;
                         child.attachments = draft.attachments.into();
+                        self.worktree_lifecycle.guard.protect_draft(child);
                         child.completion_caret = Some(child.draft.len());
                     } else if !child.forgotten() {
                         self.sessions[index].error=Some("Branch created, but its draft was already in use. The original prompt is unchanged.".into());

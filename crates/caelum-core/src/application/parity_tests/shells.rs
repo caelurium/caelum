@@ -369,6 +369,77 @@ fn collapsed_shell_lists_are_single_flight_and_expiration_is_not_success() {
 }
 
 #[test]
+fn releases_during_a_history_read_get_one_fresh_page_for_the_same_owner() {
+    for change_owner in [false, true] {
+        let mut app = running();
+        let build = app.sessions[0].shells.clone();
+        app.apply(opencode("session.shell.started", json!({
+            "sessionID":"session-0", "shell":{"id":"sh_check","command":"cargo check","time":{"started":1100},"status":"running"}
+        })));
+        app.commands();
+        let mut latest = page(vec![]);
+        latest.next_cursor = Some("older".into());
+        app.sessions[0].invalidate_history();
+        let list = resume_and_request_shells(&mut app, latest);
+        app.apply(Event::Completed(list, Ok(Reply::Shells(build))));
+        let first = app.commands().pop().unwrap();
+        assert!(matches!(first.1, Command::History(_, None)));
+        app.apply(opencode("shell.deleted", json!({"id":"sh_build"})));
+        assert!(app.sessions[0].shells.is_empty());
+        assert!(app.commands().is_empty());
+
+        let result = completion("cargo test", "durable output", 0);
+        if change_owner {
+            app.sessions[0].remote_id = Some("replacement".into());
+            app.apply(Event::Completed(
+                first.0,
+                Ok(Reply::History(page(vec![result]))),
+            ));
+            assert_eq!(
+                entry_outcome(
+                    app.sessions[0]
+                        .conversation
+                        .shell_result("sh_build")
+                        .unwrap()
+                ),
+                Outcome::Unknown
+            );
+        } else {
+            app.older(0);
+            let older = app.commands();
+            assert!(
+                matches!(&older[..], [(_, Command::History(_, Some(cursor)))] if cursor == "older")
+            );
+            app.apply(Event::Completed(first.0, Ok(Reply::History(page(vec![])))));
+            let commands = app.commands();
+            assert!(
+                matches!(&commands[..], [(_, Command::History(key, None))] if key.id == "session-0")
+            );
+            app.apply(Event::Completed(
+                commands[0].0,
+                Ok(Reply::History(page(vec![result]))),
+            ));
+            assert!(app.sessions[0].loading());
+            app.apply(Event::Completed(
+                older[0].0,
+                Ok(Reply::History(page(vec![]))),
+            ));
+            let conversation = &app.sessions[0].conversation;
+            assert_eq!(
+                conversation.shell_result("sh_build").unwrap().output,
+                "durable output"
+            );
+            assert_eq!(
+                entry_outcome(conversation.shell_result("sh_check").unwrap()),
+                Outcome::Unknown
+            );
+        }
+        app.poll_shells(0);
+        assert!(app.commands().is_empty());
+    }
+}
+
+#[test]
 fn changed_or_disconnected_owners_reject_shell_updates_and_old_controls() {
     for disconnect in [false, true] {
         let mut app = running();
@@ -399,15 +470,10 @@ fn changed_or_disconnected_owners_reject_shell_updates_and_old_controls() {
     }
 }
 
-#[test]
-fn resume_history_retires_live_commands_before_a_stale_list_and_preserves_missing_output() {
-    let mut app = running();
-    let read = request(&mut app, false);
-    app.apply(Event::Completed(
-        read,
-        Ok(Reply::Task(TaskReply::Shell("cached".into()))),
-    ));
-    let shells = app.sessions[0].shells.clone();
+fn resume_and_request_shells(
+    app: &mut Workspace,
+    history: caelum_protocol::SessionHistoryPage,
+) -> u64 {
     app.refresh(0);
     let resume = app
         .commands()
@@ -425,18 +491,26 @@ fn resume_history_retires_live_commands_before_a_stale_list_and_preserves_missin
     };
     app.apply(Event::Completed(
         resume,
-        Ok(Reply::Resumed(
-            summary,
-            Box::new(page(vec![completion("cargo test", "", 0)])),
-        )),
+        Ok(Reply::Resumed(summary, Box::new(history))),
     ));
-    assert!(app.sessions[0].shells.is_empty());
-    let list = app
-        .commands()
+    app.commands()
         .into_iter()
         .find(|(_, c)| matches!(c, Command::Shells(_)))
         .unwrap()
-        .0;
+        .0
+}
+
+#[test]
+fn resume_history_retires_live_commands_before_a_stale_list_and_preserves_missing_output() {
+    let mut app = running();
+    let read = request(&mut app, false);
+    app.apply(Event::Completed(
+        read,
+        Ok(Reply::Task(TaskReply::Shell("cached".into()))),
+    ));
+    let shells = app.sessions[0].shells.clone();
+    let list = resume_and_request_shells(&mut app, page(vec![completion("cargo test", "", 0)]));
+    assert!(app.sessions[0].shells.is_empty());
     app.apply(Event::Completed(list, Ok(Reply::Shells(shells))));
     assert!(app.sessions[0].shells.is_empty());
     let result = app.sessions[0]

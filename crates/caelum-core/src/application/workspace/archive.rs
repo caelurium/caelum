@@ -292,6 +292,16 @@ impl Workspace {
         true
     }
 
+    fn archived_notice_replacement(&mut self, index: usize, revision: u64) {
+        let owns_notice = self.archived_notice(index, revision);
+        if self.selected == Some(index) {
+            let replacement = self.select_archive_replacement(index);
+            if owns_notice {
+                self.set_notice_replacement(index, replacement);
+            }
+        }
+    }
+
     pub(super) fn select_archive_replacement(&mut self, index: usize) -> usize {
         let scope = self.sessions[index].scope.clone();
         let group = self.group_path(&scope.project).to_owned();
@@ -367,13 +377,7 @@ impl Workspace {
                 stopped && session.remote_id.is_some() && !session.local_visibility;
             session.restore_archive(archived, self.next_request);
             if archived {
-                let owns_notice = self.archived_notice(index, self.archive_revision);
-                if self.selected == Some(index) {
-                    let replacement = self.select_archive_replacement(index);
-                    if owns_notice {
-                        self.set_notice_replacement(index, replacement);
-                    }
-                }
+                self.archived_notice_replacement(index, self.archive_revision);
             } else {
                 self.dismiss_archive(index);
                 if select {
@@ -412,15 +416,7 @@ impl Workspace {
             barrier: self.next_request,
         });
         match next {
-            Visibility::Archived => {
-                let owns_notice = self.archived_notice(index, notice_revision);
-                if self.selected == Some(index) {
-                    let replacement = self.select_archive_replacement(index);
-                    if owns_notice {
-                        self.set_notice_replacement(index, replacement);
-                    }
-                }
-            }
+            Visibility::Archived => self.archived_notice_replacement(index, notice_revision),
             Visibility::Active => {
                 self.dismiss_archive(index);
                 if !self.closed_since(&self.sessions[index].scope.project, request)

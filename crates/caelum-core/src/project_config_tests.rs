@@ -6,6 +6,8 @@ fn parses_defaults_worktree_setup_and_runner_presets() {
     let raw = r#"
 # Project-wide Caelum configuration
 [defaults]
+future_options = ["one", "two"]
+future_flag = true
 provider = "opencode"
 model = "claude-sonnet-4"
 effort = "high"

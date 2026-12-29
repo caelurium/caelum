@@ -27,6 +27,19 @@ use serde_json::json;
 
 use super::*;
 
+fn restore(saved: Snapshot) -> Workspace {
+    let mut app = Workspace::default();
+    app.enable_store("unused-restore-test.json".into());
+    let Some((load, Command::Load(_))) = app.commands().pop() else {
+        panic!("expected a workspace load");
+    };
+    app.apply(Event::Completed(
+        load,
+        Ok(Reply::Snapshot(Some(Box::new(saved)))),
+    ));
+    app
+}
+
 fn scope(provider: Provider, project: &str) -> Scope {
     Scope {
         provider,

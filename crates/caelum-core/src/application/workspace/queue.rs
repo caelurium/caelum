@@ -259,9 +259,6 @@ impl Workspace {
     }
 
     pub(super) fn resume_queue_inner(&mut self, index: usize) {
-        if self.sessions[index].queue_state.is_paused() {
-            self.sessions[index].queue_state = super::QueueState::Active;
-        }
         self.sessions[index].error = None;
         if !self.sessions[index].loaded() || self.sessions[index].disconnected {
             self.refresh(index);

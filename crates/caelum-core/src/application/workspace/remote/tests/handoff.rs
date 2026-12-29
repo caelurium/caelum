@@ -5,8 +5,6 @@ use caelum_protocol::ProjectInfo;
 fn source() -> Source {
     Source {
         base: "feature/local".into(),
-        publish: None,
-        published_tip: Some("a".repeat(40)),
         ..super::source()
     }
 }

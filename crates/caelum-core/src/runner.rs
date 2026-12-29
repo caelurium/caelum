@@ -185,6 +185,7 @@ pub struct CheckoutRun {
 #[derive(Debug, Default)]
 pub struct WorkspaceRunner {
     checkouts: HashMap<String, CheckoutRun>,
+    pub(crate) stop_errors: HashMap<u64, String>,
     next_id: u64,
 }
 
@@ -202,6 +203,12 @@ impl WorkspaceRunner {
         self.checkouts.get(project)
     }
 
+    pub fn stop_error(&self, project: &str) -> Option<&str> {
+        self.stop_errors
+            .get(&self.running_id(project)?)
+            .map(String::as_str)
+    }
+
     pub fn start(&mut self, project: &str, command: String) -> Option<(u64, String)> {
         let trimmed = command.trim().to_owned();
         if trimmed.is_empty() || trimmed.len() > COMMAND_LIMIT {
@@ -210,6 +217,9 @@ impl WorkspaceRunner {
         self.next_id += 1;
         let run_id = self.next_id;
         let entry = self.checkouts.entry(project.to_owned()).or_default();
+        if let Some(previous) = entry.state.run_id() {
+            self.stop_errors.remove(&previous);
+        }
         entry.history.retain(|item| item != &trimmed);
         entry.history.insert(0, trimmed.clone());
         entry.history.truncate(HISTORY_LIMIT);
@@ -276,6 +286,7 @@ impl WorkspaceRunner {
                     } if *current == run_id => command.clone(),
                     _ => return false,
                 };
+                self.stop_errors.remove(&run_id);
                 entry.state = if cancelled {
                     RunState::Cancelled {
                         run_id,
@@ -312,6 +323,7 @@ impl WorkspaceRunner {
                     } if *current == run_id => command.clone(),
                     _ => return false,
                 };
+                self.stop_errors.remove(&run_id);
                 entry.state = RunState::Failed {
                     run_id,
                     command,
@@ -355,13 +367,30 @@ impl Backend {
 
     fn emit(&self, event: RunnerEvent) {
         if let Some((sender, wake)) = self.observer.get() {
-            if sender.try_send(Event::Runner(event)).is_ok() {
+            // Snapshots can be skipped. Only background workers, outside the
+            // ownership actor, wait for inbox space to deliver terminal state.
+            let delivered = match event {
+                RunnerEvent::Output { .. } => sender.try_send(Event::Runner(event)).is_ok(),
+                _ => sender.send(Event::Runner(event)).is_ok(),
+            };
+            if delivered {
                 wake();
             }
         }
     }
 
     pub fn start(&self, project: &str, run_id: u64, command: &str) -> Result<(), String> {
+        self.try_start(project, run_id, command)
+            .inspect_err(|error| {
+                self.emit(RunnerEvent::Failed {
+                    project: project.to_owned(),
+                    run_id,
+                    error: error.clone(),
+                });
+            })
+    }
+
+    fn try_start(&self, project: &str, run_id: u64, command: &str) -> Result<(), String> {
         let trimmed = command.trim();
         if trimmed.is_empty() || trimmed.len() > COMMAND_LIMIT {
             return Err("Command must be between 1 and 8192 bytes.".into());
@@ -370,21 +399,12 @@ impl Backend {
         let backend = self.clone();
         let run_project = project.to_owned();
         let command = trimmed.to_owned();
-        let result = self
-            .active
+        self.active
             .call(move |active| {
                 let active = active.as_mut().ok_or("Command runner is shutting down.")?;
                 backend.start_run(active, run_project, run_id, command, opened)
             })
-            .ok_or("Command runner has stopped.")?;
-        if let Err(error) = &result {
-            self.emit(RunnerEvent::Failed {
-                project: project.to_owned(),
-                run_id,
-                error: error.clone(),
-            });
-        }
-        result
+            .ok_or("Command runner has stopped.")?
     }
 
     fn start_run(
@@ -455,22 +475,21 @@ impl Backend {
                     let _ = pump.join();
                 }
 
-                let mut code = None;
-                for _ in 0..40 {
+                // EOF can precede exit indefinitely. Keep the child registered
+                // between polls so stop and shutdown can still terminate it.
+                let code = loop {
                     match backend.processes.try_wait_one(process) {
-                        Ok(Some(status)) => {
-                            code = status.code();
-                            break;
+                        Ok(Some(status)) => break status.code(),
+                        Ok(None) => thread::sleep(Duration::from_millis(50)),
+                        Err(_) => {
+                            break backend
+                                .processes
+                                .terminate(process)
+                                .ok()
+                                .and_then(|s| s.code())
                         }
-                        Ok(None) => thread::sleep(Duration::from_millis(10)),
-                        Err(_) => break,
                     }
-                }
-                if code.is_none() {
-                    if let Ok(status) = backend.processes.terminate(process) {
-                        code = status.code();
-                    }
-                }
+                };
                 backend.take_run(&project, run_id);
                 let duration_ms = started.elapsed().as_millis().min(u64::MAX as u128) as u64;
                 backend.emit(RunnerEvent::Finished {

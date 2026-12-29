@@ -180,15 +180,13 @@ fn selecting_and_using_a_personal_checkout_never_issues_boat_operations() {
 }
 
 #[test]
-fn personal_turn_and_reconnect_do_not_fall_back_to_boat() {
+fn personal_turn_and_connection_loss_do_not_fall_back_to_boat() {
     let mut app = Workspace::default();
     let (machine, id, project) = personal(&mut app, "/srv/project");
     let index = app.new_session(Scope {
         project: project.clone(),
         provider: Provider::Codex,
     });
-    app.sessions[index].draft = "keep me".into();
-
     assert!(app.send(index, "hello".into()));
     let commands = app.commands();
     assert!(
@@ -198,12 +196,12 @@ fn personal_turn_and_reconnect_do_not_fall_back_to_boat() {
         "{commands:?}"
     );
 
+    app.sessions[index].draft = "keep me".into();
     let events = app.native_connection_lost(&project);
     for event in events {
         app.apply(event);
     }
-    app.sessions[index].draft = "keep me".into();
-    assert!(app.sessions[index].disconnected || app.sessions[index].draft == "keep me");
+    assert_eq!(app.sessions[index].draft, "keep me");
     assert_eq!(
         app.remote.saved.checkouts[&id].ssh_machine_id(),
         Some(machine.as_str())

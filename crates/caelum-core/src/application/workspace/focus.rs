@@ -114,7 +114,6 @@ impl Session {
         !self.archived()
             && !self.archiving()
             && !self.forgotten()
-            && !self.deleting()
             && !self.disconnected
             && !self.relocation.pending()
             && !self.rewinding()
