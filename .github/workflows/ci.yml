@@ -28,6 +28,7 @@ jobs:
     runs-on: ubuntu-24.04
     outputs:
       docs: ${{ steps.filter.outputs.docs }}
+      desktop_only: ${{ steps.filter.outputs.desktop_only }}
       native_desktop: ${{ steps.filter.outputs.native_desktop }}
       macos_package: ${{ steps.filter.outputs.macos_package }}
       linux_package: ${{ steps.filter.outputs.linux_package }}
@@ -78,7 +79,7 @@ jobs:
   rust-clippy:
     name: rust-lint
     needs: changes
-    if: needs.changes.outputs.docs != 'true'
+    if: needs.changes.outputs.docs != 'true' && needs.changes.outputs.desktop_only != 'true'
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
@@ -129,7 +130,7 @@ jobs:
   rust-test:
     name: rust-tests
     needs: changes
-    if: needs.changes.outputs.docs != 'true'
+    if: needs.changes.outputs.docs != 'true' && needs.changes.outputs.desktop_only != 'true'
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7

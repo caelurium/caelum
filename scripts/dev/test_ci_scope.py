@@ -47,6 +47,23 @@ class ScopeTests(unittest.TestCase):
                 self.assertEqual(selected([path]), jobs)
                 self.assertEqual(selected([linux, path]), jobs)
 
+    def test_only_desktop_rust_and_docs_can_drop_portable_jobs(self):
+        desktop = ["apps/desktop/src/main.rs", "docs/desktop.md"]
+        checks = scope(desktop)
+        self.assertEqual(checks["desktop_only"], "true")
+        self.assertEqual(checks["docs"], "false")
+        self.assertEqual(checks["native_desktop"], "true")
+        self.assertEqual(checks["macos_package"], "true")
+        self.assertEqual(checks["linux_package"], "true")
+        self.assertIn("home", checks["previews"].split())
+        self.assertEqual(scope([])["desktop_only"], "false")
+        for path in ("crates/caelum-core/src/lib.rs", "apps/cli/src/main.rs",
+                     "apps/desktop/Cargo.toml", "apps/desktop/src/build.rs", "Cargo.lock",
+                     ".github/workflows/ci.yml", "scripts/dev/ci_scope.py", "unknown",
+                     "docs/design/workspace.json", "Makefile", "scripts/release/linux_appimage.py"):
+            with self.subTest(path=path):
+                self.assertEqual(scope(desktop + [path])["desktop_only"], "false")
+
     def test_sidebar_and_settings_cover_both_areas_without_packaging(self):
         checks = scope(["apps/desktop/src/live/sidebar/row.rs", "apps/desktop/src/settings.rs"])
         self.assertEqual(checks["linux_package"], "false")
