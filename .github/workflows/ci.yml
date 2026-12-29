@@ -32,6 +32,7 @@ jobs:
       native_desktop: ${{ steps.filter.outputs.native_desktop }}
       macos_package: ${{ steps.filter.outputs.macos_package }}
       linux_package: ${{ steps.filter.outputs.linux_package }}
+      package_arm64: ${{ steps.filter.outputs.package_arm64 }}
       dev_bundle: ${{ steps.filter.outputs.dev_bundle }}
       previews: ${{ steps.filter.outputs.previews }}
     steps:
@@ -296,6 +297,7 @@ jobs:
       revision: ${{ inputs.revision || github.sha }}
       release_tag: ${{ inputs.release_tag || '' }}
       package: ${{ github.event_name != 'pull_request' || needs.changes.outputs.linux_package == 'true' }}
+      package_arm64: ${{ github.event_name != 'pull_request' || needs.changes.outputs.package_arm64 != 'false' }}
   release-package:
     name: release-package
     needs: changes

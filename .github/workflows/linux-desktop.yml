@@ -13,6 +13,9 @@ on:
       package:
         type: boolean
         default: true
+      package_arm64:
+        type: boolean
+        default: true
 
 permissions:
   contents: read
@@ -20,15 +23,11 @@ permissions:
 jobs:
   desktop-tests:
     name: linux-desktop-tests-${{ matrix.arch }}
-    strategy: &linux-architectures
+    strategy:
       fail-fast: false
       matrix:
-        include:
-          - arch: x86_64
-            runner: ubuntu-22.04
-          - arch: aarch64
-            runner: ubuntu-22.04-arm
-    runs-on: ${{ matrix.runner }}
+        arch: [x86_64, aarch64]
+    runs-on: &linux-runner ${{ matrix.arch == 'aarch64' && 'ubuntu-22.04-arm' || 'ubuntu-22.04' }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -90,8 +89,11 @@ jobs:
   appimage:
     name: linux-appimage-${{ matrix.arch }}
     if: ${{ !inputs.revision || inputs.package }}
-    strategy: *linux-architectures
-    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: ${{ fromJSON(github.event_name == 'pull_request' && !inputs.package_arm64 && '["x86_64"]' || '["x86_64","aarch64"]') }}
+    runs-on: *linux-runner
     steps:
       - uses: actions/checkout@v7
         with:

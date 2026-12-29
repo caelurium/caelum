@@ -6,10 +6,15 @@ import subprocess
 PACKAGE_INPUTS = (
     ".github/workflows/", "scripts/release/", "scripts/dev/ci_scope.py",
     "apps/desktop/assets/", "apps/desktop/THIRD_PARTY_NOTICES.md",
+    ".cargo/",
+)
+
+# Exercise application paths in one Linux package. Packaging inputs above
+# also need the native ARM toolchain, library audit and AppImage smoke tests.
+APP_INPUTS = (
     "apps/desktop/src/lifecycle", "apps/desktop/src/updates",
     "apps/desktop/src/main.rs", "apps/desktop/src/app.rs", "apps/cli/", "crates/caelum-core/src/updates",
     "crates/caelum-core/src/desktop", "crates/caelum-core/src/application/persistence",
-    ".cargo/",
 )
 
 # Unknown files and shared CI inputs still exercise the native desktop.
@@ -81,9 +86,11 @@ def scope(paths):
     desktop_only = bool(sources) and not manifest and all(
         p.startswith("apps/desktop/src/") and p.endswith(".rs") for p in sources
     )
-    both_packages = not paths or manifest or any(
+    packaging = not paths or manifest or any(
         p == "LICENSE" or p.startswith(PACKAGE_INPUTS) for p in shared - {PREVIEW_WORKFLOW}
     )
+    app = any(p.startswith(APP_INPUTS) for p in shared)
+    linux_arm64 = packaging or bool(inputs & LINUX_ONLY)
     desktop = [p.removeprefix("apps/desktop/src/") for p in paths if p.startswith("apps/desktop/src/")]
     preview = manifest or desktop or WORKSPACE_FIXTURE in shared or any(p.startswith((
         "apps/desktop/assets/", "apps/desktop/preview/", "scripts/dev/ci_scope.py",
@@ -97,8 +104,9 @@ def scope(paths):
         "docs": str(bool(paths) and not sources).lower(),
         "desktop_only": str(desktop_only).lower(),
         "native_desktop": str(not paths or bool(shared)).lower(),
-        "macos_package": str(both_packages or bool(inputs & MACOS_PACKAGE_ONLY)).lower(),
-        "linux_package": str(both_packages or bool(inputs & LINUX_ONLY)).lower(),
+        "macos_package": str(packaging or app or bool(inputs & MACOS_PACKAGE_ONLY)).lower(),
+        "linux_package": str(linux_arm64 or app).lower(),
+        "package_arm64": str(linux_arm64).lower(),
         "dev_bundle": str("scripts/dev/macos_app.py" in paths).lower(),
         "previews": " ".join(sorted(labels)),
     }
