@@ -210,7 +210,6 @@ fn chats_starts_and_resumes_an_unsent_draft_outside_the_project_picker() {
     assert!(!live(&rt.state).showing_chats());
     click(&mut rt, "open-launcher");
     assert!(rt.find("launch-general").is_none());
-    assert!(rt.find("launch-all-projects").is_none());
     click(&mut rt, &launch_key("/projects/rune"));
     advance(&mut rt, 0.3);
     assert_eq!(

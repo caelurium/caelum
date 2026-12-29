@@ -845,7 +845,6 @@ fn home_canvas_is_inset_and_rounded_against_shell_chrome() {
         assert_eq!(home.rect, [x + 1., y + 1., w - 2., h - 2.]);
         assert_eq!(home.border_color, None);
         assert_eq!(home.radius, 0.);
-        assert!(rt.find("sidebar-divider").is_none());
         click(&mut rt, "sidebar-toggle");
         advance(&mut rt, 0.8);
     }

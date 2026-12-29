@@ -741,11 +741,10 @@ mod tests {
     #[test]
     fn reports_git_command_failures() {
         let directory = TestDirectory::new("git-error");
-        let project = directory.init_repository();
         let client = GitClient::with_executable(directory.0.join("missing-git"));
 
         assert!(matches!(
-            client.repository_status(&project),
+            client.repository_status(&directory.0),
             Err(GitError::Unavailable { .. })
         ));
     }
@@ -823,14 +822,13 @@ mod tests {
     #[test]
     fn reports_git_command_failures_with_the_git_error_message() {
         let directory = TestDirectory::new("command-error");
-        let project = directory.init_repository();
         let executable = directory.0.join("failing-git");
         crate::test_support::write_executable(
             &executable,
             "#!/bin/sh\necho 'intentional Git failure' >&2\nexit 42\n",
         );
 
-        let result = GitClient::with_executable(executable).repository_status(&project);
+        let result = GitClient::with_executable(executable).repository_status(&directory.0);
         assert!(
             matches!(
                 &result,
@@ -846,11 +844,11 @@ mod tests {
         use std::os::unix::fs::symlink;
 
         let directory = TestDirectory::new("outside-symlink");
-        let project = directory.init_repository();
+        let project = directory.0.join("project");
+        fs::create_dir(&project).unwrap();
         let outside = directory.0.join("outside.txt");
         fs::write(&outside, "outside\n").unwrap();
         symlink(&outside, project.join("linked.txt")).unwrap();
-        git(&project, &["add", "linked.txt"]);
 
         assert!(matches!(
             GitClient::new().file_diff(&project, "linked.txt"),

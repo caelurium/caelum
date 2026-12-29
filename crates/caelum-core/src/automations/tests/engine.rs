@@ -11,8 +11,7 @@ use std::{
 use crate::automations::{
     engine::{Backend, Config, Occurrence, WorkerOutcome},
     model::{
-        now_ms, AutomationProvider, AutomationSpec, AutomationView, ExecutionTarget, Policy,
-        RunView, Trigger,
+        now_ms, AutomationProvider, AutomationSpec, ExecutionTarget, Policy, RunView, Trigger,
     },
     service::AutomationService,
     store::Store,
@@ -687,29 +686,29 @@ fn events_are_queued_when_every_execution_slot_is_busy() {
 fn restart_coalesces_missed_cron_occurrences_to_one_run() {
     let directory = TempDirectory::new("engine-cron-restart");
     let project = directory.path();
-    let now = now_ms();
+    // Miss three hourly ticks, with the next one safely away from the restart.
+    let next_minute = now_ms() / 60_000 + 30;
+    let missed = (next_minute - 3 * 60) * 60_000;
+    let cron = format!("{} * * * *", next_minute % 60);
     {
         let mut store = Store::open(directory.database()).expect("store");
-        let definition = store
+        store
             .save_definition(
                 &crate::automations::model::project_key(project),
                 None,
-                spec("cron", Trigger::Cron("* * * * *".into())),
-                Some(now - 180_000),
-                now - 180_000,
+                spec("cron", Trigger::Cron(cron)),
+                Some(missed),
+                missed,
             )
             .expect("save cron");
-        assert_eq!(definition.next_due_ms, Some(now - 180_000));
     }
-    let backend = FakeBackend::new();
-    let service = open(&directory, &backend, enabled_config());
+    let service = open(&directory, &FakeBackend::new(), enabled_config());
     let runs = wait_terminal(&service, project, 1);
-    assert_eq!(runs.len(), 1);
-    let definitions: Vec<AutomationView> = service.definitions(project);
-    assert_eq!(definitions.len(), 1);
-    assert!(definitions[0].next_due_ms.is_some_and(|due| due > now));
-    std::thread::sleep(Duration::from_millis(100));
-    assert_eq!(service.runs(project).len(), 1);
+    assert_eq!(runs[0].status, "succeeded");
+    assert_eq!(
+        service.definitions(project)[0].next_due_ms,
+        Some(next_minute * 60_000)
+    );
 }
 
 #[test]

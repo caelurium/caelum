@@ -69,7 +69,6 @@ fn fingerprint_changes_when_setup_commands_change() {
 
     assert!(empty.setup_fingerprint().is_none());
     assert_ne!(a.setup_fingerprint(), b.setup_fingerprint());
-    assert_eq!(a.setup_fingerprint(), a.setup_fingerprint());
 }
 
 #[test]

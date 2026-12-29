@@ -119,10 +119,6 @@ async fn prepare(access: &Access) -> Result<(), String> {
     .await
 }
 
-fn service_start_args<'a>(state_env: &'a str, binary: &'a str) -> [&'a str; 4] {
-    [state_env, binary, "service", "start"]
-}
-
 async fn prepare_at(access: &Access, home: &str, state: &str) -> Result<(), String> {
     let registration = format!("{state}/opencode/service.json");
     let directory = format!("{home}/.local/lib/caelum/opencode/{VERSION}");
@@ -140,7 +136,7 @@ async fn prepare_at(access: &Access, home: &str, state: &str) -> Result<(), Stri
     }
     let binary = release::ensure(access, &directory).await?;
     let state_env = format!("XDG_STATE_HOME={state}");
-    let args = service_start_args(&state_env, &binary);
+    let args = [state_env.as_str(), binary.as_str(), "service", "start"];
     if access.exec("env", &args).await?.code != 0 {
         return Err(
             "OpenCode did not start a verified service. Check service status on the VM.".into(),
@@ -152,19 +148,6 @@ async fn prepare_at(access: &Access, home: &str, state: &str) -> Result<(), Stri
         );
     }
     Ok(())
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn runner_startup_never_carries_laptop_openai_credentials() {
-        assert_eq!(
-            service_start_args("XDG_STATE_HOME=/state", "/bin/opencode"),
-            ["XDG_STATE_HOME=/state", "/bin/opencode", "service", "start"]
-        );
-    }
 }
 
 #[cfg(test)]

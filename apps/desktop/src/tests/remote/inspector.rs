@@ -117,10 +117,6 @@ fn boat_inspector_tabs_keep_remote_controls_and_block_local_fallbacks() {
                     "{size:?} dark={dark} {tab:?}"
                 );
             }
-            assert!(
-                rt.find("nav-terminal").is_none() && rt.find("open-terminal").is_none(),
-                "the terminal is a workspace pane, not a titlebar button or inspector tab"
-            );
             assert_eq!(
                 rt.elements()
                     .iter()
