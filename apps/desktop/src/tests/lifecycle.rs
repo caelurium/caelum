@@ -1,5 +1,15 @@
 use super::*;
 
+fn workspace_dir() -> tempfile::TempDir {
+    // A real load initializes SQLite metadata before waking the UI. Keep
+    // unrelated disk flushes on shared Linux builders out of that deadline.
+    #[cfg(target_os = "linux")]
+    if let Ok(dir) = tempfile::tempdir_in("/dev/shm") {
+        return dir;
+    }
+    tempfile::tempdir().unwrap()
+}
+
 #[test]
 fn an_export_dialog_cannot_write_a_later_workspace_preview() {
     let mut rt = design_runtime("about", (800., 620.));
@@ -34,7 +44,7 @@ fn failed_startup_previews_and_recovers_under_one_lock_without_starting_automati
         time::Duration,
     };
 
-    let temp = tempfile::tempdir().unwrap();
+    let temp = workspace_dir();
     let store = Store(temp.path().join("isolated.json"));
     let mut original = Application::default();
     let i = original.new_session(Scope {
@@ -164,7 +174,7 @@ fn desktop_shutdown_saves_the_latest_editor_and_releases_the_workspace_lock() {
         sync::{Arc, mpsc},
         time::Duration,
     };
-    let directory = tempfile::tempdir().unwrap();
+    let directory = workspace_dir();
     let store = Store(directory.path().join("workspace.json"));
     let mut app = Application::default();
     app.new_session(Scope {
@@ -185,7 +195,10 @@ fn desktop_shutdown_saves_the_latest_editor_and_releases_the_workspace_lock() {
     );
     assert!(store.lock().is_err());
     live.poll(&mut rune::Tx::default());
-    while live.drafts.is_empty() {
+    while !live.app.restored() {
+        if let Some(error) = live.app.persistence_error() {
+            panic!("workspace load failed: {error}");
+        }
         receive
             .recv_timeout(Duration::from_secs(5))
             .expect("workspace load wakes the UI");
