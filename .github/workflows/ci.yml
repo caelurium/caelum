@@ -129,15 +129,15 @@ jobs:
         with:
           shared-key: rust-test
           save-if: ${{ github.ref == 'refs/heads/main' }}
-      - name: Install Spock for trace validation tests
-        run: |
-          bash scripts/dev/install_spock.sh "${{ runner.temp }}/spock-bin"
-          echo "${{ runner.temp }}/spock-bin" >> "$GITHUB_PATH"
       - &ci-profile
         name: configure-ci-profile
         # Recovery can check out an older tag without the CI profile.
         if: hashFiles('.cargo/ci.toml') != ''
         run: cat .cargo/ci.toml >> "$CARGO_HOME/config.toml"
+      - name: Install Spock for trace validation tests
+        run: |
+          bash scripts/dev/install_spock.sh "${{ runner.temp }}/spock-bin"
+          echo "${{ runner.temp }}/spock-bin" >> "$GITHUB_PATH"
       - run: cargo test --locked --timings -p caelum-core -p caelum-protocol -p caelum-cli -- --test-threads=4
       - name: Exercise the native workspace and fake Codex over OpenSSH
         run: |
