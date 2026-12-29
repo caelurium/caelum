@@ -1,7 +1,7 @@
 //! Line-delimited MCP stdio adapter. The desktop owns all session state.
 use caelum_core::application::Store;
 use reqwest::blocking::Client;
-use serde_json::{json, Value};
+use serde_json::{json, Map, Value};
 use std::{
     fs,
     io::{self, BufRead, Write},
@@ -125,11 +125,24 @@ fn dispatch(request: Value, client: &Client, path: &Path) -> Option<Value> {
                 Ok(value) => (value.to_string(), false),
                 Err(error) => (error.to_string(), true),
             };
-            json!({"content":[{"type":"text","text":text}],"isError":error})
+            Value::Object(Map::from_iter([
+                (
+                    "content".to_owned(),
+                    Value::Array(vec![Value::Object(Map::from_iter([
+                        ("type".to_owned(), Value::String("text".to_owned())),
+                        ("text".to_owned(), Value::String(text)),
+                    ]))]),
+                ),
+                ("isError".to_owned(), Value::Bool(error)),
+            ]))
         }
         _ => return Some(failure(id, -32601, "Method not found")),
     };
-    Some(json!({"jsonrpc":"2.0","id":id,"result":result}))
+    Some(Value::Object(Map::from_iter([
+        ("jsonrpc".to_owned(), Value::String("2.0".to_owned())),
+        ("id".to_owned(), id),
+        ("result".to_owned(), result),
+    ])))
 }
 
 fn call(client: &Client, path: &Path, name: &str, args: &Value) -> Result<Value, Error> {
