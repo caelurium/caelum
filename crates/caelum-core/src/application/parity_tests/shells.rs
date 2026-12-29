@@ -281,7 +281,12 @@ fn a_released_read_or_stop_keeps_the_tail_and_recovers_only_the_matching_history
             commands[0].0,
             Ok(Reply::History(page(vec![
                 json!({"id":"other","type":"user","text":"unrelated prompt"}),
+                json!({"type":"shell","id":"sh_build","shellID":"different",
+                    "status":"completed","exit":1,"output":"unrelated result"}),
+                json!({"type":"shell","id":"sh_build","status":"running","output":"partial"}),
                 result,
+                json!({"type":"shell","id":"sh_build","status":"completed","exit":0,
+                    "output":"later duplicate"}),
             ]))),
         ));
         let conversation = &app.sessions[0].conversation;
