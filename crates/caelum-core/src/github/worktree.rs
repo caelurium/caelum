@@ -89,35 +89,6 @@ pub(super) fn repo_pull_request_states_with(
         .collect())
 }
 
-/// Recent pull requests for this repository's branch, newest first. Cross-repository
-/// fork heads are excluded so a same-named branch can never supply a merge state.
-#[cfg(test)]
-pub(super) fn pull_request_states_with(
-    executable: &(impl Gh + ?Sized),
-    project_path: &Path,
-    branch: &str,
-) -> Result<Vec<WorktreePullRequest>, GitHubError> {
-    if branch.is_empty() {
-        return Ok(Vec::new());
-    }
-    let project = executable.project(project_path)?;
-    let mut command = github_command(executable, project.path());
-    command
-        .args(["pr", "list", "--state=all", "--limit=100"])
-        .arg(format!("--head={branch}"))
-        .args([
-            "--json",
-            "number,state,headRefName,headRefOid,isCrossRepository",
-        ]);
-    let output = executable.output(command, TIMEOUT)?;
-    let requests: Vec<RawPullRequest> = serde_json::from_slice(&output)?;
-    Ok(requests
-        .into_iter()
-        .filter(|request| request.head_ref_name == branch)
-        .filter_map(RawPullRequest::into_worktree)
-        .collect())
-}
-
 /// Re-read a pull request and confirm it is merged from this repository's exact
 /// branch. Distinguishes an exact head match from a merged branch whose head was
 /// rebased or auto-updated on GitHub, while explicitly rejecting forks, closed,
@@ -175,6 +146,7 @@ pub(super) fn verify_merged_pull_request_with(
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
+    use crate::worktrees::pull_request as request;
     use serde_json::json;
     use std::{
         env, fs,
@@ -210,10 +182,6 @@ esac
             Self(path)
         }
 
-        fn states(&self, branch: &str) -> Result<Vec<WorktreePullRequest>, GitHubError> {
-            pull_request_states_with(&self.0.join("gh"), &self.0, branch)
-        }
-
         fn verify(
             &self,
             number: u64,
@@ -230,22 +198,6 @@ esac
         }
     }
 
-    fn request(
-        number: u64,
-        state: &str,
-        branch: &str,
-        head: &str,
-        fork: bool,
-    ) -> serde_json::Value {
-        json!({
-            "number": number,
-            "state": state,
-            "headRefName": branch,
-            "headRefOid": head,
-            "isCrossRepository": fork
-        })
-    }
-
     #[test]
     fn lifecycle_lists_only_same_repository_branch_heads() {
         let head = "a".repeat(40);
@@ -259,9 +211,13 @@ esac
             ]),
             json!({}),
         );
-        let states = fixture.states("feature/one").unwrap();
+        let states = repo_pull_request_states_with(&fixture.0.join("gh"), &fixture.0).unwrap();
         assert_eq!(
-            states,
+            states.iter().map(|pr| pr.number).collect::<Vec<_>>(),
+            [1, 3, 4]
+        );
+        assert_eq!(
+            states[..1],
             [WorktreePullRequest {
                 number: 1,
                 state: WorktreePullRequestState::Merged,
@@ -269,9 +225,9 @@ esac
                 head_oid: head,
             }]
         );
-        assert_eq!(fixture.states("").unwrap(), []);
         let arguments = fs::read_to_string(fixture.0.join("arguments")).unwrap();
-        assert!(arguments.contains("--state=all\n--limit=100\n--head=feature/one\n"));
+        assert!(arguments.contains("--state=all\n--limit=200\n"));
+        assert!(!arguments.contains("--head"));
         assert!(arguments.contains("isCrossRepository"));
     }
 

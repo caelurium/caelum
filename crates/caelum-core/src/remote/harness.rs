@@ -17,21 +17,13 @@ impl VmProvider {
     pub const CHOICES: [Self; 2] = [Self::Codex, Self::Pi];
 
     pub fn name(self) -> &'static str {
-        match self {
-            Self::Codex => "Codex",
-            Self::Pi => "Pi",
-            Self::OpenCode => "OpenCode",
-            Self::Antigravity => "Antigravity",
-        }
+        self.native()
+            .map_or("Pi", crate::application::Provider::name)
     }
 
     pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Codex => "codex",
-            Self::Pi => "pi",
-            Self::OpenCode => "opencode",
-            Self::Antigravity => "antigravity",
-        }
+        self.native()
+            .map_or("pi", crate::application::Provider::as_str)
     }
 
     /// The provider used by this harness's native session lane, if it has one.

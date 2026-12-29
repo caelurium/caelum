@@ -27,10 +27,7 @@ pub(super) fn set_auto_merge(
 ) -> Result<GitHubAutoMergeResult, GitHubError> {
     let parsed = pull_request_url(url)?;
     validate_head(head_oid)?;
-    let segments: Vec<_> = parsed
-        .path_segments()
-        .ok_or(GitHubError::InvalidUrl)?
-        .collect();
+    let segments = pull_request_segments(&parsed);
     let project = executable.project(project_path)?;
     let command = || {
         let mut command = github_command(executable, project.path());

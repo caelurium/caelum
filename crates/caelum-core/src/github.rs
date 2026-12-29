@@ -129,10 +129,7 @@ fn merge_request(
 ) -> Result<(), GitHubError> {
     let parsed = pull_request_url(url)?;
     validate_head(head_oid)?;
-    let segments: Vec<_> = parsed
-        .path_segments()
-        .ok_or(GitHubError::InvalidUrl)?
-        .collect();
+    let segments = pull_request_segments(&parsed);
     let project = executable.project(project_path.as_ref())?;
     let mut command = github_command(executable, project.path());
     let method = match method {
@@ -171,7 +168,7 @@ pub fn update_pull_request_branch(
 ) -> Result<(), GitHubError> {
     update_branch_request(
         &gh_executable(),
-        project_path,
+        project_path.as_ref(),
         url,
         head_oid,
         Duration::from_secs(30),
@@ -180,18 +177,15 @@ pub fn update_pull_request_branch(
 
 fn update_branch_request(
     executable: &(impl Gh + ?Sized),
-    project_path: impl AsRef<Path>,
+    project_path: &Path,
     url: &str,
     head_oid: &str,
     timeout: Duration,
 ) -> Result<(), GitHubError> {
     let parsed = pull_request_url(url)?;
     validate_head(head_oid)?;
-    let segments: Vec<_> = parsed
-        .path_segments()
-        .ok_or(GitHubError::InvalidUrl)?
-        .collect();
-    let project = executable.project(project_path.as_ref())?;
+    let segments = pull_request_segments(&parsed);
+    let project = executable.project(project_path)?;
     let mut command = github_command(executable, project.path());
     command.args([
         "api",
@@ -241,6 +235,12 @@ fn pull_request_url(url: &str) -> Result<reqwest::Url, GitHubError> {
     Ok(parsed)
 }
 
+fn pull_request_segments(url: &reqwest::Url) -> Vec<&str> {
+    url.path_segments()
+        .expect("validated pull request URL")
+        .collect()
+}
+
 fn query_pull_request(
     executable: &(impl Gh + ?Sized),
     project_path: impl AsRef<Path>,
@@ -277,7 +277,7 @@ fn query_pull_request(
     }))
 }
 
-fn github_command(executable: &(impl Gh + ?Sized), project_path: &Path) -> Command {
+pub(crate) fn github_command(executable: &(impl Gh + ?Sized), project_path: &Path) -> Command {
     let mut command = Command::new(executable.program());
     command
         .current_dir(project_path)
@@ -308,7 +308,7 @@ fn gh_executable() -> PathBuf {
     static CACHED: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
     CACHED
         .get_or_init(|| {
-            let name = if cfg!(windows) { "gh.exe" } else { "gh" };
+            let name = "gh";
             let mut candidates: Vec<PathBuf> = env::var_os("PATH")
                 .map(|paths| {
                     env::split_paths(&paths)
@@ -334,18 +334,8 @@ fn gh_executable() -> PathBuf {
                     let Ok(metadata) = fs::metadata(path) else {
                         return false;
                     };
-                    if !metadata.is_file() {
-                        return false;
-                    }
-                    #[cfg(unix)]
-                    {
-                        use std::os::unix::fs::PermissionsExt;
-                        metadata.permissions().mode() & 0o111 != 0
-                    }
-                    #[cfg(not(unix))]
-                    {
-                        true
-                    }
+                    use std::os::unix::fs::PermissionsExt;
+                    metadata.is_file() && metadata.permissions().mode() & 0o111 != 0
                 })
                 .unwrap_or_else(|| PathBuf::from(name))
         })
@@ -446,9 +436,9 @@ mod tests {
 
     const TEST_TIMEOUT: Duration = Duration::from_secs(10);
 
-    struct Fixture(PathBuf);
+    pub(super) struct Fixture(pub(super) PathBuf);
     impl Fixture {
-        fn new(script: &str) -> Self {
+        pub(super) fn new(script: &str) -> Self {
             static NEXT: AtomicU64 = AtomicU64::new(0);
             let path = env::temp_dir().join(format!(
                 "caelum-gh-{}-{}",
@@ -751,37 +741,32 @@ printf '%s' '{"merged":true,"message":"Pull Request successfully merged"}'
         );
     }
 
-    #[test]
-    fn merge_rejects_invalid_targets_heads_and_methods_before_execution() {
+    fn assert_rejects_invalid_target_and_head(
+        request: impl Fn(&PathBuf, &Path, &str, &str, Duration) -> Result<(), GitHubError>,
+    ) {
         let fixture = Fixture::new("exit 99");
         let executable = fixture.0.join("missing");
         let url = "https://github.com/owner/repo/pull/43";
+        let timeout = Duration::from_secs(1);
         assert!(matches!(
-            merge_request(
-                &executable,
-                &fixture.0,
-                "--help",
-                GitHubMergeMethod::Merge,
-                &"a".repeat(40),
-                Duration::from_secs(1)
-            ),
+            request(&executable, &fixture.0, "--help", &"a".repeat(40), timeout),
             Err(GitHubError::InvalidUrl)
         ));
         for sha in ["", "HEAD", "--help", "$(touch unexpected)", &"z".repeat(40)] {
             assert!(matches!(
-                merge_request(
-                    &executable,
-                    &fixture.0,
-                    url,
-                    GitHubMergeMethod::Merge,
-                    sha,
-                    Duration::from_secs(1)
-                ),
+                request(&executable, &fixture.0, url, sha, timeout),
                 Err(GitHubError::InvalidHead)
             ));
         }
-        assert!(serde_json::from_str::<GitHubMergeMethod>("\"admin\"").is_err());
         assert!(!fixture.0.join("unexpected").exists());
+    }
+
+    #[test]
+    fn merge_rejects_invalid_targets_heads_and_methods_before_execution() {
+        assert_rejects_invalid_target_and_head(|gh, path, url, sha, timeout| {
+            merge_request(gh, path, url, GitHubMergeMethod::Merge, sha, timeout)
+        });
+        assert!(serde_json::from_str::<GitHubMergeMethod>("\"admin\"").is_err());
     }
 
     #[test]
@@ -850,31 +835,7 @@ printf '%s' '{"message":"Updating pull request branch.","url":"https://git.examp
 
     #[test]
     fn branch_update_rejects_invalid_targets_and_heads_before_execution() {
-        let fixture = Fixture::new("exit 99");
-        let executable = fixture.0.join("missing");
-        assert!(matches!(
-            update_branch_request(
-                &executable,
-                &fixture.0,
-                "--help",
-                &"a".repeat(40),
-                Duration::from_secs(1)
-            ),
-            Err(GitHubError::InvalidUrl)
-        ));
-        for sha in ["", "HEAD", "--help", "$(touch unexpected)", &"z".repeat(40)] {
-            assert!(matches!(
-                update_branch_request(
-                    &executable,
-                    &fixture.0,
-                    "https://github.com/owner/repo/pull/43",
-                    sha,
-                    Duration::from_secs(1)
-                ),
-                Err(GitHubError::InvalidHead)
-            ));
-        }
-        assert!(!fixture.0.join("unexpected").exists());
+        assert_rejects_invalid_target_and_head(update_branch_request);
     }
 
     #[test]

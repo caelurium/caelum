@@ -38,6 +38,41 @@ impl Metadata {
     }
 }
 
+enum Capture {
+    Complete(usize),
+    Tail(usize),
+}
+
+impl Capture {
+    async fn read(self, mut stdout: impl tokio::io::AsyncRead + Unpin) -> Result<Vec<u8>, String> {
+        let mut data = Vec::new();
+        match self {
+            Self::Complete(limit) => {
+                stdout
+                    .take(limit as u64 + 1)
+                    .read_to_end(&mut data)
+                    .await
+                    .map_err(|e| e.to_string())?;
+                if data.len() > limit {
+                    return Err("Remote output exceeds the preview limit.".into());
+                }
+            }
+            Self::Tail(limit) => {
+                let mut buffer = [0; 8192];
+                loop {
+                    let n = stdout.read(&mut buffer).await.map_err(|e| e.to_string())?;
+                    if n == 0 {
+                        break;
+                    }
+                    data.extend_from_slice(&buffer[..n]);
+                    data.drain(..data.len().saturating_sub(limit));
+                }
+            }
+        }
+        Ok(data)
+    }
+}
+
 enum ForwardMsg {
     Ensure {
         remote: SocketAddr,
@@ -169,13 +204,14 @@ impl Access {
         limit: usize,
         codes: &[i32],
     ) -> Result<Vec<u8>, String> {
-        self.run_with_input(script, limit, codes, None).await
+        self.run_with_input(script, Capture::Complete(limit), codes, None)
+            .await
     }
 
     async fn run_with_input(
         &self,
         script: &str,
-        limit: usize,
+        capture: Capture,
         codes: &[i32],
         input: Option<&[u8]>,
     ) -> Result<Vec<u8>, String> {
@@ -208,21 +244,9 @@ impl Access {
                     }
                     Ok(())
                 };
-                let read_stdout = async {
-                    let mut data = Vec::new();
-                    stdout
-                        .take(limit as u64 + 1)
-                        .read_to_end(&mut data)
-                        .await
-                        .map_err(|e| e.to_string())?;
-                    if data.len() > limit {
-                        return Err("Remote output exceeds the preview limit.".into());
-                    }
-                    Ok(data)
-                };
                 let result = tokio::try_join!(
                     send,
-                    read_stdout,
+                    capture.read(stdout),
                     async { read_diagnostic(stderr).await.map_err(|e| e.to_string()) },
                     async { child.wait().await.map_err(|e| e.to_string()) },
                 );
@@ -287,20 +311,50 @@ impl Access {
         timeout: Duration,
         input: Option<&[u8]>,
     ) -> Result<Vec<u8>, String> {
+        self.gh_output(args, timeout, input, Capture::Complete(1024 * 1024))
+    }
+
+    pub(crate) fn gh_tail<'a>(
+        &self,
+        args: impl Iterator<Item = &'a std::ffi::OsStr>,
+        timeout: Duration,
+        limit: usize,
+    ) -> Result<Vec<u8>, String> {
+        self.gh_output(args, timeout, None, Capture::Tail(limit))
+    }
+
+    fn gh_output<'a>(
+        &self,
+        args: impl Iterator<Item = &'a std::ffi::OsStr>,
+        timeout: Duration,
+        input: Option<&[u8]>,
+        capture: Capture,
+    ) -> Result<Vec<u8>, String> {
         let args = args
             .map(|a| a.to_str().map(quote).ok_or("Invalid gh argument"))
             .collect::<Result<Vec<_>, _>>()?
             .join(" ");
-        let script=format!("cd -P {} && unset GH_REPO && PATH=\"$HOME/.local/bin:$HOME/.nix-profile/bin:$HOME/.opencode/bin:$HOME/.npm-global/bin:$HOME/.volta/bin:$HOME/.bun/bin:$HOME/.cargo/bin:$HOME/.local/share/mise/shims:$HOME/.asdf/shims:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:$PATH\" GH_PROMPT_DISABLED=1 GH_SPINNER_DISABLED=1 GH_PAGER=cat GH_NO_UPDATE_NOTIFIER=1 gh {args}",quote(&self.root));
+        let script=format!("cd -P {} && unset GH_REPO && PATH=\"$HOME/.local/bin:$HOME/.nix-profile/bin:$HOME/.opencode/bin:$HOME/.npm-global/bin:$HOME/.volta/bin:$HOME/.bun/bin:$HOME/.cargo/bin:$HOME/.local/share/mise/shims:$HOME/.asdf/shims:/opt/homebrew/bin:/usr/local/bin:/run/current-system/sw/bin:/usr/bin:/bin:$PATH\" GH_PROMPT_DISABLED=1 GH_SPINNER_DISABLED=1 GH_PAGER=cat GH_NO_UPDATE_NOTIFIER=1 gh {args}",quote(&self.root));
         self.io.block_on(async {
-            tokio::time::timeout(
-                timeout,
-                self.run_with_input(&script, 1024 * 1024, &[0], input),
-            )
-            .await
-            .map_err(|_| "GitHub timed out on the VM.")?
+            tokio::time::timeout(timeout, self.run_with_input(&script, capture, &[0], input))
+                .await
+                .map_err(|_| "GitHub timed out on the VM.")?
         })
     }
+}
+
+#[cfg(test)]
+#[tokio::test]
+async fn large_remote_logs_keep_the_final_error_only_in_tail_mode() {
+    let mut log = vec![b'x'; 1_100_000];
+    log.extend_from_slice(b"final error");
+    assert!(Capture::Complete(1024 * 1024).read(&log[..]).await.is_err());
+    let tail = Capture::Tail(8193).read(&log[..]).await.unwrap();
+    assert_eq!(tail, log[log.len() - 8193..]);
+    assert_eq!(
+        Capture::Tail(8193).read(&log[..42]).await.unwrap(),
+        log[..42]
+    );
 }
 
 async fn run_forwarder(

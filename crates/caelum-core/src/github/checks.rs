@@ -57,7 +57,7 @@ pub(super) fn check_logs(
             "Failure logs are only available for GitHub Actions workflow runs.".into(),
         )
     })?;
-    let segments: Vec<_> = pr.path_segments().ok_or(GitHubError::InvalidUrl)?.collect();
+    let segments = pull_request_segments(&pr);
     let repo = format!("{}/{}", segments[0], segments[1]);
     let project = executable.project(project_path)?;
     let mut command = github_command(executable, project.path());

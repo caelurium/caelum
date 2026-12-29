@@ -12,7 +12,7 @@ use std::{
 
 static NEXT: AtomicU64 = AtomicU64::new(0);
 
-pub(super) fn pull_request(
+pub(crate) fn pull_request(
     number: u64,
     state: &str,
     branch: &str,

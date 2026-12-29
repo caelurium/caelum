@@ -1,5 +1,5 @@
 use super::*;
-use crate::application::{ExportFormat, Options, Provider, Scope, SessionKey, Task};
+use crate::application::{ExportFormat, ForkBoundary, Options, Provider, Scope, SessionKey, Task};
 use crate::remote::native::{Binding, NativeTarget};
 use crate::remote::{Host, MachineId, SshMachine};
 use std::{
@@ -121,6 +121,28 @@ fn runner_dispatch_requires_the_owning_opencode_checkout() {
         for command in [
             Command::Archive(key.clone(), true),
             Command::Archive(key.clone(), false),
+            Command::RunOpenCodeCommand(key.clone(), "/review".into(), Options::default(), None),
+            Command::Generate(key.clone(), "Summarize".into()),
+            Command::CheckpointFiles(key.clone(), "msg_a".into(), "msg_b".into()),
+            Command::Export(
+                key.clone(),
+                "Review".into(),
+                ExportFormat::Markdown,
+                "review.md".into(),
+            ),
+            Command::Rewind {
+                key: key.clone(),
+                before: "msg_a".into(),
+                tip: "msg_b".into(),
+                files: true,
+            },
+            Command::Fork(key.clone(), ForkBoundary::OpenCodeTip("msg_b".into())),
+            Command::EditBranch(
+                key.clone(),
+                ForkBoundary::OpenCodeBefore("msg_a".into()),
+                "Review".into(),
+                vec![],
+            ),
             Command::DeleteSession(key),
         ] {
             let result = runner.outgoing(command);
