@@ -1,12 +1,12 @@
 use rune::{El, Key, KeyEvent, ScrollSpec, Tx, col, row};
 use rune_kit::{Kit, ScrollBar};
 
+use crate::checkouts::checkout_query;
 use crate::live::{live, live_mut};
 use crate::ui::Button;
 use crate::{Workspace, quiet_button, ui};
-use crate::{checkouts::checkout_query, ui::picker::matches_terms};
 
-use super::{Mode, State};
+use super::{Mode, State, search::matches_terms};
 use crate::live::Live;
 use crate::panels::Screen;
 use caelum_protocol::{GitWorktree, ProjectInfo};

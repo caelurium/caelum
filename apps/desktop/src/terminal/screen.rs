@@ -1,12 +1,15 @@
 //! Paint VT cells at the same pitch the PTY was sized for.
-use std::rc::Rc;
+use std::hash::{DefaultHasher, Hash, Hasher};
 
-use rune::{Color, El, GridRow, Shape, Span, TextStyle, col, grid, text};
+use rune::{Color, El, GridRow, Shape, Span, TextStyle, text};
 use rune_kit::Kit;
 
 mod graphics;
 #[cfg(test)]
 mod tests;
+mod viewport;
+
+pub(super) use viewport::Viewport;
 
 pub(crate) const CELL_H: f32 = 20.0;
 
@@ -39,72 +42,54 @@ impl Cells {
 
 pub(crate) fn screen(tab: &super::Tab, cells: Cells, focused: bool, k: &Kit) -> El {
     let scroll = tab.scrollback_rows.round() as usize;
+    let exited = tab.session.has_exited();
+    let mut appearance = DefaultHasher::new();
+    (
+        cells.font,
+        cells.width.to_bits(),
+        cells.scale.to_bits(),
+        rune::text::font_epoch(),
+        &k.c,
+        k.selection(),
+        k.alpha(k.c.text_base, 0.32),
+    )
+        .hash(&mut appearance);
+    let appearance = appearance.finish();
     let version = (
         tab.id,
         tab.session.revision(),
-        tab.session.has_exited(),
+        exited,
         scroll,
         focused,
-        cells.font,
-        cells.width.to_bits(),
-        rune::text::font_epoch(),
-        &k.c,
+        appearance,
     );
     rune::memo("terminal-grid", version, || {
-        let mut parser = tab.session.parser();
-        parser.screen_mut().set_scrollback(scroll);
-        let screen = parser.screen();
-        let (rows, cols) = screen.size();
-        let cursor =
-            (screen.scrollback() == 0 && !screen.hide_cursor() && !tab.session.has_exited())
-                .then(|| screen.cursor_position());
-        let mut painted = Vec::with_capacity(rows.get().into());
-        let mut lines = col().w_full().selection_group(true);
-        for y in 0..rows.get() {
-            let caret = cursor
-                .filter(|&(row, _)| y == row)
-                .map(|(_, x)| x.min(cols.get() - 1));
-            let (row, source) = line(screen, y, cells, caret, focused, k);
-            painted.push(Rc::new(row));
-            lines = lines.child(source);
-        }
-        col()
-            .w_full()
-            .child(
-                grid(cols.get(), cells.width, CELL_H, painted)
-                    .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
-                    .a11y_hidden(),
-            )
-            .child(lines)
+        let mut viewport = tab.viewport.borrow_mut();
+        // Release the parser before measuring text, building shapes or touching Rune.
+        viewport.capture(tab.session.parser().screen_mut(), scroll, exited, focused);
+        viewport.draw(cells, k, appearance)
     })
 }
 
-fn line(
-    screen: &vt100::Screen,
-    row: u16,
-    cells: Cells,
-    cursor: Option<u16>,
-    focused: bool,
-    k: &Kit,
-) -> (GridRow, El) {
-    let cols = screen.size().1.get();
-    let mut line = String::with_capacity(cols.into());
+fn line(row: &[vt100::Cell], cells: Cells, cursor: Option<(u16, bool)>, k: &Kit) -> (GridRow, El) {
+    let cols = row.len() as u16;
+    let mut line = String::with_capacity(row.len());
     let mut source = SelectableLine::default();
     let mut spans: Vec<Span> = Vec::new();
     let mut fills: Vec<(u16, u16, Color)> = Vec::new();
     let mut pinned = Vec::new();
     let mut shape = Shape::new();
     let mut previous = None;
-    for col in 0..cols {
-        let Some(cell) = screen.cell(row, col) else {
-            break;
-        };
+    for (col, cell) in row.iter().enumerate() {
+        let col = col as u16;
         if cell.is_wide_continuation() {
             continue;
         }
         let end = (col + if cell.is_wide() { 2 } else { 1 }).min(cols);
-        let caret = cursor.is_some_and(|x| (col..end).contains(&x));
-        let (style, background) = style(cell, caret, focused, k);
+        let caret = cursor
+            .filter(|(x, _)| (col..end).contains(x))
+            .map(|(_, focused)| focused);
+        let (style, background) = style(cell, caret, k);
         // A background is a run of whole cells, independent of changes of ink
         // or font. This includes erased spaces and both halves of wide cells.
         if let Some(bg) = background {
@@ -146,7 +131,7 @@ fn line(
         font.italic = style.italic;
         painted = painted.cell(col, width, value, font, style.fg);
     }
-    (painted, source.view(row, cells, k))
+    (painted, source.view(cells, k))
 }
 
 /// Rune's grid paints cells but doesn't provide native text selection. Keep
@@ -190,9 +175,8 @@ impl SelectableLine {
         }
     }
 
-    fn view(self, row: u16, cells: Cells, k: &Kit) -> El {
+    fn view(self, cells: Cells, k: &Kit) -> El {
         text(self.text)
-            .key(format!("terminal-line-{row}"))
             .font(cells.font)
             .spans(self.spans)
             .color(Color::TRANSPARENT)
@@ -229,7 +213,7 @@ impl CellStyle {
     }
 }
 
-fn style(cell: &vt100::Cell, cursor: bool, focused: bool, k: &Kit) -> (CellStyle, Option<Color>) {
+fn style(cell: &vt100::Cell, cursor: Option<bool>, k: &Kit) -> (CellStyle, Option<Color>) {
     let mut fg = ansi(cell.fgcolor(), k).unwrap_or(k.c.text_base);
     let mut bg = ansi(cell.bgcolor(), k);
     if cell.inverse() {
@@ -240,7 +224,7 @@ fn style(cell: &vt100::Cell, cursor: bool, focused: bool, k: &Kit) -> (CellStyle
     if cell.dim() {
         fg = fg.mix(k.c.layer_01, 0.35);
     }
-    if cursor {
+    if let Some(focused) = cursor {
         bg = Some(if focused {
             k.c.text_base
         } else {
