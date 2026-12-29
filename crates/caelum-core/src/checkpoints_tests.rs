@@ -777,3 +777,49 @@ fn turn_undo_accepts_an_executable_added_file_recorded_by_git_patch() {
     assert!(!dir.path().join("run.sh").exists());
     prune_ref(root, &cp.ref_name);
 }
+
+#[test]
+fn diff_since_bounds_oversized_patch_and_preserves_late_git_failures() {
+    let dir = init_git_repo();
+    let root = dir.path().to_str().unwrap();
+    let cp = capture(root, "Oversized patch").unwrap().unwrap();
+    let mut content = String::new();
+    for i in 0..6_000 {
+        content.push_str(&format!(
+            "line {i:05} lorem ipsum dolor sit amet consectetur adipiscing elit\n"
+        ));
+    }
+    fs::write(dir.path().join("big.txt"), content).unwrap();
+    let current = write_working_tree(Path::new(root)).unwrap();
+    let args = [
+        "diff",
+        "--no-ext-diff",
+        "--no-textconv",
+        "--no-renames",
+        "--color=never",
+        cp.tree_oid.as_str(),
+        current.as_str(),
+    ];
+    let full = run_git(Path::new(root), &args, None).unwrap();
+    assert!(full.status.success());
+    assert!(full.stdout.len() > DIFF_LIMIT);
+    let diff = diff_since(root, &cp.tree_oid).unwrap();
+    assert!(diff.truncated);
+    assert_eq!(
+        diff.diff,
+        String::from_utf8_lossy(&full.stdout[..DIFF_LIMIT]).into_owned()
+    );
+    assert_eq!(diff.working_tree, current);
+    assert_eq!(diff.paths, vec!["big.txt".to_owned()]);
+
+    let mut exit_args = args.to_vec();
+    exit_args.insert(4, "--exit-code");
+    let expected = run_git(Path::new(root), &exit_args, None).unwrap();
+    let failing = run_git_capped(Path::new(root), &exit_args, 1024).unwrap();
+    assert_eq!(failing.status, expected.status);
+    assert!(!failing.status.success());
+    assert_eq!(failing.stdout.len(), 1024);
+    assert_eq!(failing.stdout.as_slice(), &expected.stdout[..1024]);
+    assert_eq!(failing.stderr, expected.stderr);
+    prune_ref(root, &cp.ref_name);
+}
