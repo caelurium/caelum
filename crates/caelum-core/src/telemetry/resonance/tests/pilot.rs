@@ -5,6 +5,7 @@ use crate::{
 };
 use opentelemetry_proto::tonic::trace::v1::span::Event;
 use serde_json::json;
+use std::sync::atomic::Ordering;
 use Value::{IntValue, StringValue};
 
 type Stream = Vec<(&'static str, serde_json::Value)>;
@@ -201,28 +202,26 @@ fn reopening_after_an_offline_drop_does_not_rebill_or_replay() {
         assert!(store.export.set(Some(exporter)).is_ok());
         store.open(&path);
         store.record(play(&stream(), true));
-        let stored = store
+        let stored: (u64, u64, u64) = store
             .jobs
             .get()
             .unwrap()
-            .call(|db| {
-                db.as_ref()
-                    .unwrap()
+            .call(|state| {
+                // Dropping Store only closes the mailbox. Finish WAL cleanup before reopening.
+                let db = std::mem::replace(state, Err("closed".into())).unwrap();
+                let totals = db
                     .query_row(
                         "SELECT count(*), sum(input_tokens), sum(output_tokens) FROM turns",
                         [],
-                        |r| {
-                            Ok((
-                                r.get::<_, u64>(0)?,
-                                r.get::<_, u64>(1)?,
-                                r.get::<_, u64>(2)?,
-                            ))
-                        },
+                        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
                     )
-                    .unwrap()
+                    .unwrap();
+                db.close().unwrap();
+                totals
             })
             .unwrap();
         assert_eq!(stored, (1, 20, 11));
+        assert_eq!(store.dropped.load(Ordering::Relaxed), 0);
         assert!(rx.is_empty());
         let exporter = store.export.get().unwrap().as_ref().unwrap();
         let mut window = Window::new();
