@@ -21,23 +21,31 @@ pub fn poll_auto_resume(live: &mut crate::live::Live, now: u64, tx: &mut rune::T
         changed = true;
     }
     if let Some(deadline_ms) = poll.next_deadline_ms {
-        let remaining = deadline_ms.saturating_sub(now);
         let visible_waiting = crate::split::composer_target(live)
             .and_then(|i| live.app.sessions.get(i))
             .is_some_and(|s| s.waiting_resume().is_some())
             && live.panels.screen == crate::panels::Screen::Conversation;
-        let wake_ms = if visible_waiting {
-            remaining.clamp(250, 1_000)
-        } else {
-            remaining.max(250)
-        };
-        tx.wake_after(std::time::Duration::from_millis(wake_ms));
         let now_sec = now / 1_000;
+        let wake_at_ms = if visible_waiting {
+            let next_second = now_sec.saturating_add(1).saturating_mul(1_000);
+            deadline_ms.min(next_second)
+        } else {
+            deadline_ms
+        };
+        tx.wake_at_unix_key(
+            crate::state::wake::AUTO_RESUME,
+            i64::try_from(wake_at_ms).unwrap_or(i64::MAX),
+        );
+        live.panels.auto_resume_armed = true;
         if visible_waiting && live.panels.auto_resume_tick != Some(now_sec) {
             live.panels.auto_resume_tick = Some(now_sec);
             changed = true;
         }
     } else {
+        if live.panels.auto_resume_armed {
+            tx.cancel_wake(crate::state::wake::AUTO_RESUME);
+            live.panels.auto_resume_armed = false;
+        }
         live.panels.auto_resume_tick = None;
     }
     changed
