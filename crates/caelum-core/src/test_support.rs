@@ -7,14 +7,14 @@ use std::{
 
 /// Keep real files, locking, journals and reopen behavior without making short
 /// actor deadlines depend on unrelated disk flushes on shared Linux builders.
-pub(crate) fn sqlite_dir(label: &str) -> tempfile::TempDir {
+pub(crate) fn storage_dir(label: &str) -> tempfile::TempDir {
     let mut builder = tempfile::Builder::new();
     builder.prefix(label);
     #[cfg(target_os = "linux")]
     if let Ok(directory) = builder.tempdir_in("/dev/shm") {
         return directory;
     }
-    builder.tempdir().expect("create SQLite test directory")
+    builder.tempdir().expect("create storage test directory")
 }
 
 #[cfg(unix)]

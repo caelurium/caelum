@@ -10,7 +10,7 @@ pub(super) struct TempDirectory(tempfile::TempDir);
 
 impl TempDirectory {
     pub fn new(label: &str) -> Self {
-        Self(crate::test_support::sqlite_dir(label))
+        Self(crate::test_support::storage_dir(label))
     }
 
     pub fn path(&self) -> &std::path::Path {

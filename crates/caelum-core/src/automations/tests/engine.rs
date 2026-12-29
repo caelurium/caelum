@@ -501,11 +501,12 @@ fn event_cursor_survives_reopen_without_replaying_handled_events() {
     let directory = TempDirectory::new("engine-event-reopen");
     let project = directory.path();
     let backend = FakeBackend::new();
-    let first_at = now_ms() + 1_000;
-    backend.add_event("first", first_at);
+    let first_at;
     {
         let service = open(&directory, &backend, enabled_config());
         save(&service, project, spec("events", Trigger::CheckFailure));
+        first_at = now_ms() + 60_000;
+        backend.add_event("first", first_at);
         let runs = wait_terminal(&service, project, 1);
         assert_eq!(runs[0].status, "succeeded");
     }
@@ -513,11 +514,14 @@ fn event_cursor_survives_reopen_without_replaying_handled_events() {
         Store::open(directory.database()).is_ok()
     });
 
+    // A lost cursor would pick up this unseen event outside the replay window.
+    // The unique-key ledger alone would still suppress "first".
+    backend.add_event("stale", first_at - 30_000);
     let service = open(&directory, &backend, enabled_config());
     backend.wait_for_repoll();
     assert_eq!(service.runs(project).len(), 1);
 
-    backend.add_event("second", now_ms() + 5_000);
+    backend.add_event("second", first_at + 1);
     let runs = wait_terminal(&service, project, 2);
     assert!(runs.iter().all(|run| run.status == "succeeded"));
 }

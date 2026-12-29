@@ -5,6 +5,18 @@ use crate::{
 };
 use std::{sync::mpsc, time::Duration};
 
+fn target() -> NativeTarget {
+    NativeTarget {
+        machine: MachineId {
+            host: Host::Boat,
+            account: "account-1".into(),
+            id: "vm-example".into(),
+        },
+        repository: "example/project".into(),
+        checkout_root: "/workspace/checkout".into(),
+    }
+}
+
 fn local(target: &NativeTarget, parent: &std::path::Path) -> (Runtime, mpsc::Receiver<()>) {
     let (wake, rx) = mpsc::channel();
     (
@@ -33,15 +45,7 @@ fn request(
 fn vm_chatgpt_login_never_runs_on_the_laptop() {
     let temp = tempfile::tempdir().unwrap();
     let parent = temp.path().join("workspace.json");
-    let target = NativeTarget {
-        machine: MachineId {
-            host: Host::Boat,
-            account: "account-1".into(),
-            id: "vm-example".into(),
-        },
-        repository: "example/project".into(),
-        checkout_root: "/workspace/checkout".into(),
-    };
+    let target = target();
     let mut local = local(&target, &parent);
     for task in [
         Task::VmChatGptLoginStart {
@@ -59,17 +63,9 @@ fn vm_chatgpt_login_never_runs_on_the_laptop() {
 
 #[test]
 fn offline_drafts_and_options_survive_restart_without_loading_a_laptop_provider_or_store() {
-    let temp = tempfile::tempdir().unwrap();
+    let temp = crate::test_support::storage_dir("native-restart");
     let parent = temp.path().join("workspace.json");
-    let target = NativeTarget {
-        machine: MachineId {
-            host: Host::Boat,
-            account: "account-1".into(),
-            id: "vm-example".into(),
-        },
-        repository: "example/project".into(),
-        checkout_root: "/workspace/checkout".into(),
-    };
+    let target = target();
     let store = Store(target.store_path(&parent));
     let root = target.root().unwrap();
     let mut app = Workspace::default();
@@ -103,14 +99,14 @@ fn offline_drafts_and_options_survive_restart_without_loading_a_laptop_provider_
         Command::Save(store.clone(), std::sync::Arc::new(app.snapshot()))
     )
     .is_ok());
-    assert!(request(&mut writer, 2, Command::Load(Store(parent.clone()))).is_err());
     // Even a project that really exists on this computer is never opened by the local worker.
-    assert!(request(
-        &mut writer,
-        3,
-        Command::Open(temp.path().display().to_string())
-    )
-    .is_err());
+    for (id, command) in [
+        (2, Command::Load(Store(parent.clone()))),
+        (3, Command::Open(temp.path().display().to_string())),
+    ] {
+        let error = request(&mut writer, id, command).unwrap_err();
+        assert!(error.contains("cannot run on the laptop"), "{error}");
+    }
     drop(writer);
 
     let mut reader = local(&target, &parent);
