@@ -531,7 +531,7 @@ fn merge_metadata(target: &mut Value, source: &Value, overwrite: bool) {
 
 fn merge_entry(mut snapshot: Entry, mut current: Entry) -> Entry {
     if super::subagents::codex::is_task(&current) && super::subagents::codex::is_task(&snapshot) {
-        super::subagents::codex::merge(&mut current, &snapshot);
+        super::subagents::codex::merge(&mut current, &mut snapshot);
         return current;
     }
     snapshot.started_at = snapshot.started_at.or(current.started_at);
