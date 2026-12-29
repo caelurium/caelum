@@ -7,7 +7,8 @@ import threading
 import unittest
 from unittest.mock import patch
 
-from capture import EXPECTATIONS, READINESS_AT, Expect, capture_all, capture_plan, check_expectations, check_window_chrome
+from capture import EXPECTATIONS, READINESS_AT, Expect, capture_all, capture_plan, check_expectations, check_window_chrome, shard_plan
+from collect import collect
 
 MERMAID = (("figure", "Mermaid"), ("img", "Mermaid diagram"))
 FALLBACK_SOURCE = "flowchart LR\n  A -->"
@@ -22,6 +23,30 @@ def fixture_plan(output, scene="mermaid"):
 
 
 class CaptureTests(unittest.TestCase):
+    def test_shards_cover_an_uneven_catalogue_and_reject_incomplete_results(self):
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory)
+            plan = capture_plan(Path("caelum-desktop"), output)[:11]
+            for index in range(1, 5):
+                captures = []
+                for name, *_ in shard_plan(plan, index, 4):
+                    captures.append(dict(name=name, error=None, attempts=1))
+                    for suffix in (".png", ".json"):
+                        (output / f"{name}{suffix}").touch()
+                part = output / f"manifest-{index}.json"
+                part.write_text(json.dumps(dict(captures=captures, workers=3, retries=0, elapsed_seconds=1)))
+            with patch("collect.capture_plan", return_value=plan):
+                collect(output)
+                manifest = json.loads((output / "manifest.json").read_text())
+                self.assertEqual([c["name"] for c in manifest["captures"]], [item[0] for item in plan])
+                self.assertEqual(manifest["completed"], len(plan))
+                part.unlink()
+                with self.assertRaisesRegex(ValueError, "missing"):
+                    collect(output)
+            for shard in ((0, 4), (5, 4), (1, 12)):
+                with self.assertRaises(ValueError):
+                    shard_plan(plan, *shard)
+
     def test_parallel_work_is_bounded_and_manifest_keeps_plan_order(self):
         with tempfile.TemporaryDirectory() as directory:
             output = Path(directory)

@@ -1147,14 +1147,23 @@ def capture_one(item, output, timeout):
             "attempts": attempt, "error": error}
 
 
-def capture_all(plan, output, workers, timeout=60, *, build_seconds=None):
+def shard_plan(plan, index, count):
+    if not 1 <= index <= count <= len(plan):
+        raise ValueError("Expected 1 <= shard <= count <= number of captures")
+    # Interleave the catalogue so every runner gets both sizes and themes.
+    return plan[index - 1::count]
+
+
+def capture_all(plan, output, workers, timeout=60, *, build_seconds=None, shard=None):
     if not 1 <= workers <= 4:
         raise ValueError("workers must be between 1 and 4")
     names = [item[0] for item in plan]
     if len(names) != len(set(names)):
         raise ValueError("Capture names must be unique")
     output.mkdir(parents=True, exist_ok=True)
-    manifest = output / "manifest.json"
+    if shard:
+        plan = shard_plan(plan, *shard)
+    manifest = output / (f"manifest-{shard[0]}.json" if shard else "manifest.json")
     manifest.unlink(missing_ok=True)
     started = time.perf_counter()
     with ThreadPoolExecutor(max_workers=workers) as pool:
@@ -1184,10 +1193,13 @@ def main():
     parser.add_argument("--only", action="append", default=[], metavar="LABEL",
                         help="capture only this scene or interaction label (repeatable)")
     parser.add_argument("--binary", type=Path, help="use a prebuilt desktop executable")
+    parser.add_argument("--shard", type=int, nargs=2, metavar=("INDEX", "COUNT"),
+                        help="capture one interleaved shard (1-based)")
     args = parser.parse_args()
     output = args.output.resolve()
     if args.binary:
-        capture_all(capture_plan(args.binary.resolve(), output, args.only), output, args.workers)
+        capture_all(capture_plan(args.binary.resolve(), output, args.only), output, args.workers,
+                    shard=args.shard)
         return
     started = time.perf_counter()
     build = subprocess.run(
@@ -1201,7 +1213,7 @@ def main():
                   if item["reason"] == "compiler-artifact" and item.get("executable")
                   and item["target"]["name"] == "caelum-desktop")
     plan = capture_plan(binary, output, args.only)
-    capture_all(plan, output, args.workers, build_seconds=build_seconds)
+    capture_all(plan, output, args.workers, build_seconds=build_seconds, shard=args.shard)
 
 
 if __name__ == "__main__":

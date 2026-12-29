@@ -13,7 +13,7 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  previews:
+  build:
     runs-on: macos-15
     env:
       MACOSX_DEPLOYMENT_TARGET: '13.0'
@@ -26,7 +26,52 @@ jobs:
         with:
           shared-key: native-desktop
           save-if: 'false'
-      - run: python3 apps/desktop/preview/capture.py
+      - run: cargo build --locked -p caelum-desktop --target-dir target
+      - uses: actions/upload-artifact@v7
+        with:
+          name: preview-binary
+          path: target/debug/caelum-desktop
+          retention-days: 1
+          compression-level: 1
+          if-no-files-found: error
+
+  previews:
+    needs: build
+    runs-on: macos-15
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: preview-binary
+          path: target/debug
+      - run: |
+          chmod +x target/debug/caelum-desktop
+          python3 apps/desktop/preview/capture.py --binary target/debug/caelum-desktop \
+            --shard ${{ matrix.shard }} ${{ strategy.job-total }}
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: preview-shard-${{ matrix.shard }}
+          path: apps/desktop/preview-results/
+          retention-days: 1
+          if-no-files-found: error
+
+  collect:
+    needs: previews
+    if: ${{ !cancelled() && needs.previews.result != 'skipped' }}
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: preview-shard-*
+          path: apps/desktop/preview-results
+          merge-multiple: true
+      - run: python3 apps/desktop/preview/collect.py
       - uses: actions/upload-artifact@v7
         if: ${{ !cancelled() }}
         with:
