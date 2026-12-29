@@ -2,7 +2,7 @@ use std::{
     env, fs,
     io::{self, Read},
     path::{Path, PathBuf},
-    process::{Command, Output, Stdio},
+    process::{Child, Command, Output, Stdio},
     thread,
     time::{Duration, Instant},
 };
@@ -291,11 +291,12 @@ pub(crate) fn github_command(executable: &(impl Gh + ?Sized), project_path: &Pat
 }
 
 fn checked_output(
-    command: Command,
+    mut command: Command,
     timeout: Duration,
     tail: Option<usize>,
 ) -> Result<Output, GitHubError> {
-    let output = bounded_output(command, timeout, tail)?;
+    let child = spawn_piped(&mut command)?;
+    let output = bounded_output(child, timeout, tail)?;
     if !output.status.success() {
         return Err(GitHubError::Command(
             String::from_utf8_lossy(&output.stderr).trim().to_owned(),
@@ -342,15 +343,14 @@ fn gh_executable() -> PathBuf {
         .clone()
 }
 
-fn bounded_output(
-    mut command: Command,
-    timeout: Duration,
-    tail: Option<usize>,
-) -> io::Result<Output> {
-    let mut child = command
+fn spawn_piped(command: &mut Command) -> io::Result<Child> {
+    command
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
-        .spawn()?;
+        .spawn()
+}
+
+fn bounded_output(mut child: Child, timeout: Duration, tail: Option<usize>) -> io::Result<Output> {
     fn read(pipe: impl Read) -> io::Result<Vec<u8>> {
         let mut bytes = Vec::new();
         pipe.take(1024 * 1024 + 1).read_to_end(&mut bytes)?;
@@ -532,25 +532,15 @@ printf '%s' '[{"number":40,"title":"Session UI","url":"https://github.com/exampl
 
     #[test]
     fn hung_github_processes_are_terminated_and_reaped() {
-        let fixture = Fixture::new("echo $$ > pid\nexec sleep 30");
+        use rustix::process::{test_kill_process, Pid};
+
+        let child = spawn_piped(Command::new("sleep").arg("30")).unwrap();
+        let pid = Pid::from_child(&child);
         let start = Instant::now();
-        let result = query_pull_request(
-            &fixture.0.join("gh"),
-            &fixture.0,
-            "main",
-            Duration::from_secs(3),
-        );
-        assert!(
-            matches!(result, Err(GitHubError::Io(error)) if error.kind() == io::ErrorKind::TimedOut)
-        );
+        let error = bounded_output(child, Duration::from_millis(20), None).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::TimedOut);
         assert!(start.elapsed() < Duration::from_secs(8));
-        let pid = fs::read_to_string(fixture.0.join("pid")).unwrap();
-        assert!(!Command::new("kill")
-            .args(["-0", pid.trim()])
-            .stderr(Stdio::null())
-            .status()
-            .unwrap()
-            .success());
+        assert_eq!(test_kill_process(pid), Err(rustix::io::Errno::SRCH));
     }
 
     fn details_response(url: &str) -> String {
