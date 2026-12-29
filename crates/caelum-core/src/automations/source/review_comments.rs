@@ -1,6 +1,7 @@
 use std::path::Path;
 
 use serde_json::Value;
+use time::OffsetDateTime;
 
 use super::{
     gh::{oid, positive_id, text, timestamp_ms, Client},
@@ -17,9 +18,12 @@ pub(super) fn poll(
 ) -> Result<Vec<Occurrence>, String> {
     let mut occurrences = Vec::new();
     let mut previous_oldest = i64::MAX;
+    let since = since_parameter(since_ms)
+        .map(|since| format!("&since={since}"))
+        .unwrap_or_default();
     for page in 1..=MAX_PAGES {
         let endpoint = format!(
-            "repos/{repository}/pulls/comments?sort=created&direction=desc&per_page={PAGE_SIZE}&page={page}"
+            "repos/{repository}/pulls/comments?sort=created&direction=desc&per_page={PAGE_SIZE}&page={page}{since}"
         );
         let comments: Vec<Value> = client.get_json(project, &endpoint, FILTER)?;
         if comments.len() > PAGE_SIZE {
@@ -102,6 +106,22 @@ pub(super) fn poll(
     Err(format!(
         "GitHub returned more than {MAX_PAGES} pages of review comments; refusing to return a partial event set"
     ))
+}
+
+fn since_parameter(since_ms: i64) -> Option<String> {
+    let seconds = since_ms.div_euclid(1_000).checked_sub(1)?;
+    let time = OffsetDateTime::from_unix_timestamp(seconds).ok()?;
+    (1970..=9999).contains(&time.year()).then(|| {
+        format!(
+            "{:04}-{:02}-{:02}T{:02}:{:02}:{:02}Z",
+            time.year(),
+            u8::from(time.month()),
+            time.day(),
+            time.hour(),
+            time.minute(),
+            time.second()
+        )
+    })
 }
 
 fn pull_request_number(value: &Value, repository: &str) -> Result<u64, String> {
