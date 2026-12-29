@@ -1,19 +1,44 @@
-use super::{Action, Entry, Section};
+use std::borrow::Cow;
 
-pub(super) fn title_rank(title: &str, query: &str) -> u8 {
-    let title = title.to_lowercase();
-    if query.is_empty() || title == query {
-        0
-    } else if title.starts_with(query) {
-        1
-    } else if title.contains(query) {
-        2
-    } else {
-        3
-    }
+use super::{Action, BadgeTone, Section, search};
+
+pub(super) struct Entry {
+    pub(super) section: Section,
+    pub(super) title: Cow<'static, str>,
+    pub(super) detail: Cow<'static, str>,
+    pub(super) shortcut: Option<&'static str>,
+    pub(super) badge: Option<(&'static str, BadgeTone)>,
+    keywords: &'static str,
+    pub(super) action: Action,
 }
 
 impl Entry {
+    pub(super) fn new(
+        section: Section,
+        title: impl Into<Cow<'static, str>>,
+        detail: impl Into<Cow<'static, str>>,
+        shortcut: Option<&'static str>,
+        badge: Option<(&'static str, BadgeTone)>,
+        keywords: &'static str,
+        action: Action,
+    ) -> Self {
+        Self {
+            section,
+            title: title.into(),
+            detail: detail.into(),
+            shortcut,
+            badge,
+            keywords,
+            action,
+        }
+    }
+
+    pub(super) fn matches(&self, query: &str) -> bool {
+        // Core already matched session history, including fields absent from the row.
+        self.section == Section::Sessions
+            || search::matches_terms(query, &[&self.title, &self.detail, self.keywords])
+    }
+
     pub(super) fn pull_requests() -> Self {
         Self::cmd(
             "Pull requests",
