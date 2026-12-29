@@ -1,7 +1,9 @@
+use super::command::{checked, text};
 use super::tests::{commit, pull_request, revision, Repository};
 use super::*;
 use caelum_protocol::WorktreeLifecycleFlag;
 use serde_json::json;
+use std::fs;
 
 fn merged() -> (Repository, PathBuf) {
     let mut test = Repository::new();
@@ -138,7 +140,7 @@ fn failed_status_inspection_after_preview_keeps_the_checkout() {
     let target = preview(&test, &path);
     assert!(target.eligible());
     let index = checked(&path, &["rev-parse", "--git-path", "index"]).unwrap();
-    fs::write(path.join(text(&index)), "invalid index").unwrap();
+    fs::write(path.join(text(&index).as_ref()), "invalid index").unwrap();
     assert!(preview(&test, &path)
         .flags
         .contains(&WorktreeLifecycleFlag::Unavailable));
