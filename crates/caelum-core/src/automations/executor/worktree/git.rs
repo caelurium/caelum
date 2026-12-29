@@ -317,6 +317,8 @@ fn run_git(mut command: Command, preflight: Option<Instant>) -> Result<Output, S
         }
     };
     let deadline = preflight.unwrap_or_else(|| Instant::now() + GIT_TIMEOUT);
+    // Local probes often finish in a millisecond. Back off for a long fetch.
+    let mut delay = Duration::from_micros(400);
     let status = loop {
         match child.try_wait() {
             Ok(Some(status)) => break Some(status),
@@ -325,7 +327,10 @@ fn run_git(mut command: Command, preflight: Option<Instant>) -> Result<Output, S
                 return Err("Cancelled".into());
             }
             Ok(None) if Instant::now() >= deadline => break None,
-            Ok(None) => thread::sleep(Duration::from_millis(25)),
+            Ok(None) => {
+                thread::sleep(delay.min(deadline.saturating_duration_since(Instant::now())));
+                delay = (delay * 2).min(Duration::from_millis(25));
+            }
             Err(error) => {
                 terminate_git(&mut child, process_group);
                 return Err(format!("Could not wait for Git: {error}"));
