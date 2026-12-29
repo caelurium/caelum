@@ -133,6 +133,11 @@ jobs:
         run: |
           bash scripts/dev/install_spock.sh "${{ runner.temp }}/spock-bin"
           echo "${{ runner.temp }}/spock-bin" >> "$GITHUB_PATH"
+      - &ci-profile
+        name: configure-ci-profile
+        # Recovery can check out an older tag without the CI profile.
+        if: hashFiles('.cargo/ci.toml') != ''
+        run: cat .cargo/ci.toml >> "$CARGO_HOME/config.toml"
       - run: cargo test --locked --timings -p caelum-core -p caelum-protocol -p caelum-cli -- --test-threads=4
       - name: Exercise the native workspace and fake Codex over OpenSSH
         run: |
@@ -165,6 +170,7 @@ jobs:
           shared-key: native-desktop
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - run: cargo clippy --locked --timings -p caelum-desktop --all-targets -- -D warnings
+      - *ci-profile
       - run: cargo test --locked --timings -p caelum-desktop -- --test-threads=4
       - run: python3 scripts/dev/macos_app.py --build-only
         if: (github.event_name == 'workflow_dispatch' && !inputs.revision) || needs.changes.outputs.dev_bundle == 'true'
@@ -208,6 +214,7 @@ jobs:
         with:
           shared-key: aarch64-apple-darwin-build
           save-if: ${{ github.ref == 'refs/heads/main' }}
+      - *ci-profile
       - name: Build and verify native app, DMG and CLI archive
         env:
           TARGET: aarch64-apple-darwin

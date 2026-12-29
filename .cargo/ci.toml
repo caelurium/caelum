@@ -1,0 +1,7 @@
+# CI rebuilds the workspace on every job. Keep cached dependencies optimized
+# and share the same core library between `cargo test` and preview builds.
+[profile.dev.package.caelum-core]
+opt-level = 0
+
+[profile.dev.package.caelum-desktop]
+opt-level = 0
