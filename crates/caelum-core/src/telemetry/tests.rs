@@ -414,6 +414,34 @@ fn tracking_records_codex_antigravity_and_boat_native_turns() {
     assert_eq!(boat_record.duration, 2500);
     assert_eq!(boat_record.outcome, Some("success"));
     assert!(boat_record.estimated);
+
+    let key = |project: &str, provider: Provider, id: &str| crate::application::SessionKey {
+        scope: Scope {
+            project: project.into(),
+            provider,
+        },
+        id: id.into(),
+    };
+    assert!(record.affects(&key("/repo/app", Provider::Codex, "thr-1")));
+    assert!(!record.affects(&key("/repo/app", Provider::OpenCode, "thr-1")));
+    assert!(!record.affects(&key("/alias", Provider::Codex, "thr-1")));
+    assert!(!record.affects(&key("/repo/app", Provider::Codex, "thr-2")));
+    let project = crate::remote::native::project_key("vm-1");
+    assert!(boat_record.affects(&key(&project, Provider::Antigravity, "ses-1")));
+    assert!(!boat_record.affects(&key(&project, Provider::Codex, "ses-1")));
+    assert!(!boat_record.affects(&key(&project, Provider::Antigravity, "ses-2")));
+    let managed = Record {
+        session: "managed:codex:ses-1".into(),
+        ..boat_record.clone()
+    };
+    assert!(!managed.affects(&key(&project, Provider::Antigravity, "ses-1")));
+    let ssh = crate::remote::native::project_key("ssh-alias");
+    let alias = Record {
+        project: ssh.clone(),
+        ..boat_record
+    };
+    assert!(alias.affects(&key(&ssh, Provider::Antigravity, "ses-1")));
+    assert!(!alias.affects(&key(&project, Provider::Antigravity, "ses-1")));
 }
 
 #[test]
@@ -812,6 +840,36 @@ fn session_spend_is_scoped_deduplicated_and_restored_across_models() {
     assert_eq!(stats.activity.len(), 1);
     assert_eq!(stats.activity[0].tokens, 7000.);
     assert!((stats.activity[0].cost - 2.00125).abs() < 1e-8);
+}
+
+#[test]
+fn session_spend_read_errors_wake_the_reader_without_reporting_an_empty_session() {
+    use std::sync::mpsc;
+
+    let dir = storage_dir("spend-retry");
+    let store = Store::default();
+    store.open(&dir.path().join("workspace.json"));
+    let key = crate::application::SessionKey {
+        scope: Scope {
+            project: "/repo".into(),
+            provider: Provider::Codex,
+        },
+        id: "thread".into(),
+    };
+    let read = || {
+        let (tx, rx) = mpsc::channel();
+        let result = store.session_spend(key.clone(), Arc::new(move || tx.send(()).unwrap()));
+        rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        result.try_recv()
+    };
+    assert_eq!(read(), Ok(SessionSpend::default()));
+    let db = Connection::open(dir.path().join("usage-v1.sqlite3")).unwrap();
+    db.execute("ALTER TABLE turns RENAME TO unavailable", [])
+        .unwrap();
+    assert_eq!(read(), Err(mpsc::TryRecvError::Disconnected));
+    db.execute("ALTER TABLE unavailable RENAME TO turns", [])
+        .unwrap();
+    assert_eq!(read(), Ok(SessionSpend::default()));
 }
 
 #[test]
