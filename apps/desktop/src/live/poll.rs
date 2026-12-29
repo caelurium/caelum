@@ -47,7 +47,10 @@ impl Live {
         changed |= crate::panels::poll_auto_resume(self, now, tx);
         changed |= crate::checkouts::poll_cleanup(self, now, tx);
         if self.app.last_archived().is_some() {
-            tx.wake_after(std::time::Duration::from_millis(100));
+            tx.wake_after_key(
+                crate::state::wake::ARCHIVE_NOTICE,
+                std::time::Duration::from_millis(100),
+            );
         }
         if self.evaluation {
             self.evaluation_ticks += 1;
