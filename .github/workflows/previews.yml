@@ -16,11 +16,26 @@ jobs:
   previews:
     runs-on: macos-15
     name: build-previews
+    permissions:
+      actions: read
+      contents: read
     outputs:
+      shard: ${{ steps.queue.outputs.shard }}
       build_seconds: ${{ steps.build.outputs.seconds }}
     env:
       MACOSX_DEPLOYMENT_TARGET: '13.0'
     steps:
+      - name: check-runner-delay
+        id: queue
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # If this Mac took a minute to get, keep it rather than queueing
+          # for four more. A failed lookup also uses the single-runner path.
+          if gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" \
+            --jq 'now - (.run_started_at | fromdateiso8601) < 60' | grep -qx true; then
+            echo "shard=true" >> "$GITHUB_OUTPUT"
+          fi
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@master
         with:
@@ -29,11 +44,24 @@ jobs:
         with:
           shared-key: native-desktop
           save-if: 'false'
+      - name: capture-in-place
+        id: single
+        if: steps.queue.outputs.shard != 'true'
+        run: python3 apps/desktop/preview/capture.py
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() && steps.single.outcome != 'skipped' }}
+        with: &catalogue
+          name: native-design-previews
+          path: apps/desktop/preview-results/
+          retention-days: 7
+          if-no-files-found: error
       - id: build
+        if: steps.queue.outputs.shard == 'true'
         run: |
           cargo build --locked -p caelum-desktop --target-dir target
           echo "seconds=$SECONDS" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@v7
+        if: steps.queue.outputs.shard == 'true'
         with:
           name: preview-binary
           path: target/debug/caelum-desktop
@@ -43,6 +71,7 @@ jobs:
 
   capture:
     needs: previews
+    if: needs.previews.outputs.shard == 'true'
     runs-on: macos-15
     strategy:
       fail-fast: false
@@ -82,8 +111,4 @@ jobs:
           BUILD_SECONDS: ${{ needs.previews.outputs.build_seconds }}
       - uses: actions/upload-artifact@v7
         if: ${{ !cancelled() }}
-        with:
-          name: native-design-previews
-          path: apps/desktop/preview-results/
-          retention-days: 7
-          if-no-files-found: error
+        with: *catalogue

@@ -7,8 +7,7 @@ import threading
 import unittest
 from unittest.mock import patch
 
-from capture import EXPECTATIONS, READINESS_AT, Expect, capture_all, capture_plan, check_expectations, check_window_chrome, shard_plan
-from collect import collect
+from capture import EXPECTATIONS, READINESS_AT, Expect, capture_all, capture_plan, check_expectations, check_window_chrome
 
 MERMAID = (("figure", "Mermaid"), ("img", "Mermaid diagram"))
 FALLBACK_SOURCE = "flowchart LR\n  A -->"
@@ -24,6 +23,9 @@ def fixture_plan(output, scene="mermaid"):
 
 class CaptureTests(unittest.TestCase):
     def test_shards_cover_an_uneven_catalogue_and_reject_incomplete_results(self):
+        from capture import shard_plan
+        from collect import collect
+
         with tempfile.TemporaryDirectory() as directory:
             output = Path(directory)
             plan = capture_plan(Path("caelum-desktop"), output)[:11]
