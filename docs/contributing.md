@@ -68,8 +68,12 @@ commit and publishes its verified package artifacts. CodeQL analysis and PR
 labeling have their own workflows.
 
 [PR scope](../scripts/dev/ci_scope.py) compares the merge with its first parent.
-Documentation-only PRs run structure and Python checks. Desktop PRs capture
-common scenes and extra scenes for mapped areas in both themes and window sizes.
+Documentation-only PRs run structure and Python checks. When the only non-doc
+changes are Rust sources under `apps/desktop/src/`, CI skips portable Rust lint
+and tests. Desktop lint and tests still run on macOS and both Linux architectures.
+Manifests and build scripts always run the full matrix.
+Desktop PRs capture common scenes and extra scenes for mapped areas in both
+themes and window sizes.
 The full catalogue runs nightly or via **Desktop previews** in Actions.
 Packaging runs for CI and release workflows, release tooling, manifest, CLI,
 asset, startup, persistence and updater changes. Changes limited to one

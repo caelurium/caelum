@@ -77,6 +77,10 @@ def scope(paths):
     shared = inputs - LINUX_ONLY - MACOS_PACKAGE_ONLY
     manifest = any(p.split("/")[-1] in ("Cargo.toml", "Cargo.lock", "rust-toolchain.toml", "build.rs")
                    for p in shared)
+    # The desktop binary depends on core and protocol, never the reverse.
+    desktop_only = bool(sources) and not manifest and all(
+        p.startswith("apps/desktop/src/") and p.endswith(".rs") for p in sources
+    )
     both_packages = not paths or manifest or any(
         p == "LICENSE" or p.startswith(PACKAGE_INPUTS) for p in shared - {PREVIEW_WORKFLOW}
     )
@@ -91,6 +95,7 @@ def scope(paths):
             labels.update(scenes)
     return {
         "docs": str(bool(paths) and not sources).lower(),
+        "desktop_only": str(desktop_only).lower(),
         "native_desktop": str(not paths or bool(shared)).lower(),
         "macos_package": str(both_packages or bool(inputs & MACOS_PACKAGE_ONLY)).lower(),
         "linux_package": str(both_packages or bool(inputs & LINUX_ONLY)).lower(),
