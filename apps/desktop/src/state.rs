@@ -339,6 +339,7 @@ pub(crate) mod wake {
     pub const HOST_STATS: WakeKey = WakeKey::new(7);
     pub const AUTO_RESUME: WakeKey = WakeKey::new(8);
     pub const ARCHIVE_NOTICE: WakeKey = WakeKey::new(9);
+    pub const STATS_LIMITS: WakeKey = WakeKey::new(11);
 
     pub fn next_second(tx: &mut Tx) {
         tx.wake_at_key(TICK, tx.clock().trunc() + 1.);
