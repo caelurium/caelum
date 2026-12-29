@@ -1,5 +1,5 @@
 use std::{
-    collections::BTreeMap,
+    collections::{btree_map::Entry, BTreeMap},
     sync::{
         mpsc::{self, Receiver, RecvTimeoutError, Sender},
         Arc, Mutex, MutexGuard, Weak,
@@ -193,13 +193,10 @@ impl ApprovalBroker {
         let BrokerState::Open(open) = &mut *state else {
             return Err(ApprovalError::Closed);
         };
-        if !open.pending.get(&key).is_some_and(matches) {
-            return Err(ApprovalError::UnknownRequest);
-        }
-        let pending = open
-            .pending
-            .remove(&key)
-            .ok_or(ApprovalError::UnknownRequest)?;
+        let pending = match open.pending.entry(key) {
+            Entry::Occupied(entry) if matches(entry.get()) => entry.remove(),
+            _ => return Err(ApprovalError::UnknownRequest),
+        };
         let result = pending.response.send(decision);
         Self::publish(open);
         result.map_err(|_| ApprovalError::UnknownRequest)
@@ -281,9 +278,7 @@ impl ApprovalWaiter {
         let BrokerState::Open(open) = &mut *state else {
             return;
         };
-        if let std::collections::btree_map::Entry::Occupied(entry) =
-            open.pending.entry(self.key.clone())
-        {
+        if let Entry::Occupied(entry) = open.pending.entry(self.key.clone()) {
             if self.attempt != entry.get().attempt {
                 return;
             }
@@ -435,8 +430,6 @@ mod tests {
     #[test]
     fn trace_conforms_to_spock_spec() {
         use std::collections::HashMap;
-        use std::io::Write;
-        use std::process::{Command, Stdio};
 
         let broker = ApprovalBroker::default();
         let mut attempt_ids: HashMap<String, usize> = HashMap::new();
@@ -553,45 +546,10 @@ mod tests {
             "state": { "open": false, "pending": snapshot_pending(&broker, &attempt_ids) }
         }));
 
-        let jsonl = trace
-            .iter()
-            .map(|line| serde_json::to_string(line).unwrap())
-            .collect::<Vec<_>>()
-            .join("\n");
-
-        let spock = std::env::var("SPOCK_BIN").unwrap_or_else(|_| "spock".to_owned());
-        let spec = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../specs/approval_broker.spock");
-        let Ok(mut child) = Command::new(&spock)
-            .args([
-                "trace",
-                spec.to_str().unwrap(),
-                "-",
-                "--model",
-                "small",
-                "--require-all-actions",
-            ])
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-        else {
-            return;
-        };
-
-        child
-            .stdin
-            .take()
-            .unwrap()
-            .write_all(jsonl.as_bytes())
-            .unwrap();
-        let output = child.wait_with_output().unwrap();
-        assert!(
-            output.status.success(),
-            "spock trace failed (exit {:?}):\n{}\n{}",
-            output.status.code(),
-            String::from_utf8_lossy(&output.stdout),
-            String::from_utf8_lossy(&output.stderr),
+        crate::test_support::spock(
+            &trace,
+            "approval_broker.spock",
+            &["small", "--require-all-actions"],
         );
     }
 }

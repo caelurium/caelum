@@ -38,3 +38,13 @@ fn opencode(method: &str, data: serde_json::Value) -> Event {
         location: None,
     })
 }
+
+fn codex_event(thread: &str, method: &str, mut params: serde_json::Value) -> Event {
+    params["threadId"] = thread.into();
+    Event::Codex(caelum_protocol::CodexEvent {
+        project_path: "/project".into(),
+        method: method.into(),
+        params,
+        request_id: None,
+    })
+}
