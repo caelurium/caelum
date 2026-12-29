@@ -127,7 +127,9 @@ def exercise_x11(command, environment, root, output, log):
         key(window, "ctrl+o")
         dialog = subprocess.check_output(["xdotool", "search", "--sync", "--onlyvisible", "--name", "^Open a project$"], env=environment, text=True, timeout=30).splitlines()[0]
         key(dialog, "Escape")
-        subprocess.run(["xdotool", "windowclose", window], env=environment, check=True, timeout=10)
+        # Ask Openbox to close the window. Jammy's xdotool windowclose calls
+        # XDestroyWindow directly and can race the app's last geometry query.
+        subprocess.run(["wmctrl", "-i", "-c", window], env=environment, check=True, timeout=10)
         assert app.wait(timeout=30) == 0, "closing the last window must quit cleanly"
         assert json.loads(state.read_text())["sessions"][0]["draft"] == draft
         subprocess.run(["xdg-open", urls[1]], env={**environment, "APPIMAGE_EXTRACT_AND_RUN": "1"}, check=True, timeout=15, stdout=log, stderr=log)
