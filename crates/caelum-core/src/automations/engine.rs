@@ -13,13 +13,14 @@ use super::{
     model::{now_ms, project_key, Definition, Run, Trigger},
     schedule::CronSchedule,
     service::{ProjectViews, Shared},
-    store::{IncomingEvent, Store},
+    store::Store,
 };
 
 const EVENT_OVERLAP_MS: i64 = 5_000;
 
 mod backend;
-pub(crate) use backend::{Backend, Config, NativeBackend, Occurrence, WorkerOutcome};
+pub(crate) use super::model::Occurrence;
+pub(crate) use backend::{Backend, Config, NativeBackend, WorkerOutcome};
 
 mod command;
 pub(crate) use command::{Command, Inbound};
@@ -92,9 +93,7 @@ impl Engine {
                     Err(_) => break,
                 },
             };
-            if let Some(inbound) = inbound {
-                engine.handle(inbound);
-            }
+            let refresh = inbound.is_some_and(|inbound| engine.handle(inbound));
             if engine.stopping {
                 *engine.shared.guard.lock().unwrap() = None;
                 for worker in engine.workers.values() {
@@ -102,8 +101,10 @@ impl Engine {
                 }
                 break;
             }
-            engine.tick();
-            engine.publish();
+            // An idle timer or cursor-only poll doesn't change the published views.
+            if engine.tick() || refresh {
+                engine.publish();
+            }
             engine.acknowledge();
         }
     }
@@ -169,9 +170,7 @@ impl Engine {
                         };
                         if definition.next_due_ms.is_none() {
                             let next = schedule.next_after_ms(now);
-                            if let Err(error) =
-                                store.update_schedule(&definition.id, next, None, now)
-                            {
+                            if let Err(error) = store.update_schedule(&definition.id, next, now) {
                                 errors.push(error);
                             }
                             definition.next_due_ms = next;
@@ -203,7 +202,7 @@ impl Engine {
         }
     }
 
-    fn handle(&mut self, inbound: Inbound) {
+    fn handle(&mut self, inbound: Inbound) -> bool {
         match inbound {
             Inbound::Register(record, reply) => {
                 let result = self
@@ -242,8 +241,9 @@ impl Engine {
                 generation,
                 started_ms,
                 result,
-            } => self.polled(&definition_id, &trigger, generation, started_ms, result),
+            } => return self.polled(&definition_id, &trigger, generation, started_ms, result),
         }
+        true
     }
 
     fn completed(&mut self, run_id: &str, outcome: WorkerOutcome) {
@@ -287,114 +287,80 @@ impl Engine {
         generation: u64,
         started_ms: i64,
         result: Result<Vec<Occurrence>, String>,
-    ) {
+    ) -> bool {
         self.polling.remove(definition_id);
-        let Some(mut definition) = self.definitions.get(definition_id).cloned() else {
-            return;
+        let Some(definition) = self.definitions.get_mut(definition_id) else {
+            return false;
         };
         if self.generations.get(definition_id).copied().unwrap_or(0) != generation
             || &definition.spec.trigger != trigger
         {
-            return;
+            return false;
         }
         let now = now_ms();
-        let occurrences = match result {
-            Ok(occurrences) => match bounded_replay(occurrences, self.config.replay_limit) {
-                Ok(occurrences) => occurrences,
+        let occurrences =
+            match result.and_then(|events| bounded_replay(events, self.config.replay_limit)) {
+                Ok(events) => events,
                 Err(error) => {
-                    self.record_poll_error(definition, error, now);
-                    return;
+                    self.record_poll_error(definition_id, error, now);
+                    return false;
                 }
-            },
-            Err(error) => {
-                self.record_poll_error(definition, error, now);
-                return;
-            }
-        };
+            };
         self.next_poll
             .insert(definition.id.clone(), now + self.config.event_interval_ms);
         self.poll_failures.remove(&definition.id);
-        let incoming: Vec<_> = occurrences
-            .iter()
-            .map(|occurrence| IncomingEvent {
-                key: occurrence.key.clone(),
-                at_ms: occurrence.at_ms,
-                context: occurrence.context.clone(),
-                repository: occurrence.repository.clone(),
-                pull_request: occurrence.pull_request,
-                base_oid: occurrence.base_oid.clone(),
-            })
-            .collect();
         let result = self.store.as_mut().expect("checked storage").ingest_events(
-            &definition,
-            &incoming,
+            definition,
+            &occurrences,
             started_ms,
             now,
-            definition.paused,
         );
         match result {
-            Ok(_) => {
-                definition.cursor_ms = Some(
-                    definition
-                        .cursor_ms
-                        .unwrap_or(started_ms)
-                        .max(started_ms)
-                        .max(
-                            occurrences
-                                .iter()
-                                .map(|event| event.at_ms)
-                                .max()
-                                .unwrap_or(0),
-                        ),
-                );
-                definition.cursor_initialized = true;
-                definition.updated_ms = now;
-                definition.last_error = None;
-                self.definitions.insert(definition.id.clone(), definition);
+            Ok(queued) => {
                 self.shared.clear_error();
+                queued > 0
             }
             Err(error) => {
-                definition.last_error = Some(error.clone());
-                self.definitions.insert(definition.id.clone(), definition);
                 self.shared.fail(error);
+                false
             }
         }
     }
 
-    fn record_poll_error(&mut self, mut definition: Definition, error: String, now: i64) {
+    fn record_poll_error(&mut self, id: &str, error: String, now: i64) {
         let failures = {
-            let failures = self.poll_failures.entry(definition.id.clone()).or_insert(0);
+            let failures = self.poll_failures.entry(id.to_owned()).or_insert(0);
             *failures = failures.saturating_add(1);
             *failures
         };
         let delay = poll_backoff_ms(failures, self.config.event_interval_ms);
         self.next_poll
-            .insert(definition.id.clone(), now.saturating_add(delay));
+            .insert(id.to_owned(), now.saturating_add(delay));
         if let Some(store) = self.store.as_mut() {
-            let _ = store.set_last_error(definition.id.as_str(), Some(&error));
+            let _ = store.set_last_error(id, &error);
         }
-        definition.last_error = Some(error.clone());
-        self.definitions.insert(definition.id.clone(), definition);
         self.shared.fail(error);
     }
 
-    fn tick(&mut self) {
-        if self.store.is_none() {
-            return;
-        }
+    fn tick(&mut self) -> bool {
+        let Some(store) = self.store.as_mut() else {
+            return false;
+        };
         let now = now_ms();
-        if let Some(store) = self.store.as_mut() {
-            match store.expire_running(now, self.config.run_deadline_ms) {
-                Ok(_) => {}
-                Err(error) => self.shared.fail(error),
+        let expired = match store.expire_running(now, self.config.run_deadline_ms) {
+            Ok(count) => count > 0,
+            Err(error) => {
+                self.shared.fail(error);
+                false
             }
-        }
-        self.fire_cron(now);
+        };
+        let fired = self.fire_cron(now);
         self.start_polls(now);
-        self.pump(now);
+        let claimed = self.pump(now);
+        expired || fired || claimed
     }
 
-    fn fire_cron(&mut self, now: i64) {
+    fn fire_cron(&mut self, now: i64) -> bool {
         let due: Vec<_> = self
             .definitions
             .values()
@@ -405,6 +371,7 @@ impl Engine {
             })
             .cloned()
             .collect();
+        let fired = !due.is_empty();
         for mut definition in due {
             let schedule = match CronSchedule::parse(match &definition.spec.trigger {
                 Trigger::Cron(value) => value,
@@ -434,7 +401,6 @@ impl Engine {
             match result {
                 Ok(_) => {
                     definition.next_due_ms = Some(next_due_ms);
-                    definition.updated_ms = now;
                     definition.last_error = None;
                     self.definitions.insert(definition.id.clone(), definition);
                     self.shared.clear_error();
@@ -446,6 +412,7 @@ impl Engine {
                 }
             }
         }
+        fired
     }
 
     fn pause_with_error(&mut self, definition: &Definition, error: String, now: i64) {
@@ -472,14 +439,20 @@ impl Engine {
                     && !self.polling.contains(&definition.id)
                     && self.next_poll.get(&definition.id).copied().unwrap_or(now) <= now
             })
-            .cloned()
+            .map(|definition| definition.id.clone())
             .collect();
-        for definition in due {
-            self.start_poll(definition, now);
+        for id in due {
+            self.start_poll(id, now);
         }
     }
 
-    fn start_poll(&mut self, mut definition: Definition, now: i64) {
+    fn start_poll(&mut self, definition_id: String, now: i64) {
+        let definition = self
+            .definitions
+            .get_mut(&definition_id)
+            .expect("due definition");
+        self.next_poll
+            .insert(definition_id.clone(), now + self.config.event_interval_ms);
         if !definition.cursor_initialized {
             let result = self
                 .store
@@ -490,15 +463,9 @@ impl Engine {
                 Ok(()) => {
                     definition.cursor_ms = Some(now);
                     definition.cursor_initialized = true;
-                    self.next_poll
-                        .insert(definition.id.clone(), now + self.config.event_interval_ms);
-                    self.definitions.insert(definition.id.clone(), definition);
+                    definition.event_floor_ms = Some(now);
                 }
-                Err(error) => {
-                    self.next_poll
-                        .insert(definition.id, now + self.config.event_interval_ms);
-                    self.shared.fail(error);
-                }
+                Err(error) => self.shared.fail(error),
             }
             return;
         }
@@ -509,12 +476,9 @@ impl Engine {
         let generation = self.generations.get(&definition.id).copied().unwrap_or(0);
         let trigger = definition.spec.trigger.clone();
         let project = PathBuf::from(&definition.project);
-        let definition_id = definition.id.clone();
         let backend = self.backend.clone();
         let sender = self.shared.sender();
         self.polling.insert(definition_id.clone());
-        self.next_poll
-            .insert(definition_id.clone(), now + self.config.event_interval_ms);
         let spawned = thread::Builder::new()
             .name(format!("caelum-automation-poll-{definition_id}"))
             .spawn(move || {
@@ -534,12 +498,10 @@ impl Engine {
             self.polling.remove(&definition.id);
             self.shared
                 .fail(format!("Could not start automation event check: {error}"));
-            self.next_poll
-                .insert(definition.id, now + self.config.event_interval_ms);
         }
     }
 
-    fn pump(&mut self, now: i64) {
+    fn pump(&mut self, now: i64) -> bool {
         // Expiry writes a terminal result before the worker has released its
         // checkout. Do not admit overlapping work while it is stopping.
         let mut draining = false;
@@ -550,8 +512,9 @@ impl Engine {
             }
         }
         if draining || self.removing {
-            return;
+            return false;
         }
+        let mut claimed = false;
         while self.workers.len() < self.config.max_global_runs {
             let result = self.store.as_mut().expect("checked storage").claim_next(
                 now,
@@ -559,7 +522,10 @@ impl Engine {
                 self.config.max_definition_runs,
             );
             match result {
-                Ok(Some(run)) => self.launch(run),
+                Ok(Some(run)) => {
+                    claimed = true;
+                    self.launch(run);
+                }
                 Ok(None) => break,
                 Err(error) => {
                     self.shared.fail(error);
@@ -567,6 +533,7 @@ impl Engine {
                 }
             }
         }
+        claimed
     }
 
     fn launch(&mut self, run: Run) {
@@ -584,16 +551,6 @@ impl Engine {
         );
         let run_id = run.id.clone();
         let register = storage::registration(&run, self.shared.sender());
-        let project = PathBuf::from(&run.project);
-        let prompt = run.prompt.clone();
-        let policy = run.policy;
-        let base_oid = run.base_oid.clone();
-        let repository = run.repository.clone();
-        let pull_request = run.pull_request;
-        let provider = run.provider;
-        let model = run.model.clone();
-        let effort = run.effort.clone();
-        let target = run.target;
         let backend = self.backend.clone();
         let sender = self.shared.sender();
         let short = run_id.trim_start_matches("run-");
@@ -604,17 +561,17 @@ impl Engine {
                 super::executor::worktree::ownership::install(register);
                 let outcome = catch_unwind(AssertUnwindSafe(|| {
                     backend.execute(
-                        &project,
+                        run.project.as_ref(),
                         &run_id,
-                        &prompt,
-                        policy,
-                        base_oid.as_deref(),
-                        repository.as_deref(),
-                        pull_request,
-                        provider,
-                        model.as_deref(),
-                        effort.as_deref(),
-                        target,
+                        &run.prompt,
+                        run.policy,
+                        run.base_oid.as_deref(),
+                        run.repository.as_deref(),
+                        run.pull_request,
+                        run.provider,
+                        run.model.as_deref(),
+                        run.effort.as_deref(),
+                        run.target,
                     )
                 }))
                 .unwrap_or_else(|_| WorkerOutcome::failed("Automation worker panicked."));
@@ -688,23 +645,16 @@ impl Engine {
                 storage: self.storage.clone(),
                 ..Default::default()
             };
-            for project in store.projects()? {
-                views.definitions.insert(
-                    project.clone(),
-                    store
-                        .definitions(&project)?
-                        .into_iter()
-                        .map(|definition| definition.view())
-                        .collect(),
-                );
-                views.runs.insert(
-                    project.clone(),
-                    store
-                        .runs(&project)?
-                        .into_iter()
-                        .map(|run| run.view())
-                        .collect(),
-                );
+            // Runs belong to their definition's project and cascade on deletion.
+            for definition in store.all_definitions()? {
+                views
+                    .definitions
+                    .entry(definition.project.clone())
+                    .or_default()
+                    .push(definition.into_view());
+            }
+            for project in views.definitions.keys() {
+                views.runs.insert(project.clone(), store.runs(project)?);
             }
             Ok(views)
         })();

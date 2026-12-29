@@ -161,26 +161,34 @@ pub(crate) struct Definition {
     pub cursor_ms: Option<i64>,
     pub cursor_initialized: bool,
     pub event_floor_ms: Option<i64>,
-    pub updated_ms: i64,
     pub last_error: Option<String>,
 }
 
 impl Definition {
-    pub fn view(&self) -> AutomationView {
+    pub fn into_view(self) -> AutomationView {
         AutomationView {
-            project: self.project.clone(),
-            id: self.id.clone(),
-            spec: self.spec.clone(),
+            project: self.project,
+            id: self.id,
+            spec: self.spec,
             paused: self.paused,
             next_due_ms: self.next_due_ms,
         }
     }
 }
 
+/// A trigger occurrence with a stable key across overlapping polls.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Occurrence {
+    pub key: String,
+    pub at_ms: i64,
+    pub context: String,
+    pub repository: Option<String>,
+    pub pull_request: Option<u64>,
+    pub base_oid: Option<String>,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Run {
-    pub read: bool,
-    pub archived: bool,
     pub id: String,
     pub definition_id: String,
     pub project: String,
@@ -198,36 +206,8 @@ pub(crate) struct Run {
     pub base_oid: Option<String>,
     pub status: String,
     pub detail: String,
-    pub checkout: Option<PathBuf>,
-    pub session_id: Option<String>,
-    pub terminal: bool,
-    pub manual: bool,
     pub created_ms: i64,
     pub started_ms: Option<i64>,
-    pub finished_ms: Option<i64>,
-}
-
-impl Run {
-    pub fn view(&self) -> RunView {
-        RunView {
-            project: self.project.clone(),
-            definition_id: self.definition_id.clone(),
-            timestamp_ms: self.finished_ms.unwrap_or(self.created_ms),
-            read: self.read,
-            archived: self.archived,
-            id: self.id.clone(),
-            name: self.name.clone(),
-            status: self.status.clone(),
-            detail: self.detail.clone(),
-            checkout: self.checkout.clone(),
-            session_id: self.session_id.clone(),
-            terminal: self.terminal,
-            provider: self.provider,
-            target: self.target,
-            model: self.model.clone(),
-            effort: self.effort.clone(),
-        }
-    }
 }
 
 pub(crate) const STATUS_QUEUED: &str = "queued";
@@ -381,7 +361,11 @@ pub(crate) fn prompt_with_context(
         rendered.push_str("\n\nAutomation event context:\n");
         rendered.push_str(&context);
     }
-    bounded(&rendered, MAX_PROMPT_BYTES)
+    if rendered.len() > MAX_PROMPT_BYTES {
+        bounded(&rendered, MAX_PROMPT_BYTES)
+    } else {
+        rendered
+    }
 }
 
 #[cfg(test)]

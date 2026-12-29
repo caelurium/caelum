@@ -12,7 +12,7 @@ use std::{
 
 use super::{
     engine::{self, Backend, Command, Config, Engine, Inbound},
-    model::{AutomationSpec, AutomationView, RunView},
+    model::{project_key, AutomationSpec, AutomationView, RunView},
     retention::{CheckoutActivity, CheckoutStorage, Guard, Request},
     store,
 };
@@ -275,7 +275,7 @@ impl AutomationService {
     }
 
     pub fn definitions(&self, project: &Path) -> Vec<AutomationView> {
-        let key = store::key_for(project);
+        let key = project_key(project);
         self.shared
             .views
             .read()
@@ -287,7 +287,7 @@ impl AutomationService {
     }
 
     pub fn runs(&self, project: &Path) -> Vec<RunView> {
-        let key = store::key_for(project);
+        let key = project_key(project);
         self.shared
             .views
             .read()

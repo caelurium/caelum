@@ -2,7 +2,7 @@ use std::path::{Path, PathBuf};
 
 use super::super::{
     executor,
-    model::{AutomationProvider, ExecutionTarget, Policy, Trigger},
+    model::{AutomationProvider, ExecutionTarget, Occurrence, Policy, Trigger},
     providers, source, vm,
 };
 
@@ -24,16 +24,6 @@ impl Default for Config {
             replay_limit: 1_000,
         }
     }
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct Occurrence {
-    pub key: String,
-    pub at_ms: i64,
-    pub context: String,
-    pub repository: Option<String>,
-    pub pull_request: Option<u64>,
-    pub base_oid: Option<String>,
 }
 
 #[derive(Clone, Debug)]
@@ -87,19 +77,7 @@ impl Backend for NativeBackend {
         trigger: &Trigger,
         since_ms: i64,
     ) -> Result<Vec<Occurrence>, String> {
-        source::poll(project, trigger, since_ms).map(|occurrences| {
-            occurrences
-                .into_iter()
-                .map(|occurrence| Occurrence {
-                    key: occurrence.key,
-                    at_ms: occurrence.at_ms,
-                    context: occurrence.context,
-                    repository: occurrence.repository,
-                    pull_request: occurrence.pull_request,
-                    base_oid: occurrence.base_oid,
-                })
-                .collect()
-        })
+        source::poll(project, trigger, since_ms)
     }
 
     #[allow(clippy::too_many_arguments)]

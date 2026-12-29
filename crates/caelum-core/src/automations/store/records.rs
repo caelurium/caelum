@@ -1,19 +1,15 @@
-use std::path::PathBuf;
+use rusqlite::{Connection, OptionalExtension};
 
-use rusqlite::{params, Connection, OptionalExtension, Transaction};
-use uuid::Uuid;
-
-use super::super::model::{
-    prompt_with_context, AutomationProvider, Definition, ExecutionTarget, Policy, Run,
-    MAX_EVENT_LEDGER, MAX_RUNS_PER_DEFINITION, MAX_TERMINAL_RUNS, STATUS_QUEUED,
+use crate::automations::model::{
+    AutomationProvider, Definition, ExecutionTarget, Policy, Run, RunView,
 };
 
-pub(super) const SCHEMA_VERSION: i64 = 5;
+const SCHEMA_VERSION: i64 = 5;
 pub(super) const RUN_COLUMNS: &str = "id, definition_id, project, name, prompt, policy, provider, \
      target, model, effort, repository, pull_request, trigger, event_key, base_oid, status, detail, \
-     checkout, session_id, terminal, manual, created_ms, started_ms, finished_ms, seen, archived";
+     created_ms, started_ms";
 pub(super) const DEFINITION_COLUMNS: &str = "id, project, spec, paused, next_due_ms, cursor_ms, \
-     cursor_initialized, event_floor_ms, created_ms, updated_ms, last_error";
+     cursor_initialized, event_floor_ms, last_error";
 
 pub(super) fn migrate(connection: &Connection) -> Result<(), String> {
     connection
@@ -91,8 +87,13 @@ pub(super) fn migrate(connection: &Connection) -> Result<(), String> {
                  seen INTEGER NOT NULL DEFAULT 0,
                  archived INTEGER NOT NULL DEFAULT 0
              );
-             CREATE INDEX IF NOT EXISTS automation_runs_project
-                 ON automation_runs(project, created_ms);
+             CREATE INDEX IF NOT EXISTS automation_runs_inbox
+                 ON automation_runs(project, status != 'queued', COALESCE(finished_ms, created_ms));
+             DROP INDEX IF EXISTS automation_runs_project;
+             CREATE INDEX IF NOT EXISTS automation_runs_history
+                 ON automation_runs(finished_ms) WHERE terminal = 1;
+             CREATE INDEX IF NOT EXISTS automation_runs_definition_history
+                 ON automation_runs(definition_id, finished_ms) WHERE terminal = 1;
              CREATE INDEX IF NOT EXISTS automation_runs_status
                  ON automation_runs(status, created_ms);
              CREATE INDEX IF NOT EXISTS automation_runs_definition
@@ -176,154 +177,8 @@ pub(super) fn migrate(connection: &Connection) -> Result<(), String> {
     }
 }
 
-#[allow(clippy::too_many_arguments)]
-pub(super) fn insert_run(
-    transaction: &Transaction<'_>,
-    definition: &Definition,
-    trigger: String,
-    event_key: Option<&str>,
-    base_oid: Option<&str>,
-    repository: Option<&str>,
-    pull_request: Option<u64>,
-    context: &str,
-    manual: bool,
-    now: i64,
-) -> Result<Run, String> {
-    let run = Run {
-        read: false,
-        archived: false,
-        id: format!("run-{}", Uuid::new_v4()),
-        definition_id: definition.id.clone(),
-        project: definition.project.clone(),
-        name: definition.spec.name.clone(),
-        prompt: prompt_with_context(
-            &definition.spec.prompt,
-            context,
-            &definition.spec.name,
-            &definition.spec.trigger,
-            &definition.project,
-        ),
-        policy: definition.spec.policy,
-        provider: definition.spec.provider,
-        target: definition.spec.target,
-        model: definition.spec.model.clone(),
-        effort: definition.spec.effort.clone(),
-        repository: repository.map(str::to_owned),
-        pull_request,
-        trigger,
-        event_key: event_key.map(str::to_owned),
-        base_oid: base_oid.map(str::to_owned),
-        status: STATUS_QUEUED.into(),
-        detail: "Waiting for an available run slot.".into(),
-        checkout: None,
-        session_id: None,
-        terminal: false,
-        manual,
-        created_ms: now,
-        started_ms: None,
-        finished_ms: None,
-    };
-    transaction
-        .execute(
-            "INSERT INTO automation_runs
-             (id, definition_id, project, name, prompt, policy, provider, target, model, effort,
-              repository, pull_request, trigger, event_key, base_oid, status, detail, checkout,
-              session_id, terminal, manual, created_ms)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16,
-                     ?17, NULL, NULL, 0, ?18, ?19)",
-            params![
-                run.id,
-                run.definition_id,
-                run.project,
-                run.name,
-                run.prompt,
-                run.policy_str(),
-                run.provider.as_str(),
-                run.target.as_str(),
-                run.model,
-                run.effort,
-                run.repository,
-                run.pull_request.map(|number| number as i64),
-                run.trigger,
-                run.event_key,
-                run.base_oid,
-                run.status,
-                run.detail,
-                manual,
-                now
-            ],
-        )
-        .map_err(|error| error.to_string())?;
-    Ok(run)
-}
-
-impl Run {
-    fn policy_str(&self) -> &'static str {
-        match self.policy {
-            Policy::ReadOnly => "read_only",
-            Policy::WorktreeWrite => "worktree_write",
-        }
-    }
-}
-
-pub(super) fn prune_runs(transaction: &Transaction<'_>, definition_id: &str) -> Result<(), String> {
-    if !definition_id.is_empty() {
-        transaction
-            .execute(
-                "DELETE FROM automation_runs
-                 WHERE definition_id = ?1 AND terminal = 1 AND id NOT IN (
-                     SELECT id FROM automation_runs
-                     WHERE definition_id = ?1 AND terminal = 1
-                     ORDER BY finished_ms DESC, rowid DESC LIMIT ?2
-                 )",
-                params![definition_id, MAX_RUNS_PER_DEFINITION as i64],
-            )
-            .map_err(|error| error.to_string())?;
-    }
-    transaction
-        .execute(
-            "DELETE FROM automation_runs
-             WHERE terminal = 1 AND id NOT IN (
-                 SELECT id FROM automation_runs WHERE terminal = 1
-                 ORDER BY finished_ms DESC, rowid DESC LIMIT ?1
-             )",
-            [MAX_TERMINAL_RUNS as i64],
-        )
-        .map_err(|error| error.to_string())?;
-    Ok(())
-}
-
-pub(super) fn prune_events(
-    transaction: &Transaction<'_>,
-    definition_id: &str,
-) -> Result<(), String> {
-    transaction
-        .execute(
-            "DELETE FROM automation_events
-             WHERE definition_id = ?1 AND id NOT IN (
-                 SELECT id FROM automation_events WHERE definition_id = ?1
-                 ORDER BY created_ms DESC, id DESC LIMIT ?2
-             )",
-            params![definition_id, MAX_EVENT_LEDGER as i64],
-        )
-        .map_err(|error| error.to_string())?;
-    Ok(())
-}
-
-pub(super) fn run_by_id(transaction: &Transaction<'_>, id: &str) -> Result<Option<Run>, String> {
-    transaction
-        .query_row(
-            &format!("SELECT {RUN_COLUMNS} FROM automation_runs WHERE id = ?1"),
-            [id],
-            run_from_row,
-        )
-        .optional()
-        .map_err(|error| error.to_string())
-}
-
 pub(super) fn definition_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Definition> {
-    let spec: String = row.get(2)?;
-    let spec = serde_json::from_str(&spec).map_err(|error| {
+    let spec = serde_json::from_str(row.get_ref(2)?.as_str()?).map_err(|error| {
         rusqlite::Error::FromSqlConversionFailure(2, rusqlite::types::Type::Text, Box::new(error))
     })?;
     Ok(Definition {
@@ -335,26 +190,20 @@ pub(super) fn definition_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<D
         cursor_ms: row.get(5)?,
         cursor_initialized: row.get(6)?,
         event_floor_ms: row.get(7)?,
-        updated_ms: row.get(9)?,
-        last_error: row.get(10)?,
+        last_error: row.get(8)?,
     })
 }
 
 pub(super) fn run_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Run> {
-    let policy: String = row.get(5)?;
-    let provider: String = row.get(6)?;
-    let target: String = row.get(7)?;
     Ok(Run {
-        read: row.get(24)?,
-        archived: row.get(25)?,
         id: row.get(0)?,
         definition_id: row.get(1)?,
         project: row.get(2)?,
         name: row.get(3)?,
         prompt: row.get(4)?,
-        policy: parse_policy(&policy, 5)?,
-        provider: parse_provider(&provider, 6)?,
-        target: parse_target(&target, 7)?,
+        policy: parse_policy(row.get_ref(5)?.as_str()?, 5)?,
+        provider: parse_provider(row.get_ref(6)?.as_str()?, 6)?,
+        target: parse_target(row.get_ref(7)?.as_str()?, 7)?,
         model: row.get(8)?,
         effort: row.get(9)?,
         repository: row.get(10)?,
@@ -368,13 +217,29 @@ pub(super) fn run_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Run> {
         base_oid: row.get(14)?,
         status: row.get(15)?,
         detail: row.get(16)?,
-        checkout: row.get::<_, Option<String>>(17)?.map(PathBuf::from),
-        session_id: row.get(18)?,
-        terminal: row.get(19)?,
-        manual: row.get(20)?,
-        created_ms: row.get(21)?,
-        started_ms: row.get(22)?,
-        finished_ms: row.get(23)?,
+        created_ms: row.get(17)?,
+        started_ms: row.get(18)?,
+    })
+}
+
+pub(super) fn run_view_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<RunView> {
+    Ok(RunView {
+        id: row.get(0)?,
+        definition_id: row.get(1)?,
+        project: row.get(2)?,
+        name: row.get(3)?,
+        provider: parse_provider(row.get_ref(4)?.as_str()?, 4)?,
+        target: parse_target(row.get_ref(5)?.as_str()?, 5)?,
+        model: row.get(6)?,
+        effort: row.get(7)?,
+        status: row.get(8)?,
+        detail: row.get(9)?,
+        checkout: row.get::<_, Option<String>>(10)?.map(Into::into),
+        session_id: row.get(11)?,
+        terminal: row.get(12)?,
+        timestamp_ms: row.get(13)?,
+        read: row.get(14)?,
+        archived: row.get(15)?,
     })
 }
 

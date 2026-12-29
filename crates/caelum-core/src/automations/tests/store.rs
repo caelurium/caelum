@@ -2,10 +2,10 @@ use std::path::Path;
 
 use crate::automations::{
     model::{
-        now_ms, AutomationProvider, AutomationSpec, ExecutionTarget, Policy, Trigger,
-        MAX_RUNS_PER_DEFINITION,
+        now_ms, AutomationProvider, AutomationSpec, ExecutionTarget, Occurrence, Policy, Trigger,
+        MAX_EVENT_LEDGER, MAX_RUNS_PER_DEFINITION,
     },
-    store::{IncomingEvent, Store},
+    store::Store,
 };
 
 use super::TempDirectory;
@@ -20,6 +20,17 @@ fn spec(name: &str, trigger: Trigger) -> AutomationSpec {
         target: ExecutionTarget::LocalWorktree,
         model: None,
         effort: None,
+    }
+}
+
+fn review(number: usize) -> Occurrence {
+    Occurrence {
+        key: format!("review:{number}"),
+        at_ms: number as i64 + 2,
+        context: String::new(),
+        repository: None,
+        pull_request: None,
+        base_oid: None,
     }
 }
 
@@ -71,7 +82,7 @@ fn definitions_are_deduplicated_and_single_owner() {
     let definition = store
         .save_definition("project", None, spec("daily", Trigger::Manual), None, now)
         .expect("save");
-    assert_eq!(store.definitions("project").unwrap().len(), 1);
+    assert_eq!(store.all_definitions().unwrap().len(), 1);
 
     let resumed = store
         .set_paused("project", &definition.id, true, None, None, now)
@@ -91,7 +102,7 @@ fn definitions_are_deduplicated_and_single_owner() {
     assert_eq!(resumed.next_due_ms, Some(now + 60_000));
 
     assert!(store.delete_definition("project", &definition.id).unwrap());
-    assert!(store.definitions("project").unwrap().is_empty());
+    assert!(store.all_definitions().unwrap().is_empty());
     drop(store);
     Store::open(directory.database()).expect("lock released");
 }
@@ -131,7 +142,7 @@ fn events_advance_the_cursor_and_never_duplicate_runs() {
     let directory = TempDirectory::new("store-events");
     let mut store = Store::open(directory.database()).expect("open store");
     let now = now_ms();
-    let definition = store
+    let mut definition = store
         .save_definition(
             "project",
             None,
@@ -144,7 +155,7 @@ fn events_advance_the_cursor_and_never_duplicate_runs() {
     assert_eq!(definition.cursor_ms, Some(now));
 
     let events = vec![
-        IncomingEvent {
+        Occurrence {
             key: "review:1".into(),
             at_ms: now + 10,
             context: "A review comment".into(),
@@ -152,7 +163,7 @@ fn events_advance_the_cursor_and_never_duplicate_runs() {
             pull_request: Some(381),
             base_oid: Some("abc".into()),
         },
-        IncomingEvent {
+        Occurrence {
             key: "review:1".into(),
             at_ms: now + 10,
             context: "A review comment".into(),
@@ -161,23 +172,24 @@ fn events_advance_the_cursor_and_never_duplicate_runs() {
             base_oid: Some("abc".into()),
         },
     ];
-    let runs = store
-        .ingest_events(&definition, &events, now + 10, now + 20, false)
+    let queued = store
+        .ingest_events(&mut definition, &events, now + 10, now + 20)
         .expect("ingest");
-    assert_eq!(runs.len(), 1);
-    assert_eq!(runs[0].event_key.as_deref(), Some("review:1"));
-    assert_eq!(runs[0].repository.as_deref(), Some("owner/repo"));
-    assert_eq!(runs[0].pull_request, Some(381));
+    assert_eq!(queued, 1);
+    let run = store.claim_next(now + 21, 1, 1).unwrap().unwrap();
+    assert_eq!(run.event_key.as_deref(), Some("review:1"));
+    assert_eq!(run.repository.as_deref(), Some("owner/repo"));
+    assert_eq!(run.pull_request, Some(381));
 
     let repeated = store
-        .ingest_events(&definition, &events, now + 10, now + 30, false)
+        .ingest_events(&mut definition, &events, now + 10, now + 30)
         .expect("dedupe");
-    assert!(repeated.is_empty());
+    assert_eq!(repeated, 0);
 
     let fresh = store
         .ingest_events(
-            &definition,
-            &[IncomingEvent {
+            &mut definition,
+            &[Occurrence {
                 key: "review:2".into(),
                 at_ms: now + 40,
                 context: String::new(),
@@ -187,12 +199,87 @@ fn events_advance_the_cursor_and_never_duplicate_runs() {
             }],
             now + 40,
             now + 50,
-            false,
         )
         .expect("fresh");
-    assert_eq!(fresh.len(), 1);
+    assert_eq!(fresh, 1);
     let reloaded = store.definition(&definition.id).unwrap().unwrap();
     assert_eq!(reloaded.cursor_ms, Some(now + 40));
+}
+
+#[test]
+fn failed_batch_rolls_back_the_ledger_queue_and_both_cursors() {
+    let directory = TempDirectory::new("store-rollback");
+    let mut store = Store::open(directory.database()).unwrap();
+    let mut definition = store
+        .save_definition(
+            "project",
+            None,
+            spec("reviews", Trigger::ReviewComment),
+            None,
+            1,
+        )
+        .unwrap();
+    let db = rusqlite::Connection::open(directory.database()).unwrap();
+    db.execute_batch(
+        "CREATE TRIGGER fail_second BEFORE INSERT ON automation_runs
+         WHEN NEW.event_key = 'review:2' BEGIN SELECT RAISE(ABORT, 'failed run'); END;",
+    )
+    .unwrap();
+    let events = [review(1), review(2)];
+    assert!(store.ingest_events(&mut definition, &events, 2, 5).is_err());
+    assert_eq!(definition.cursor_ms, Some(1));
+    assert_eq!(
+        store.definition(&definition.id).unwrap().unwrap().cursor_ms,
+        Some(1)
+    );
+    assert!(store.runs("project").unwrap().is_empty());
+
+    db.execute_batch("DROP TRIGGER fail_second").unwrap();
+    assert_eq!(
+        store.ingest_events(&mut definition, &events, 2, 6).unwrap(),
+        2
+    );
+    assert_eq!(definition.cursor_ms, Some(4));
+    let linked: usize = db
+        .query_row(
+            "SELECT COUNT(*) FROM automation_events e JOIN automation_runs r
+             ON e.run_id = r.id AND e.key = r.event_key",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(linked, 2);
+}
+
+#[test]
+fn ledger_evicts_the_oldest_tie_and_keeps_paused_occurrences_consumed() {
+    let directory = TempDirectory::new("store-ledger");
+    let mut store = Store::open(directory.database()).unwrap();
+    let definition = store
+        .save_definition(
+            "project",
+            None,
+            spec("reviews", Trigger::ReviewComment),
+            None,
+            1,
+        )
+        .unwrap();
+    let mut paused = store
+        .set_paused("project", &definition.id, true, None, None, 2)
+        .unwrap();
+    let events: Vec<_> = (0..=MAX_EVENT_LEDGER).map(review).collect();
+    assert_eq!(store.ingest_events(&mut paused, &events, 3, 4).unwrap(), 0);
+    let mut resumed = store
+        .set_paused("project", &definition.id, false, None, Some(5), 5)
+        .unwrap();
+    assert_eq!(
+        store
+            .ingest_events(&mut resumed, &events[..2], 6, 7)
+            .unwrap(),
+        1
+    );
+    let claimed = store.claim_next(8, 1, 1).unwrap().unwrap();
+    assert_eq!(claimed.event_key.as_deref(), Some("review:0"));
 }
 
 #[test]
@@ -200,7 +287,7 @@ fn changing_an_event_trigger_resets_the_cursor_and_queued_runs() {
     let directory = TempDirectory::new("store-trigger-change");
     let mut store = Store::open(directory.database()).expect("open store");
     let now = now_ms();
-    let definition = store
+    let mut definition = store
         .save_definition(
             "project",
             None,
@@ -211,8 +298,8 @@ fn changing_an_event_trigger_resets_the_cursor_and_queued_runs() {
         .expect("save");
     store
         .ingest_events(
-            &definition,
-            &[IncomingEvent {
+            &mut definition,
+            &[Occurrence {
                 key: "review:1".into(),
                 at_ms: now + 10,
                 context: String::new(),
@@ -222,7 +309,6 @@ fn changing_an_event_trigger_resets_the_cursor_and_queued_runs() {
             }],
             now + 10,
             now + 20,
-            false,
         )
         .expect("ingest");
     assert_eq!(store.runs("project").unwrap().len(), 1);
@@ -356,15 +442,16 @@ fn model_and_effort_persist_from_definition_to_run() {
     assert_eq!(loaded.spec.effort.as_deref(), Some("high"));
     assert_eq!(run.model.as_deref(), Some("provider/model"));
     assert_eq!(run.effort.as_deref(), Some("high"));
-    assert_eq!(run.view().model.as_deref(), Some("provider/model"));
-    assert_eq!(run.view().effort.as_deref(), Some("high"));
+    let view = &store.runs("project").unwrap()[0];
+    assert_eq!(view.model.as_deref(), Some("provider/model"));
+    assert_eq!(view.effort.as_deref(), Some("high"));
 }
 
 #[test]
 fn a_large_event_batch_keeps_the_running_attempt_and_its_result_visible() {
     let directory = TempDirectory::new("store-backlog");
     let mut store = Store::open(directory.database()).unwrap();
-    let definition = store
+    let mut definition = store
         .save_definition(
             "project",
             None,
@@ -375,18 +462,9 @@ fn a_large_event_batch_keeps_the_running_attempt_and_its_result_visible() {
         .unwrap();
     let first = store.enqueue_manual(&definition, 1).unwrap();
     store.claim_next(2, 4, 1).unwrap().unwrap();
-    let events: Vec<_> = (1..=500)
-        .map(|n| IncomingEvent {
-            key: format!("review:{n}"),
-            at_ms: n + 2,
-            context: String::new(),
-            repository: None,
-            pull_request: None,
-            base_oid: None,
-        })
-        .collect();
+    let events: Vec<_> = (1..=500).map(review).collect();
     store
-        .ingest_events(&definition, &events, 503, 504, false)
+        .ingest_events(&mut definition, &events, 503, 504)
         .unwrap();
     let visible = |store: &Store, status: &str| {
         store
@@ -402,6 +480,30 @@ fn a_large_event_batch_keeps_the_running_attempt_and_its_result_visible() {
     assert!(visible(&store, "succeeded"));
     let next = store.claim_next(506, 4, 1).unwrap().unwrap();
     assert_eq!(next.event_key.as_deref(), Some("review:1"));
+}
+
+#[test]
+fn claims_skip_saturated_definitions_and_obey_the_global_limit() {
+    let directory = TempDirectory::new("store-claim");
+    let mut store = Store::open(directory.database()).unwrap();
+    let first = store
+        .save_definition("project", None, spec("first", Trigger::Manual), None, 1)
+        .unwrap();
+    let second = store
+        .save_definition("project", None, spec("second", Trigger::Manual), None, 1)
+        .unwrap();
+    let head = store.enqueue_manual(&first, 2).unwrap();
+    let blocked = store.enqueue_manual(&first, 2).unwrap();
+    let eligible = store.enqueue_manual(&second, 2).unwrap();
+
+    assert_eq!(store.claim_next(3, 2, 1).unwrap().unwrap().id, head.id);
+    assert!(store.claim_next(4, 1, 1).unwrap().is_none());
+    assert_eq!(store.claim_next(5, 2, 1).unwrap().unwrap().id, eligible.id);
+    assert!(store.claim_next(6, 3, 1).unwrap().is_none());
+    store
+        .finish_run(&head.id, Ok("done".into()), None, None, 7)
+        .unwrap();
+    assert_eq!(store.claim_next(8, 2, 1).unwrap().unwrap().id, blocked.id);
 }
 
 #[test]
