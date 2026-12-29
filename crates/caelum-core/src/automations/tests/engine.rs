@@ -687,19 +687,25 @@ fn events_are_queued_when_every_execution_slot_is_busy() {
 fn restart_coalesces_missed_cron_occurrences_to_one_run() {
     let directory = TempDirectory::new("engine-cron-restart");
     let project = directory.path();
-    let now = now_ms();
+    // Miss three hourly ticks ending this minute. The next real tick cannot
+    // race the duplicate-run check, even when the test crosses a minute boundary.
+    const HOUR_MS: i64 = 60 * 60_000;
+    let minute = now_ms() / 60_000;
+    let last_due = minute * 60_000;
+    let first_due = last_due - 2 * HOUR_MS;
+    let schedule = format!("{} * * * *", minute % 60);
     {
         let mut store = Store::open(directory.database()).expect("store");
         let definition = store
             .save_definition(
                 &crate::automations::model::project_key(project),
                 None,
-                spec("cron", Trigger::Cron("* * * * *".into())),
-                Some(now - 180_000),
-                now - 180_000,
+                spec("cron", Trigger::Cron(schedule)),
+                Some(first_due),
+                first_due,
             )
             .expect("save cron");
-        assert_eq!(definition.next_due_ms, Some(now - 180_000));
+        assert_eq!(definition.next_due_ms, Some(first_due));
     }
     let backend = FakeBackend::new();
     let service = open(&directory, &backend, enabled_config());
@@ -707,7 +713,7 @@ fn restart_coalesces_missed_cron_occurrences_to_one_run() {
     assert_eq!(runs.len(), 1);
     let definitions: Vec<AutomationView> = service.definitions(project);
     assert_eq!(definitions.len(), 1);
-    assert!(definitions[0].next_due_ms.is_some_and(|due| due > now));
+    assert_eq!(definitions[0].next_due_ms, Some(last_due + HOUR_MS));
     std::thread::sleep(Duration::from_millis(100));
     assert_eq!(service.runs(project).len(), 1);
 }
