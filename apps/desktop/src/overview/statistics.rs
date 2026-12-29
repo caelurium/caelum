@@ -178,9 +178,11 @@ pub(crate) fn tick(l: &mut Live, now: u64, tx: &mut Tx) -> bool {
     if elapsed >= 60_000 {
         state.clock = now;
     }
-    tx.wake_after(std::time::Duration::from_millis(
-        60_000 - now.saturating_sub(state.clock),
-    ));
+    let deadline = state.clock.saturating_add(60_000);
+    tx.wake_at_unix_key(
+        crate::state::wake::STATS_LIMITS,
+        i64::try_from(deadline).unwrap_or(i64::MAX),
+    );
     elapsed >= 60_000
 }
 
