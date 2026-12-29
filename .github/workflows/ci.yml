@@ -28,9 +28,11 @@ jobs:
     runs-on: ubuntu-24.04
     outputs:
       docs: ${{ steps.filter.outputs.docs }}
+      desktop_only: ${{ steps.filter.outputs.desktop_only }}
       native_desktop: ${{ steps.filter.outputs.native_desktop }}
       macos_package: ${{ steps.filter.outputs.macos_package }}
       linux_package: ${{ steps.filter.outputs.linux_package }}
+      package_arm64: ${{ steps.filter.outputs.package_arm64 }}
       dev_bundle: ${{ steps.filter.outputs.dev_bundle }}
       previews: ${{ steps.filter.outputs.previews }}
     steps:
@@ -54,7 +56,8 @@ jobs:
           fetch-depth: 2
       - uses: caelurium/rust-structure@v1
         with:
-          base-ref: ${{ github.event.pull_request.base.sha || 'HEAD^' }}
+          # Stacked PRs merge onto the previous synthetic merge, not its branch tip.
+          base-ref: HEAD^1
           config: .github/rust-structure.json
       - run: python3 scripts/structure/checks.py
       - run: python3 -m unittest discover -s scripts/structure -p 'test_*.py'
@@ -75,7 +78,7 @@ jobs:
   rust-clippy:
     name: rust-lint
     needs: changes
-    if: needs.changes.outputs.docs != 'true'
+    if: needs.changes.outputs.docs != 'true' && needs.changes.outputs.desktop_only != 'true'
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
@@ -126,7 +129,7 @@ jobs:
   rust-test:
     name: rust-tests
     needs: changes
-    if: needs.changes.outputs.docs != 'true'
+    if: needs.changes.outputs.docs != 'true' && needs.changes.outputs.desktop_only != 'true'
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
@@ -291,6 +294,7 @@ jobs:
       revision: ${{ inputs.revision || github.sha }}
       release_tag: ${{ inputs.release_tag || '' }}
       package: ${{ github.event_name != 'pull_request' || needs.changes.outputs.linux_package == 'true' }}
+      package_arm64: ${{ github.event_name != 'pull_request' || needs.changes.outputs.package_arm64 != 'false' }}
   release-package:
     name: release-package
     needs: changes

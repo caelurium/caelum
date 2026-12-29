@@ -68,14 +68,20 @@ commit and publishes its verified package artifacts. CodeQL analysis and PR
 labeling have their own workflows.
 
 [PR scope](../scripts/dev/ci_scope.py) compares the merge with its first parent.
-Documentation-only PRs run structure and Python checks. Desktop PRs capture
-common scenes and extra scenes for mapped areas in both themes and window sizes.
+Documentation-only PRs run structure and Python checks. When the only non-doc
+changes are Rust sources under `apps/desktop/src/`, CI skips portable Rust lint
+and tests. Desktop lint and tests still run on macOS and both Linux architectures.
+Manifests and build scripts always run the full matrix.
+Desktop PRs capture common scenes and extra scenes for mapped areas in both
+themes and window sizes.
 The full catalogue runs nightly or via **Desktop previews** in Actions.
-Packaging runs for CI and release workflows, release tooling, manifest, CLI,
-asset, startup, persistence and updater changes. Changes limited to one
-platform's packaging scripts build just that platform's packages and skip
-macOS desktop tests. Shared packaging inputs select both platforms. Changes
-to the preview workflow select native previews without building packages.
+
+Shared packaging inputs (CI and release workflows, manifests, release tooling
+and assets) build all packages. CLI, startup, persistence and updater changes
+alone build macOS and the x86_64 AppImage. Linux packaging changes always build
+both AppImages. Changes limited to one platform's packaging scripts skip the
+other platform's packages and macOS desktop tests.
+The preview workflow selects native previews without building packages.
 Local build configuration and the CodeQL, contribution and labeling workflows
 alone also skip macOS jobs. Dispatch **CI** on a branch for all packages and
 previews without publishing a release.
