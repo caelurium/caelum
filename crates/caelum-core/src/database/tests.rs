@@ -100,7 +100,7 @@ fn worktree_removal_matches_components_and_invalid_close_rolls_back() {
 
 #[test]
 fn fresh_database_migrates_on_concurrent_opens_and_can_be_reopened() {
-    let directory = tempdir().unwrap();
+    let directory = crate::test_support::sqlite_dir("fresh");
     let path = directory.path().join("state/workspace.sqlite3");
     let ready = std::sync::Barrier::new(2);
     std::thread::scope(|scope| {

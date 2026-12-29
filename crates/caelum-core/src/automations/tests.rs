@@ -1,39 +1,24 @@
 use std::{
     path::PathBuf,
-    sync::atomic::{AtomicU64, Ordering},
     time::{Duration, Instant},
 };
 
 mod engine;
 mod store;
 
-static NEXT: AtomicU64 = AtomicU64::new(0);
-
-pub(super) struct TempDirectory(PathBuf);
+pub(super) struct TempDirectory(tempfile::TempDir);
 
 impl TempDirectory {
     pub fn new(label: &str) -> Self {
-        let path = std::env::temp_dir().join(format!(
-            "caelum-automation-test-{label}-{}-{}",
-            std::process::id(),
-            NEXT.fetch_add(1, Ordering::Relaxed)
-        ));
-        std::fs::create_dir_all(&path).expect("create automation test directory");
-        Self(path)
+        Self(crate::test_support::sqlite_dir(label))
     }
 
     pub fn path(&self) -> &std::path::Path {
-        &self.0
+        self.0.path()
     }
 
     pub fn database(&self) -> PathBuf {
-        self.0.join("automations.sqlite3")
-    }
-}
-
-impl Drop for TempDirectory {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
+        self.path().join("automations.sqlite3")
     }
 }
 
