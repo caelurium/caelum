@@ -2,11 +2,13 @@ use super::GitClient;
 use crate::remote::{valid_branch, BranchPublication, PublishedBase, Source};
 use std::{process::Stdio, time::Duration};
 
+const NAMED_BRANCH_REQUIRED: &str =
+    "Check out a named branch in this session’s worktree, then retry.";
+
 impl GitClient {
     pub(crate) fn checkout_branch(&self, project: &str) -> Result<String, String> {
-        self.local_branch(project)?.ok_or_else(|| {
-            "Check out a named branch in this session’s worktree, then retry.".into()
-        })
+        self.local_branch(project)?
+            .ok_or_else(|| NAMED_BRANCH_REQUIRED.into())
     }
 
     fn local_branch(&self, project: &str) -> Result<Option<String>, String> {
@@ -40,14 +42,16 @@ impl GitClient {
         project: &str,
         publication: Option<&(BranchPublication, String)>,
     ) -> Result<PublishedBase, String> {
-        if let Some((publication, branch)) = publication {
-            if valid_branch(branch)
-                && self.local_branch(project)?.as_deref() == publication.local_branch()
+        let local = self.local_branch(project)?;
+        let branch = match publication {
+            Some((publication, branch))
+                if valid_branch(branch) && local.as_deref() == publication.local_branch() =>
             {
-                return self.published_base(project, branch.clone()).await;
+                branch.clone()
             }
-        }
-        self.handoff_base(project).await
+            _ => local.ok_or(NAMED_BRANCH_REQUIRED)?,
+        };
+        self.published_base(project, branch).await
     }
 
     pub(crate) async fn vm_base(

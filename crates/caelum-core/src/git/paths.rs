@@ -1,76 +1,53 @@
-use std::{
-    fs,
-    path::{Component, Path, PathBuf},
-};
+use std::{fs, path::Path};
 
 use super::GitError;
 use crate::projects::Project;
 
-pub(super) fn project_relative_prefix(
-    project: &Project,
+pub(super) fn project_relative_prefix<'a>(
+    project: &'a Project,
     repository_root: &Path,
-) -> Result<PathBuf, GitError> {
+) -> Result<&'a Path, GitError> {
     project
         .path()
         .strip_prefix(repository_root)
-        .map(Path::to_path_buf)
         .map_err(|_| GitError::OutsideProject(project.path().display().to_string()))
 }
 
-pub(super) fn git_path_string(path: &Path) -> String {
-    path.components()
-        .map(|component| component.as_os_str().to_string_lossy())
-        .collect::<Vec<_>>()
-        .join("/")
-}
-
-pub(super) fn validate_project_relative_path(path: &str) -> Result<PathBuf, GitError> {
-    if path.is_empty() || path.contains('\0') {
-        return Err(GitError::InvalidPath(path.to_owned()));
-    }
-    let relative = Path::new(path);
-    if relative
-        .components()
-        .any(|component| !matches!(component, Component::Normal(_)))
-    {
-        return Err(GitError::InvalidPath(path.to_owned()));
-    }
-    Ok(relative.to_path_buf())
-}
-
-pub(super) fn validate_scoped_file(
-    project: &Project,
-    relative_path: &Path,
-) -> Result<(), GitError> {
+pub(super) fn validate_scoped_file(project: &Project, relative_path: &str) -> Result<(), GitError> {
+    crate::files::validate_relative_path(relative_path)
+        .map_err(|_| GitError::InvalidPath(relative_path.to_owned()))?;
     let candidate = project.path().join(relative_path);
-    match fs::symlink_metadata(&candidate) {
-        Ok(_) => {
-            let canonical = project.resolve_scoped_path(&candidate)?;
-            if !canonical.is_file() && !canonical.is_dir() {
-                return Err(GitError::NotAFile(
-                    relative_path.to_string_lossy().into_owned(),
-                ));
-            }
-            return Ok(());
-        }
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-        Err(source) => {
-            return Err(GitError::ResolvePath {
-                path: candidate,
-                source,
-            });
-        }
-    }
-
-    let mut ancestor = candidate.as_path();
-    loop {
+    // Deleted paths may still have a diff. Check their first existing ancestor
+    // so a missing leaf can't hide a symlink that escapes the project.
+    for ancestor in candidate.ancestors() {
         match fs::symlink_metadata(ancestor) {
-            Ok(_) => break,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                ancestor = ancestor.parent().ok_or_else(|| {
-                    GitError::InvalidPath(relative_path.to_string_lossy().into_owned())
-                })?;
+            Ok(metadata) if ancestor == candidate => {
+                let canonical = project.resolve_scoped_path(ancestor)?;
+                let valid = if metadata.is_symlink() {
+                    canonical
+                        .metadata()
+                        .is_ok_and(|m| m.is_file() || m.is_dir())
+                } else {
+                    metadata.is_file() || metadata.is_dir()
+                };
+                if !valid {
+                    return Err(GitError::NotAFile(relative_path.to_owned()));
+                }
+                return Ok(());
             }
+            Ok(_) => {
+                let resolved = ancestor
+                    .canonicalize()
+                    .map_err(|source| GitError::ResolvePath {
+                        path: ancestor.to_path_buf(),
+                        source,
+                    })?;
+                if !resolved.starts_with(project.path()) {
+                    return Err(GitError::OutsideProject(relative_path.to_owned()));
+                }
+                return Ok(());
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
             Err(source) => {
                 return Err(GitError::ResolvePath {
                     path: ancestor.to_path_buf(),
@@ -79,16 +56,5 @@ pub(super) fn validate_scoped_file(
             }
         }
     }
-    let canonical_ancestor = ancestor
-        .canonicalize()
-        .map_err(|source| GitError::ResolvePath {
-            path: ancestor.to_path_buf(),
-            source,
-        })?;
-    if !canonical_ancestor.starts_with(project.path()) {
-        return Err(GitError::OutsideProject(
-            relative_path.to_string_lossy().into_owned(),
-        ));
-    }
-    Ok(())
+    Err(GitError::InvalidPath(relative_path.to_owned()))
 }

@@ -1,6 +1,6 @@
 //! File tabs can show binary data. Search and paste still use text-only reads.
 use super::{
-    bounded_bytes, resolve_project_path, text_preview, validate_external, Project,
+    bounded_bytes, resolve_project_path, try_text_preview, validate_external, Project,
     MAX_TEXT_FILE_BYTES,
 };
 use crate::{application::TaskReply, images};
@@ -40,7 +40,7 @@ pub(crate) fn decode(path: &str, bytes: Vec<u8>, size: u64) -> Result<TaskReply,
     if images::is_raster_path(path) {
         return images::data_url(bytes.as_slice()).map(TaskReply::Image);
     }
-    let binary = TaskReply::Binary {
+    let binary = |bytes: &[u8]| TaskReply::Binary {
         size,
         prefix: bytes[..bytes.len().min(1024)].to_vec(),
     };
@@ -51,19 +51,21 @@ pub(crate) fn decode(path: &str, bytes: Vec<u8>, size: u64) -> Result<TaskReply,
                 && size <= images::MAX_IMAGE_BYTES
                 && bytes.len() as u64 == size
             {
-                first_page(&bytes).map(TaskReply::PdfPage).unwrap_or(binary)
+                first_page(&bytes)
+                    .map(TaskReply::PdfPage)
+                    .unwrap_or_else(|| binary(&bytes))
             } else {
-                binary
+                binary(&bytes)
             },
         );
     }
-    let bytes = match bytes.get(..2) {
+    let preview = match bytes.get(..2) {
         Some([0xff, 0xfe] | [0xfe, 0xff]) => {
             let little = bytes[0] == 0xff;
             let (words, remainder) = bytes[2..].as_chunks::<2>();
             let truncated = size > MAX_TEXT_FILE_BYTES as u64;
             if !remainder.is_empty() && !truncated {
-                return Ok(binary);
+                return Ok(binary(&bytes));
             }
             let mut units = words.iter().map(|&pair| {
                 if little {
@@ -81,15 +83,15 @@ pub(crate) fn decode(path: &str, bytes: Vec<u8>, size: u64) -> Result<TaskReply,
                 units.next_back();
             }
             let Ok(text) = char::decode_utf16(units).collect::<Result<String, _>>() else {
-                return Ok(binary);
+                return Ok(binary(&bytes));
             };
-            text.into_bytes()
+            try_text_preview(path, size, text.into_bytes()).map_err(|_| bytes)
         }
-        _ => bytes,
+        _ => try_text_preview(path, size, bytes),
     };
-    Ok(text_preview(path, size, bytes)
+    Ok(preview
         .map(TaskReply::File)
-        .unwrap_or(binary))
+        .unwrap_or_else(|bytes| binary(&bytes)))
 }
 
 #[cfg(target_os = "macos")]
