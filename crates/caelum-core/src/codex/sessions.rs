@@ -167,6 +167,37 @@ impl CodexProvider {
     pub fn choices(&self, project_path: impl AsRef<Path>) -> Result<ProviderChoices, CodexError> {
         let project = self.project(project_path)?;
         let connection = self.connection(&project)?;
+        let mut choices = Self::listed_models(&connection)?;
+
+        if let Ok(config) = connection.request(
+            "config/read",
+            json!({ "cwd": project.path().to_string_lossy(), "includeLayers": false }),
+        ) {
+            if let Some(model) = config.pointer("/config/model").and_then(Value::as_str) {
+                choices.default_model = Some(model.to_owned());
+            }
+            if let Some(tier) = config["config"]["service_tier"].as_str() {
+                for model in &mut choices.models {
+                    if let Some(id) = model.service_tier_id(tier) {
+                        model.default_service_tier = Some(id.into());
+                    }
+                }
+            }
+            // Some app-server versions only expose the configured model's window.
+            if let Some(model) = choices.models.iter_mut().find(|m| {
+                Some(&m.id) == choices.default_model.as_ref() && m.context_window.is_none()
+            }) {
+                model.context_window = config["config"]["model_context_window"]
+                    .as_u64()
+                    .filter(|&n| n > 0);
+            }
+        }
+        Ok(choices)
+    }
+
+    pub(super) fn listed_models(
+        connection: &CodexConnection,
+    ) -> Result<ProviderChoices, CodexError> {
         let mut models = Vec::new();
         let mut default_model = None;
         let mut cursor: Option<String> = None;
@@ -234,31 +265,6 @@ impl CodexProvider {
                 Some(next) if seen.insert(next.clone()) => {}
                 Some(_) => return Err(CodexError::Protocol("model/list repeated cursor".into())),
                 None => break,
-            }
-        }
-
-        if let Ok(config) = connection.request(
-            "config/read",
-            json!({ "cwd": project.path().to_string_lossy(), "includeLayers": false }),
-        ) {
-            if let Some(model) = config.pointer("/config/model").and_then(Value::as_str) {
-                default_model = Some(model.to_owned());
-            }
-            if let Some(tier) = config["config"]["service_tier"].as_str() {
-                for model in &mut models {
-                    if let Some(id) = model.service_tier_id(tier) {
-                        model.default_service_tier = Some(id.into());
-                    }
-                }
-            }
-            // Some app-server versions only expose the configured model's window.
-            if let Some(model) = models
-                .iter_mut()
-                .find(|m| Some(&m.id) == default_model.as_ref() && m.context_window.is_none())
-            {
-                model.context_window = config["config"]["model_context_window"]
-                    .as_u64()
-                    .filter(|&n| n > 0);
             }
         }
         Ok(ProviderChoices {

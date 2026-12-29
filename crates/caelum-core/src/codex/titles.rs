@@ -46,8 +46,7 @@ impl CodexProvider {
         let excerpt = format_excerpt(data)
             .ok_or_else(|| CodexError::Protocol("No conversation messages to title".into()))?;
 
-        let model = self
-            .choices(project.path())
+        let model = Self::listed_models(&connection)
             .ok()
             .and_then(|choices| fast_model(&choices));
         let path_str = project.path().to_string_lossy().into_owned();
