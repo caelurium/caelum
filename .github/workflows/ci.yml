@@ -133,12 +133,20 @@ jobs:
         run: |
           bash scripts/dev/install_spock.sh "${{ runner.temp }}/spock-bin"
           echo "${{ runner.temp }}/spock-bin" >> "$GITHUB_PATH"
-      - run: cargo test --locked --timings -p caelum-core -p caelum-protocol -p caelum-cli -- --test-threads=4
-      - name: Exercise the native workspace and fake Codex over OpenSSH
+      - name: test-rust-and-prepare-ssh
         run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends python3-asyncssh
-          /usr/bin/python3 scripts/dev/smoke_native_workspace.py
+          # Only the loopback fixture needs AsyncSSH. Join both before starting it.
+          (
+            sudo apt-get update -qq
+            sudo apt-get install -y --no-install-recommends python3-asyncssh
+          ) &
+          installer=$!
+          status=0
+          cargo test --locked --timings -p caelum-core -p caelum-protocol -p caelum-cli -- --test-threads=4 || status=$?
+          wait "$installer"
+          exit "$status"
+      - name: Exercise the native workspace and fake Codex over OpenSSH
+        run: /usr/bin/python3 scripts/dev/smoke_native_workspace.py
       - name: Upload Cargo build timings
         uses: actions/upload-artifact@v7
         if: ${{ !cancelled() }}
