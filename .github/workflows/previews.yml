@@ -13,8 +13,11 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  build:
+  previews:
     runs-on: macos-15
+    name: build-previews
+    outputs:
+      build_seconds: ${{ steps.build.outputs.seconds }}
     env:
       MACOSX_DEPLOYMENT_TARGET: '13.0'
     steps:
@@ -26,7 +29,10 @@ jobs:
         with:
           shared-key: native-desktop
           save-if: 'false'
-      - run: cargo build --locked -p caelum-desktop --target-dir target
+      - id: build
+        run: |
+          cargo build --locked -p caelum-desktop --target-dir target
+          echo "seconds=$SECONDS" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@v7
         with:
           name: preview-binary
@@ -35,8 +41,8 @@ jobs:
           compression-level: 1
           if-no-files-found: error
 
-  previews:
-    needs: build
+  capture:
+    needs: previews
     runs-on: macos-15
     strategy:
       fail-fast: false
@@ -61,8 +67,8 @@ jobs:
           if-no-files-found: error
 
   collect:
-    needs: previews
-    if: ${{ !cancelled() && needs.previews.result != 'skipped' }}
+    needs: [previews, capture]
+    if: ${{ !cancelled() && needs.capture.result != 'skipped' }}
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
@@ -72,6 +78,8 @@ jobs:
           path: apps/desktop/preview-results
           merge-multiple: true
       - run: python3 apps/desktop/preview/collect.py
+        env:
+          BUILD_SECONDS: ${{ needs.previews.outputs.build_seconds }}
       - uses: actions/upload-artifact@v7
         if: ${{ !cancelled() }}
         with:

@@ -36,13 +36,17 @@ class CaptureTests(unittest.TestCase):
                 part = output / f"manifest-{index}.json"
                 part.write_text(json.dumps(dict(captures=captures, workers=3, retries=0, elapsed_seconds=1)))
             with patch("collect.capture_plan", return_value=plan):
-                collect(output)
+                last_shard = part.read_text()
+                part.unlink()
+                with self.assertRaisesRegex(ValueError, "missing"):
+                    collect(output, 42)
+                part.write_text(last_shard)
+                collect(output, 42)
                 manifest = json.loads((output / "manifest.json").read_text())
                 self.assertEqual([c["name"] for c in manifest["captures"]], [item[0] for item in plan])
                 self.assertEqual(manifest["completed"], len(plan))
-                part.unlink()
-                with self.assertRaisesRegex(ValueError, "missing"):
-                    collect(output)
+                self.assertEqual(manifest["build_seconds"], 42)
+                self.assertFalse(list(output.glob("manifest-*.json")))
             for shard in ((0, 4), (5, 4), (1, 12)):
                 with self.assertRaises(ValueError):
                     shard_plan(plan, *shard)
