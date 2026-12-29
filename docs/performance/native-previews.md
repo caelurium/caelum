@@ -17,6 +17,11 @@ allow the remaining captures to finish, and fail the overall command. CI uploads
 these artifacts on failure as well as success. `manifest.json` records every
 expected capture, outcome and elapsed time in deterministic catalogue order.
 
+The nightly workflow links to the previous successful scheduled capture when
+the commit is identical and its catalogue is still available and under 36 hours
+old. A skipped night produces no artifact, so the next night captures again.
+Manual dispatch always captures a fresh catalogue.
+
 ## 13 December 2026: virtual time first
 
 Run expectation-backed scenes with `--settle` on Rune's virtual clock. Only a

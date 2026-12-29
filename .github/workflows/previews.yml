@@ -13,7 +13,34 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  recent-capture:
+    if: github.event_name == 'schedule'
+    runs-on: ubuntu-24.04
+    permissions:
+      actions: read
+    outputs:
+      run: ${{ steps.lookup.outputs.run }}
+    steps:
+      - name: find-recent-capture
+        id: lookup
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          api="repos/$GITHUB_REPOSITORY/actions"
+          previous=$(gh api "$api/workflows/previews.yml/runs?event=schedule&head_sha=$GITHUB_SHA&status=success&per_page=1" \
+            --jq '.workflow_runs[0].id // empty')
+          if [[ -z "$previous" ]]; then exit 0; fi
+          # A skipped night has no artifact, so it cannot suppress another capture.
+          if gh api "$api/runs/$previous/artifacts?name=native-design-previews" |
+            jq -e 'any(.artifacts[]; .expired == false and (.created_at | fromdateiso8601) > now - 36*3600)' >/dev/null; then
+            echo "run=$previous" >> "$GITHUB_OUTPUT"
+            echo "[Recent catalogue for this commit]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$previous)" >> "$GITHUB_STEP_SUMMARY"
+          fi
+
   previews:
+    needs: recent-capture
+    if: ${{ !cancelled() && !needs.recent-capture.outputs.run }}
     runs-on: macos-15
     name: build-previews
     permissions:
@@ -71,7 +98,8 @@ jobs:
 
   capture:
     needs: previews
-    if: needs.previews.outputs.shard == 'true'
+    # A manual dispatch skips the nightly lookup but still needs its shards.
+    if: ${{ !cancelled() && needs.previews.result == 'success' && needs.previews.outputs.shard == 'true' }}
     runs-on: macos-15
     strategy:
       fail-fast: false
