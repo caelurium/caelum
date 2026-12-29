@@ -6,6 +6,14 @@ to run `make check` and build the desktop in one workspace. After it succeeds, r
 
 When creating or updating pull requests, follow `.github/PULL_REQUEST_TEMPLATE.md`.
 
+## Tool calls
+
+- Batch independent Rust test filters for one crate in one invocation, e.g.
+  `cargo test --locked -p caelum-desktop -- tests::composer:: tests::tabs::`.
+- When the harness sends completion events, run long checks and requested CI
+  watches in the background. Use the event instead of sleeping or polling,
+  and confirm the result before reporting success.
+
 ## UI taste and restraint
 
 - Subtract before adding: never add a second trigger, pill, or header for state
