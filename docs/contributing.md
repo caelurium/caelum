@@ -71,9 +71,12 @@ labeling have their own workflows.
 Documentation-only PRs run structure and Python checks. Desktop PRs capture
 common scenes and extra scenes for mapped areas in both themes and window sizes.
 The full catalogue runs nightly or via **Desktop previews** in Actions.
-Packaging runs for workflow, release tooling, manifest, CLI, asset, startup,
-persistence and updater changes. Dispatch **CI** on a branch for all packages
-and previews without publishing a release.
+Packaging runs for CI and release workflows, release tooling, manifest, CLI,
+asset, startup, persistence and updater changes. Linux packaging tooling alone
+runs both AppImages without queuing macOS jobs. Changes limited to local build
+configuration or the CodeQL, contribution and labeling workflows also stay off
+the macOS queue. Dispatch **CI** on a branch for all packages and previews
+without publishing a release.
 
 Platform details live in [`ci.yml`](../.github/workflows/ci.yml) and the reusable
 [`linux-desktop.yml`](../.github/workflows/linux-desktop.yml), which CI calls for

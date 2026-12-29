@@ -17,7 +17,8 @@ still restore the previous combined caches.
 The action still hashes the runner OS/architecture, Rust environment, manifests
 and dependencies. macOS ARM and Linux architecture caches remain separate. Cargo still
 validates restored artifacts; no build or check is bypassed on a cache hit.
-Workflow changes also trigger the PR packaging job.
+Changes to the shared CI and release workflows trigger PR packaging on both
+platforms. See [CI layout](../contributing.md#ci-layout) for platform scope.
 
 ## Measurement
 
