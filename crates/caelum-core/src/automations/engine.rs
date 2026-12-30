@@ -13,13 +13,14 @@ use super::{
     model::{now_ms, project_key, Definition, ExecutionTarget, Run, Trigger},
     schedule::CronSchedule,
     service::{ProjectViews, Shared},
-    store::{IncomingEvent, Store},
+    store::Store,
 };
 
 const EVENT_OVERLAP_MS: i64 = 5_000;
 
 mod backend;
-pub(crate) use backend::{Backend, Config, NativeBackend, Occurrence, WorkerOutcome};
+pub(crate) use super::model::Occurrence;
+pub(crate) use backend::{Backend, Config, NativeBackend, WorkerOutcome};
 
 mod command;
 pub(crate) use command::{Command, Inbound};
@@ -295,7 +296,7 @@ impl Engine {
         result: Result<Vec<Occurrence>, String>,
     ) {
         self.polling.remove(definition_id);
-        let Some(mut definition) = self.definitions.get(definition_id).cloned() else {
+        let Some(definition) = self.definitions.get_mut(definition_id) else {
             return;
         };
         if self.generations.get(definition_id).copied().unwrap_or(0) != generation
@@ -304,84 +305,34 @@ impl Engine {
             return;
         }
         let now = now_ms();
-        let occurrences = match result {
-            Ok(occurrences) => match bounded_replay(occurrences, self.config.replay_limit) {
-                Ok(occurrences) => occurrences,
+        let occurrences =
+            match result.and_then(|events| bounded_replay(events, self.config.replay_limit)) {
+                Ok(events) => events,
                 Err(error) => {
-                    self.record_poll_error(definition, error, now);
+                    let failures = self.poll_failures.entry(definition.id.clone()).or_insert(0);
+                    *failures = failures.saturating_add(1);
+                    let delay = poll_backoff_ms(*failures, self.config.event_interval_ms);
+                    self.next_poll
+                        .insert(definition.id.clone(), now.saturating_add(delay));
+                    if let Some(store) = self.store.as_mut() {
+                        let _ = store.set_last_error(definition_id, Some(&error));
+                    }
+                    definition.last_error = Some(error.clone());
+                    self.shared.fail(error);
                     return;
                 }
-            },
-            Err(error) => {
-                self.record_poll_error(definition, error, now);
-                return;
-            }
-        };
+            };
         self.next_poll
             .insert(definition.id.clone(), now + self.config.event_interval_ms);
         self.poll_failures.remove(&definition.id);
-        let incoming: Vec<_> = occurrences
-            .iter()
-            .map(|occurrence| IncomingEvent {
-                key: occurrence.key.clone(),
-                at_ms: occurrence.at_ms,
-                context: occurrence.context.clone(),
-                repository: occurrence.repository.clone(),
-                pull_request: occurrence.pull_request,
-                base_oid: occurrence.base_oid.clone(),
-            })
-            .collect();
-        let result = self.store.as_mut().expect("checked storage").ingest_events(
-            &definition,
-            &incoming,
-            started_ms,
-            now,
-            definition.paused,
-        );
-        match result {
-            Ok(_) => {
-                definition.cursor_ms = Some(
-                    definition
-                        .cursor_ms
-                        .unwrap_or(started_ms)
-                        .max(started_ms)
-                        .max(
-                            occurrences
-                                .iter()
-                                .map(|event| event.at_ms)
-                                .max()
-                                .unwrap_or(0),
-                        ),
-                );
-                definition.cursor_initialized = true;
-                definition.updated_ms = now;
-                definition.last_error = None;
-                self.definitions.insert(definition.id.clone(), definition);
-                self.shared.clear_error();
-            }
+        let store = self.store.as_mut().expect("checked storage");
+        match store.ingest_events(definition, &occurrences, started_ms, now) {
+            Ok(()) => self.shared.clear_error(),
             Err(error) => {
                 definition.last_error = Some(error.clone());
-                self.definitions.insert(definition.id.clone(), definition);
                 self.shared.fail(error);
             }
         }
-    }
-
-    fn record_poll_error(&mut self, mut definition: Definition, error: String, now: i64) {
-        let failures = {
-            let failures = self.poll_failures.entry(definition.id.clone()).or_insert(0);
-            *failures = failures.saturating_add(1);
-            *failures
-        };
-        let delay = poll_backoff_ms(failures, self.config.event_interval_ms);
-        self.next_poll
-            .insert(definition.id.clone(), now.saturating_add(delay));
-        if let Some(store) = self.store.as_mut() {
-            let _ = store.set_last_error(definition.id.as_str(), Some(&error));
-        }
-        definition.last_error = Some(error.clone());
-        self.definitions.insert(definition.id.clone(), definition);
-        self.shared.fail(error);
     }
 
     fn tick(&mut self) {
@@ -432,25 +383,19 @@ impl Engine {
                 continue;
             };
             let result = self.store.as_mut().expect("checked storage").fire_cron(
-                &definition,
+                &mut definition,
                 due_ms,
-                Some(next_due_ms),
+                next_due_ms,
                 now,
             );
             match result {
-                Ok(_) => {
-                    definition.next_due_ms = Some(next_due_ms);
-                    definition.updated_ms = now;
-                    definition.last_error = None;
-                    self.definitions.insert(definition.id.clone(), definition);
-                    self.shared.clear_error();
-                }
+                Ok(()) => self.shared.clear_error(),
                 Err(error) => {
                     definition.next_due_ms = Some(now + 60_000);
-                    self.definitions.insert(definition.id.clone(), definition);
                     self.shared.fail(error);
                 }
             }
+            self.definitions.insert(definition.id.clone(), definition);
         }
     }
 

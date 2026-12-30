@@ -1,11 +1,10 @@
 use std::path::PathBuf;
 
 use rusqlite::{params, Connection, OptionalExtension, Transaction};
-use uuid::Uuid;
 
 use super::super::model::{
-    prompt_with_context, AutomationProvider, Definition, ExecutionTarget, Policy, Run,
-    MAX_EVENT_LEDGER, MAX_RUNS_PER_DEFINITION, MAX_TERMINAL_RUNS, STATUS_QUEUED,
+    prompt_with_context, AutomationProvider, Definition, ExecutionTarget, Occurrence, Policy, Run,
+    Trigger, MAX_EVENT_LEDGER, MAX_RUNS_PER_DEFINITION, MAX_TERMINAL_RUNS, STATUS_QUEUED,
 };
 
 pub(super) const SCHEMA_VERSION: i64 = 5;
@@ -176,49 +175,48 @@ pub(super) fn migrate(connection: &Connection) -> Result<(), String> {
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(super) fn insert_run(
     transaction: &Transaction<'_>,
     definition: &Definition,
-    trigger: String,
-    event_key: Option<&str>,
-    base_oid: Option<&str>,
-    repository: Option<&str>,
-    pull_request: Option<u64>,
-    context: &str,
-    manual: bool,
+    id: String,
+    event: Option<&Occurrence>,
     now: i64,
 ) -> Result<Run, String> {
+    let spec = &definition.spec;
     let run = Run {
         read: false,
         archived: false,
-        id: format!("run-{}", Uuid::new_v4()),
+        id,
         definition_id: definition.id.clone(),
         project: definition.project.clone(),
-        name: definition.spec.name.clone(),
+        name: spec.name.clone(),
         prompt: prompt_with_context(
-            &definition.spec.prompt,
-            context,
-            &definition.spec.name,
-            &definition.spec.trigger,
+            &spec.prompt,
+            event.map_or("", |event| &event.context),
+            &spec.name,
+            &spec.trigger,
             &definition.project,
         ),
-        policy: definition.spec.policy,
-        provider: definition.spec.provider,
-        target: definition.spec.target,
-        model: definition.spec.model.clone(),
-        effort: definition.spec.effort.clone(),
-        repository: repository.map(str::to_owned),
-        pull_request,
-        trigger,
-        event_key: event_key.map(str::to_owned),
-        base_oid: base_oid.map(str::to_owned),
+        policy: spec.policy,
+        provider: spec.provider,
+        target: spec.target,
+        model: spec.model.clone(),
+        effort: spec.effort.clone(),
+        repository: event.and_then(|event| event.repository.clone()),
+        pull_request: event.and_then(|event| event.pull_request),
+        trigger: if event.is_some() {
+            spec.trigger.label()
+        } else {
+            Trigger::Manual.label()
+        },
+        event_key: event.map(|event| event.key.clone()),
+        base_oid: event.and_then(|event| event.base_oid.clone()),
         status: STATUS_QUEUED.into(),
         detail: "Waiting for an available run slot.".into(),
         checkout: None,
         session_id: None,
         terminal: false,
-        manual,
+        manual: event.is_none(),
         created_ms: now,
         started_ms: None,
         finished_ms: None,
@@ -249,7 +247,7 @@ pub(super) fn insert_run(
                 run.base_oid,
                 run.status,
                 run.detail,
-                manual,
+                run.manual,
                 now
             ],
         )

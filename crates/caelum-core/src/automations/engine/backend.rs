@@ -1,8 +1,8 @@
 use std::path::Path;
 
-pub(crate) use super::super::{executor::Outcome as WorkerOutcome, source::Occurrence};
+pub(crate) use super::super::executor::Outcome as WorkerOutcome;
 use super::super::{
-    model::{AutomationProvider, ExecutionTarget, Policy, Trigger},
+    model::{AutomationProvider, ExecutionTarget, Occurrence, Policy, Trigger},
     providers, source, vm,
 };
 

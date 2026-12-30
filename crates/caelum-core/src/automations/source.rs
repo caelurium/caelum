@@ -8,7 +8,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use super::Trigger;
+use super::{model::Occurrence, Trigger};
 
 mod check_failures;
 mod gh;
@@ -22,17 +22,6 @@ use gh::Client;
 const PAGE_SIZE: usize = 100;
 const MAX_PAGES: usize = 10;
 const MAX_OCCURRENCES: usize = 1_000;
-
-/// A single trigger event, stable across polls, ready for deduplication.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct Occurrence {
-    pub key: String,
-    pub at_ms: i64,
-    pub context: String,
-    pub repository: Option<String>,
-    pub pull_request: Option<u64>,
-    pub base_oid: Option<String>,
-}
 
 /// Polls events newer than `since_ms` for the project's GitHub repository.
 ///

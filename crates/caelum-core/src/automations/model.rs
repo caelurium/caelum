@@ -177,6 +177,17 @@ impl Definition {
     }
 }
 
+/// A trigger event with a stable key for deduplication across polls and restarts.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Occurrence {
+    pub key: String,
+    pub at_ms: i64,
+    pub context: String,
+    pub repository: Option<String>,
+    pub pull_request: Option<u64>,
+    pub base_oid: Option<String>,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Run {
     pub read: bool,
