@@ -73,7 +73,7 @@ impl ProviderRuntime {
             .attach_session(&key.scope.project, &key.id)
             .map_err(|e| e.to_string())?;
         Ok(Reply::Attached {
-            summary: summary(key, session),
+            summary: Summary::opencode(&key.scope, session),
             history: Box::new(history),
             interactive,
         })
@@ -84,7 +84,10 @@ impl ProviderRuntime {
             .opencode
             .resume_with_history(&key.scope.project, &key.id)
         {
-            Ok((info, page)) => Ok(Reply::Resumed(summary(key, info.session), Box::new(page))),
+            Ok((info, page)) => Ok(Reply::Resumed(
+                Summary::opencode(&key.scope, info.session),
+                Box::new(page),
+            )),
             Err(OpenCodeError::SessionNotInProject) => {
                 let (project, archived) = self
                     .opencode
@@ -117,21 +120,5 @@ impl ProviderRuntime {
             }
             Err(error) => Err(error.to_string()),
         }
-    }
-}
-
-pub(super) fn summary(key: &SessionKey, session: caelum_protocol::OpenCodeSession) -> Summary {
-    Summary {
-        key: key.clone(),
-        title: session.title.unwrap_or_default(),
-        updated_at: session.updated_at,
-        working: session.is_working,
-        parent_id: session.parent_id,
-        options: Options {
-            model: session.model,
-            effort: session.effort,
-            agent: session.agent,
-            ..Default::default()
-        },
     }
 }
