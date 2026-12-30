@@ -14,15 +14,16 @@ use rusqlite::{params, Connection, OptionalExtension};
 use uuid::Uuid;
 
 use super::model::{
-    bounded, validate_spec, AutomationSpec, Definition, Run, Trigger, MAX_AUTOMATIONS_PER_PROJECT,
+    bounded, validate_spec, AutomationSpec, Definition, Run, MAX_AUTOMATIONS_PER_PROJECT,
     MAX_DETAIL_BYTES, STATUS_FAILED, STATUS_QUEUED, STATUS_RUNNING, STATUS_SUCCEEDED,
 };
 
 mod checkouts;
+mod events;
 mod records;
 use records::{
-    definition_from_row, insert_run, migrate, prune_events, prune_runs, run_by_id, run_from_row,
-    DEFINITION_COLUMNS, RUN_COLUMNS,
+    definition_from_row, migrate, prune_runs, run_by_id, run_from_row, DEFINITION_COLUMNS,
+    RUN_COLUMNS,
 };
 
 pub(crate) struct Store {
@@ -34,16 +35,6 @@ impl Drop for Store {
     fn drop(&mut self) {
         let _ = self.lock.unlock();
     }
-}
-
-#[derive(Clone, Debug)]
-pub(crate) struct IncomingEvent {
-    pub key: String,
-    pub at_ms: i64,
-    pub context: String,
-    pub repository: Option<String>,
-    pub pull_request: Option<u64>,
-    pub base_oid: Option<String>,
 }
 
 impl Store {
@@ -405,167 +396,6 @@ impl Store {
             .map_err(|error| error.to_string())
     }
 
-    pub fn enqueue_manual(&mut self, definition: &Definition, now: i64) -> Result<Run, String> {
-        let transaction = self
-            .connection
-            .transaction()
-            .map_err(|error| error.to_string())?;
-        let run = insert_run(
-            &transaction,
-            definition,
-            Trigger::Manual.label(),
-            None,
-            None,
-            None,
-            None,
-            "",
-            true,
-            now,
-        )?;
-        prune_runs(&transaction, &definition.id)?;
-        transaction.commit().map_err(|error| error.to_string())?;
-        Ok(run)
-    }
-
-    pub fn fire_cron(
-        &mut self,
-        definition: &Definition,
-        due_ms: i64,
-        next_due_ms: Option<i64>,
-        now: i64,
-    ) -> Result<Option<Run>, String> {
-        let transaction = self
-            .connection
-            .transaction()
-            .map_err(|error| error.to_string())?;
-        let event_key = format!("cron:{due_ms}");
-        let inserted = transaction
-            .execute(
-                "INSERT OR IGNORE INTO automation_events
-                 (definition_id, project, key, at_ms, context, repository, pull_request, base_oid,
-                  state, run_id, created_ms)
-                 VALUES (?1, ?2, ?3, ?4, '', NULL, NULL, NULL, 'consumed', NULL, ?5)",
-                params![definition.id, definition.project, event_key, due_ms, now],
-            )
-            .map_err(|error| error.to_string())?
-            > 0;
-        let run = if inserted && !definition.paused {
-            Some(insert_run(
-                &transaction,
-                definition,
-                Trigger::Cron(cron_expression(&definition.spec.trigger)).label(),
-                Some(&event_key),
-                None,
-                None,
-                None,
-                "",
-                false,
-                now,
-            )?)
-        } else {
-            None
-        };
-        if let Some(run) = &run {
-            transaction
-                .execute(
-                    "UPDATE automation_events SET run_id = ?2
-                     WHERE definition_id = ?1 AND key = ?3",
-                    params![definition.id, run.id, event_key],
-                )
-                .map_err(|error| error.to_string())?;
-        }
-        transaction
-            .execute(
-                "UPDATE automation_definitions
-                 SET next_due_ms = ?2, updated_ms = ?3, last_error = NULL WHERE id = ?1",
-                params![definition.id, next_due_ms, now],
-            )
-            .map_err(|error| error.to_string())?;
-        prune_events(&transaction, &definition.id)?;
-        prune_runs(&transaction, &definition.id)?;
-        transaction.commit().map_err(|error| error.to_string())?;
-        Ok(run)
-    }
-
-    /// Persist every new occurrence and its cursor in one transaction. Runs are
-    /// queued even when execution slots are full, so a restart cannot lose them.
-    pub fn ingest_events(
-        &mut self,
-        definition: &Definition,
-        events: &[IncomingEvent],
-        poll_started_ms: i64,
-        now: i64,
-        paused: bool,
-    ) -> Result<Vec<Run>, String> {
-        let transaction = self
-            .connection
-            .transaction()
-            .map_err(|error| error.to_string())?;
-        let mut cursor = definition
-            .cursor_ms
-            .unwrap_or(poll_started_ms)
-            .max(poll_started_ms);
-        let mut runs = Vec::new();
-        for event in events {
-            cursor = cursor.max(event.at_ms);
-            let inserted = transaction
-                .execute(
-                    "INSERT OR IGNORE INTO automation_events
-                     (definition_id, project, key, at_ms, context, repository, pull_request,
-                      base_oid, state, run_id, created_ms)
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 'consumed', NULL, ?9)",
-                    params![
-                        definition.id,
-                        definition.project,
-                        event.key,
-                        event.at_ms,
-                        bounded(&event.context, super::model::MAX_CONTEXT_BYTES),
-                        event.repository,
-                        event.pull_request.map(|number| number as i64),
-                        event.base_oid,
-                        now
-                    ],
-                )
-                .map_err(|error| error.to_string())?
-                > 0;
-            if !inserted || paused {
-                continue;
-            }
-            let run = insert_run(
-                &transaction,
-                definition,
-                definition.spec.trigger.label(),
-                Some(&event.key),
-                event.base_oid.as_deref(),
-                event.repository.as_deref(),
-                event.pull_request,
-                &event.context,
-                false,
-                now,
-            )?;
-            transaction
-                .execute(
-                    "UPDATE automation_events SET run_id = ?2
-                     WHERE definition_id = ?1 AND key = ?3",
-                    params![definition.id, run.id, event.key],
-                )
-                .map_err(|error| error.to_string())?;
-            runs.push(run);
-        }
-        transaction
-            .execute(
-                "UPDATE automation_definitions
-                 SET cursor_ms = ?2, cursor_initialized = 1, updated_ms = ?3, last_error = NULL
-                 WHERE id = ?1",
-                params![definition.id, cursor, now],
-            )
-            .map_err(|error| error.to_string())?;
-        prune_events(&transaction, &definition.id)?;
-        prune_runs(&transaction, &definition.id)?;
-        transaction.commit().map_err(|error| error.to_string())?;
-        Ok(runs)
-    }
-
     pub fn recover_running(&mut self, now: i64) -> Result<usize, String> {
         self.fail_running(now, None, "Caelum stopped before this run finished.")
     }
@@ -753,13 +583,6 @@ impl Store {
             .map_err(|error| error.to_string())?;
         rows.collect::<Result<Vec<_>, _>>()
             .map_err(|error| error.to_string())
-    }
-}
-
-fn cron_expression(trigger: &Trigger) -> String {
-    match trigger {
-        Trigger::Cron(value) => value.clone(),
-        _ => String::new(),
     }
 }
 
