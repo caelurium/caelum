@@ -67,6 +67,7 @@ type EventSubscribers = Arc<Mutex<Vec<Sender<OpenCodeEvent>>>>;
 #[derive(Clone)]
 pub struct OpenCodeProvider {
     inner: Arc<ProviderInner>,
+    pub(crate) mcp: crate::desktop::Mcp,
 }
 
 struct ProviderInner {
@@ -90,6 +91,7 @@ struct OpenCodeServer {
     password: Option<String>,
     alive: Arc<AtomicBool>,
     orchestrator_checked: AtomicBool,
+    mcp_registered: Mutex<bool>,
     prices: Mutex<Option<Arc<crate::telemetry::Prices>>>,
     session_ids: Mutex<HashSet<String>>,
     pending_permission_ids: Mutex<HashSet<String>>,
@@ -116,6 +118,7 @@ impl OpenCodeProvider {
 
     pub fn new(approvals: ApprovalBroker, questions: QuestionBroker) -> Self {
         Self {
+            mcp: Default::default(),
             inner: Arc::new(ProviderInner {
                 remote: None,
                 service_file: if cfg!(test) { None } else { service_file() },
@@ -370,6 +373,7 @@ impl OpenCodeProvider {
         let server = self.server(&project)?;
         let session = self.session_metadata(&server, &project, session_id)?;
         select_model(&server, &project, &session, model, effort)?;
+        self.ensure_mcp(&server, &project);
         server.request_json(
             Method::POST,
             &format!("/api/session/{session_id}/command"),

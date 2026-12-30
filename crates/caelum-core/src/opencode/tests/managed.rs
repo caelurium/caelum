@@ -2,6 +2,73 @@ use super::*;
 
 #[cfg(unix)]
 #[test]
+fn mcp_registration_is_location_scoped_and_respects_existing_and_unavailable_servers() {
+    let directory = TestDirectory::new();
+    let root = directory.0.canonicalize().unwrap();
+    let service = ServiceHome::managed(&root);
+    let mut provider = service.provider();
+    provider.mcp = crate::desktop::Mcp::fixture(&root);
+    let log = root.join("mcp-add.jsonl");
+    let list = |directory: &Path, data: Value| {
+        fs::write(
+            root.join("mcp-list.json"),
+            json!({"location": {"directory": directory}, "data": data}).to_string(),
+        )
+        .unwrap();
+    };
+
+    provider.start_session(&root).unwrap(); // Missing list endpoint.
+    list(root.parent().unwrap(), json!([]));
+    provider.start_session(&root).unwrap();
+    list(&root, json!([{"status": "unknown"}]));
+    provider.start_session(&root).unwrap();
+    list(
+        &root,
+        json!([{"name": "caelum", "status": {"status": "disabled"}}]),
+    );
+    provider.start_session(&root).unwrap();
+    assert!(!log.exists());
+
+    let events = provider.subscribe();
+    fs::write(root.join("unload-location"), "").unwrap();
+    while events
+        .recv_timeout(Duration::from_secs(3))
+        .unwrap()
+        .event_type
+        != "location.shutdown"
+    {}
+    list(
+        &root,
+        json!([{"name": "other", "status": {"status": "connected"}}]),
+    );
+    provider.list_sessions(&root).unwrap();
+    assert!(!log.exists());
+    provider.start_session(&root).unwrap();
+    let expected = json!({"config": {
+        "type": "local", "command": [root.join("caelum"), "mcp"],
+        "environment": {"CAELUM_STATE": root.join("test workspace.json")},
+        "protocol": "legacy"
+    }});
+    assert_eq!(
+        serde_json::from_slice::<Value>(&fs::read(&log).unwrap()).unwrap(),
+        expected
+    );
+
+    provider.send_prompt(&root, "ses_fake", "continue").unwrap();
+    assert_eq!(fs::read_to_string(&log).unwrap().lines().count(), 1);
+
+    // A service can support listing without supporting runtime additions.
+    provider.release_checkout(&root);
+    fs::write(root.join("reject-mcp"), "").unwrap();
+    provider.send_prompt(&root, "ses_fake", "continue").unwrap();
+    assert_eq!(fs::read_to_string(&log).unwrap().lines().count(), 2);
+    fs::remove_file(root.join("caelum")).unwrap();
+    provider.start_session(&root).unwrap();
+    assert_eq!(fs::read_to_string(&log).unwrap().lines().count(), 2);
+}
+
+#[cfg(unix)]
+#[test]
 fn archive_and_restore_after_restart_without_the_original_directory() {
     if Command::new("python3").arg("--version").output().is_err() {
         return;

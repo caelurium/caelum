@@ -164,6 +164,20 @@ struct AgentProviders {
 }
 
 impl AgentProviders {
+    fn for_session() -> Self {
+        let mut providers = Self::new();
+        let store = caelum_core::application::Store::default_path();
+        if mcp::available(&store) {
+            caelum_core::desktop::enable_mcp(
+                &store,
+                &mut providers.codex,
+                &mut providers.opencode,
+                &mut providers.antigravity,
+            );
+        }
+        providers
+    }
+
     fn new() -> Self {
         let processes = Arc::new(ProcessRegistry::default());
         let approvals = ApprovalBroker::default();
@@ -374,7 +388,7 @@ fn chat(
     project: Project,
     resume_id: Option<&str>,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    let providers = AgentProviders::new();
+    let providers = AgentProviders::for_session();
     let events = providers.subscribe(provider);
     let approval_updates = providers.approvals.subscribe();
     let session = match resume_id {
@@ -422,7 +436,7 @@ fn run_task(
     prompt: &str,
     resume_id: Option<&str>,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    let providers = AgentProviders::new();
+    let providers = AgentProviders::for_session();
     let events = providers.subscribe(provider);
     let approval_updates = providers.approvals.subscribe();
     let session = match resume_id {

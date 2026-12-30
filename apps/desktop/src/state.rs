@@ -119,6 +119,7 @@ pub struct Workspace {
     pub selected: usize,
     pub(crate) clock: f64,
     pub(crate) copy_feedback: crate::copy_feedback::Feedback,
+    pub(crate) math: rune_kit::math::Client,
     pub sidebar: PaneState,
     /// Temporarily floats over the conversation when the docked panes don't fit.
     pub(crate) compact_sidebar: PaneState,
@@ -153,6 +154,7 @@ impl Workspace {
             selected: 0,
             clock: 0.0,
             copy_feedback: Default::default(),
+            math: Default::default(),
             sidebar,
             compact_sidebar: sidebar.collapsed(),
             inspector: PaneState::new(460.0).range(280.0, 560.0).collapsed(),
@@ -349,6 +351,7 @@ pub(crate) mod wake {
 
 pub fn poll(s: &mut Workspace, now: f64, tx: &mut Tx) -> bool {
     s.clock = now;
+    let math_changed = s.math.changed();
     let feedback_expired = s.copy_feedback.expire(now);
     // Overview and review borrow the inspector and terminal space. The sidebar
     // stays shared so its width and visibility follow the user's last action.
@@ -422,6 +425,7 @@ pub fn poll(s: &mut Workspace, now: f64, tx: &mut Tx) -> bool {
         }
         return feedback_expired
             || crate::context::sync(live, tx)
+            || math_changed
             || changed
             || docks_changed
             || perf_changed;
@@ -460,5 +464,5 @@ pub fn poll(s: &mut Workspace, now: f64, tx: &mut Tx) -> bool {
     if changed {
         tx.animated();
     }
-    changed
+    changed || math_changed
 }

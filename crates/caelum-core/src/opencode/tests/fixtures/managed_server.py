@@ -63,6 +63,11 @@ class Handler(BaseHTTPRequestHandler):
                     while not TITLE_EVENTS.empty():
                         event = TITLE_EVENTS.get_nowait()
                         self.wfile.write(("data: " + json.dumps(event) + "\n\n").encode())
+                    marker = os.path.join(PROJECT, "unload-location")
+                    if os.path.exists(marker):
+                        os.unlink(marker)
+                        event = {"type": "location.shutdown", "location": {"directory": PROJECT}, "data": {}}
+                        self.wfile.write(("data: " + json.dumps(event) + "\n\n").encode())
                     marker = os.path.join(PROJECT, "external-form-resolution")
                     if os.path.exists(marker):
                         os.unlink(marker)
@@ -86,6 +91,14 @@ class Handler(BaseHTTPRequestHandler):
         elif path == "/api/form":
             assert parse_qs(urlsplit(self.path).query) == {"location[directory]": [PROJECT]}
             self.send_json({"data": list(FORMS.values()) + [{"id": "frm_global", "sessionID": "global", "fields": []}]})
+        elif path == "/api/mcp":
+            assert parse_qs(urlsplit(self.path).query) == {"location[directory]": [PROJECT]}
+            listing = os.path.join(PROJECT, "mcp-list.json")
+            if not os.path.exists(listing):
+                self.send_error(404)
+                return
+            with open(listing) as file:
+                self.send_json(json.load(file))
         elif path == "/api/session":
             archived = SESSION.get("time", {}).get("archived") is not None
             requested_archived = parse_qs(urlsplit(self.path).query).get("archived", ["false"]) == ["true"]
@@ -190,6 +203,17 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_PUT(self):
         if not self.authorized():
+            return
+        if urlsplit(self.path).path == "/api/experimental/mcp/caelum":
+            assert parse_qs(urlsplit(self.path).query) == {"location[directory]": [PROJECT]}
+            body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            with open(os.path.join(PROJECT, "mcp-add.jsonl"), "a") as log:
+                log.write(json.dumps(body) + "\n")
+            if os.path.exists(os.path.join(PROJECT, "reject-mcp")):
+                self.send_error(404)
+                return
+            self.send_response(204)
+            self.end_headers()
             return
         assert self.path == "/api/experimental/session/ses_fake/instructions/entries/caelum.projects"
         body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))

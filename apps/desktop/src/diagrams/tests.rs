@@ -112,6 +112,32 @@ fn adapting_preserves_nested_markdown_source_offsets_and_non_diagram_fences() {
 }
 
 #[test]
+fn display_equations_share_runes_frame_indices_with_diagrams() {
+    let source = r"Inline $x$ and `$y$`.
+
+$$x^2$$
+
+> \[y^2\]
+
+```mermaid
+graph TD
+A --> B
+```
+
+```math
+z^2
+```
+
+```
+sequenceDiagram
+A->>B: Hi
+```";
+    let parsed = plan(source).unwrap();
+    assert!(parsed.contains(2));
+    assert!(parsed.contains(4));
+}
+
+#[test]
 fn mixed_tagged_and_bare_frames_only_rewrite_explicit_info_words() {
     let source = "```mermaid\nflowchart LR\nA --> B\n```\n\n\
                   ```\nsequenceDiagram\nA->>B: Hi\n```\n\n\

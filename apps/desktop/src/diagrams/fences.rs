@@ -184,12 +184,15 @@ struct Open {
 pub(super) fn plan(markdown: &str) -> Option<Plan> {
     let mut frames = Vec::new();
     let mut index = 0;
+    let mut previous_end = 0;
     let mut open: Option<Open> = None;
     let options =
         Options::ENABLE_TABLES | Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TASKLISTS;
     for (event, range) in Parser::new_ext(markdown, options).into_offset_iter() {
         match event {
             Event::Start(Tag::CodeBlock(kind)) => {
+                index += crate::ui::markdown::display_frames(&markdown[previous_end..range.start]);
+                previous_end = range.end;
                 let CodeBlockKind::Fenced(fenced) = kind else {
                     index += 1;
                     continue;

@@ -1,20 +1,14 @@
 use super::Live;
 use crate::Workspace;
-use caelum_core::application::{Runtime, Store};
+use caelum_core::application::{ProviderRuntime, Runtime, Store};
 use rune::Waker;
 
 pub fn setup(s: &mut Workspace, wake: Waker) {
+    s.math.set_waker(wake.clone());
     if let Some(live) = &mut s.live {
         live.diagrams = crate::diagrams::State::new(wake.clone());
         if !live.evaluation && !live.fixture {
-            let path = Store::default_path();
-            live.start(Store(path.clone()), wake.clone());
-            if live.store_lock.is_some() {
-                match caelum_api::Server::start(path.with_extension("api.json"), move || wake()) {
-                    Ok(server) => live.api = Some(server),
-                    Err(error) => eprintln!("Caelum API: {error}"),
-                }
-            }
+            live.start(Store(Store::default_path()), wake);
         }
     }
 }
@@ -38,6 +32,11 @@ impl Live {
                 return;
             }
         }
+        let notify = wake.clone();
+        match caelum_api::Server::start(store.0.with_extension("api.json"), move || notify()) {
+            Ok(server) => self.api = Some(server),
+            Err(error) => eprintln!("Caelum API: {error}"),
+        }
         self.start_locked(store, wake);
     }
 
@@ -45,7 +44,16 @@ impl Live {
         self.wake = Some(wake.clone());
         self.feed.start_project_icons(wake.clone());
         self.media = crate::media::State::new(wake.clone());
-        self.runtime = Some(Runtime::new(move || wake()));
+        let mut providers = ProviderRuntime::default();
+        if self.api.is_some() {
+            caelum_core::desktop::enable_mcp(
+                &store.0,
+                &mut providers.codex,
+                &mut providers.opencode,
+                &mut providers.antigravity,
+            );
+        }
+        self.runtime = Some(Runtime::with_providers(providers, move || wake()));
         crate::composer::voice::refresh(self);
         self.app.enable_store(store.0);
     }
