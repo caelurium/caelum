@@ -463,3 +463,89 @@ fn run_history_is_bounded_per_definition() {
         MAX_RUNS_PER_DEFINITION
     );
 }
+
+fn checkout_store(label: &str, ids: &[&str], block: Option<&str>) -> (TempDirectory, Store) {
+    let directory = TempDirectory::new(label);
+    let mut store = Store::open(directory.database()).expect("open store");
+    let definition = store
+        .save_definition("project", None, spec("manual", Trigger::Manual), None, 0)
+        .expect("save");
+    let connection = rusqlite::Connection::open(directory.database()).expect("open fixture db");
+    for (index, id) in ids.iter().enumerate() {
+        let checkout = format!("/fixture/checkout-{index}");
+        connection
+            .execute(
+                "INSERT INTO automation_runs (id, definition_id, project, name, prompt, policy,
+                 provider, target, trigger, status, detail, checkout, terminal, manual, created_ms)
+                 VALUES (?1, ?2, 'project', 'Run', '', 'read_only', 'codex', 'local_worktree',
+                 'Manual', 'succeeded', 'ok', ?3, 1, 1, ?4)",
+                rusqlite::params![id, definition.id, checkout, index as i64],
+            )
+            .expect("insert run fixture");
+    }
+    connection
+        .execute(
+            "INSERT INTO automation_checkouts (run_id, definition_id, project, name, root)
+             SELECT id, definition_id, project, name, checkout FROM automation_runs",
+            [],
+        )
+        .expect("insert checkout fixture");
+    if let Some(id) = block {
+        connection
+            .execute_batch(&format!(
+                "CREATE TRIGGER block_checkout_delete BEFORE DELETE ON automation_checkouts
+                 WHEN OLD.run_id = '{id}' BEGIN SELECT RAISE(ABORT, 'blocked'); END;"
+            ))
+            .expect("install delete blocker");
+    }
+    (directory, store)
+}
+
+#[test]
+fn forgetting_checkouts_batches_exact_ids_and_keeps_history() {
+    let special = "run '\"\\\n%_é') --";
+    let ids = ["run-1", "run-2", special, "run-4"];
+    let (_directory, mut store) = checkout_store("store-forget-checkouts", &ids, None);
+    store.forget_checkouts(&[]).expect("empty forget");
+    let removed = ["run-1", special, "outside", "run-1"].map(str::to_owned);
+    store.forget_checkouts(&removed).expect("forget checkouts");
+    let runs = store.runs("project").unwrap();
+    let checkout = |id: &str| {
+        runs.iter()
+            .find(|r| r.id == id)
+            .unwrap()
+            .checkout
+            .as_deref()
+    };
+    assert_eq!(runs.len(), 4);
+    assert!(runs.iter().all(|run| run.status == "succeeded"));
+    assert_eq!(checkout("run-1"), None);
+    assert_eq!(checkout(special), None);
+    assert_eq!(checkout("run-2"), Some(Path::new("/fixture/checkout-1")));
+    assert_eq!(checkout("run-4"), Some(Path::new("/fixture/checkout-3")));
+    let mut retained: Vec<_> = store
+        .retained()
+        .unwrap()
+        .into_iter()
+        .map(|r| r.id)
+        .collect();
+    retained.sort();
+    assert_eq!(retained, ["run-2", "run-4"]);
+}
+
+#[test]
+fn forgetting_checkouts_rolls_back_when_cleanup_fails() {
+    let (_directory, mut store) = checkout_store(
+        "store-forget-rollback",
+        &["run-1", "run-2", "run-3"],
+        Some("run-2"),
+    );
+    let error = store
+        .forget_checkouts(&["run-1".into(), "run-2".into()])
+        .expect_err("delete should fail");
+    assert!(error.contains("blocked"), "{error}");
+    let runs = store.runs("project").unwrap();
+    assert_eq!(runs.len(), 3);
+    assert!(runs.iter().all(|run| run.checkout.is_some()));
+    assert_eq!(store.retained().unwrap().len(), 3);
+}
