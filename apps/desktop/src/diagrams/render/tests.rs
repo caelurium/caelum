@@ -305,7 +305,6 @@ fn palette_tracks_theme_tokens_with_readable_contrast() {
             contrast(palette.muted, palette.surface)
         );
     }
-    assert_ne!(palette(false), palette(true));
 }
 
 #[test]

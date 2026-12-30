@@ -28,7 +28,6 @@ pub fn workspace(scenario: Scenario) -> Workspace {
         Scenario::Small => {
             let mut state = Workspace::live(None);
             let live = state.live.as_mut().unwrap();
-            live.fixture = true;
             live.app.projects.push(caelum_protocol::ProjectInfo {
                 name: "Latency workload".into(),
                 path: "/evaluation".into(),

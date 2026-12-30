@@ -1,6 +1,6 @@
 use super::*;
 use crate::remote::native::Access;
-use std::{fs, os::unix::fs::PermissionsExt, path::Path};
+use std::{fs, path::Path};
 
 fn access(temp: &Path, root: &Path) -> Access {
     Access::new(
@@ -68,8 +68,7 @@ async fn a_remote_shell_is_anchored_to_the_exact_checkout_and_never_evaluates_it
     fs::create_dir(&checkout).unwrap();
     let checkout = fs::canonicalize(&checkout).unwrap();
     let shell = temp.path().join("shell");
-    fs::write(&shell, "#!/bin/sh\nprintf '%s\\n' \"$PWD\"\n").unwrap();
-    fs::set_permissions(&shell, fs::Permissions::from_mode(0o700)).unwrap();
+    crate::test_support::write_executable(&shell, "#!/bin/sh\nprintf '%s\\n' \"$PWD\"\n");
     let access = access(temp.path(), &checkout);
     let launch = access.terminal_launch().unwrap();
     let remote = launch.args().last().unwrap();

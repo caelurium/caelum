@@ -21,6 +21,7 @@ pub(crate) fn seed(l: &mut Live) {
     l.automations.project = Some(PROJECT.into());
     l.automations.revision = 1;
     l.automations.error = None;
+    l.automations.service_error = None;
     l.automations.form_error = None;
     let now = presentation::now() as i64;
     l.automations.definitions = vec![
@@ -197,8 +198,11 @@ pub(crate) fn scene(state: &mut Workspace, name: &str) -> bool {
             ] {
                 let mut entry = caelum_core::automations::RetainedCheckout::default();
                 entry.id = id.into();
-                entry.name = "Nightly dependency audit".into();
-                entry.definition = "nightly-audit".into();
+                (entry.name, entry.definition) = if skip.is_some() {
+                    ("Legacy audit".into(), "legacy-audit".into())
+                } else {
+                    ("Nightly dependency audit".into(), "nightly-audit".into())
+                };
                 entry.project = PROJECT.into();
                 entry.root = format!("/tmp/caelum-automations/{id}/checkout").into();
                 entry.bytes = Some(size << 20);

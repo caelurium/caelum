@@ -22,14 +22,16 @@ impl Store {
         let (send, receive) = mpsc::channel();
         if let Some(actor) = self.jobs.get() {
             actor.try_post(move |db| {
-                let spend = db
-                    .as_ref()
-                    .ok()
-                    .and_then(|db| read(db, &key).ok())
-                    .unwrap_or_default();
-                if send.send(spend).is_ok() {
-                    wake();
+                // Only a successful query can establish that a session is empty.
+                // Disconnect before waking the UI so it can retry a failed read.
+                if let Some(spend) = db.as_ref().ok().and_then(|db| read(db, &key).ok()) {
+                    if send.send(spend).is_err() {
+                        return;
+                    }
+                } else {
+                    drop(send);
                 }
+                wake();
             });
         }
         receive

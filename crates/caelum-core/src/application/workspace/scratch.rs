@@ -6,7 +6,7 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
-use super::{Session, Workspace};
+use super::Workspace;
 use crate::application::{Provider, Scope, Store};
 
 static SCRATCH_SEQ: AtomicU64 = AtomicU64::new(1);
@@ -59,15 +59,8 @@ impl Workspace {
             project: new_session_dir(),
             provider,
         };
-        let mut session = Session::new(scope.clone());
-        session.unbound = true;
-        session.record_activity(crate::application::presentation::now());
-        session.options = self.provider_options(&scope).cloned().unwrap_or_default();
-        if let Some(choices) = self.choices.get(&scope) {
-            session.options.apply_model_defaults(choices);
-        }
-        let index = self.sessions.len();
-        self.sessions.push(session);
+        let index = self.append_session(scope.clone());
+        self.sessions[index].unbound = true;
         self.refresh_choices_for(scope);
         index
     }
@@ -81,7 +74,10 @@ impl Workspace {
     /// Draft-only sessions rebind in place; active threads retain their visible transcript and
     /// hand off conversation context into a new provider session scoped to `project`.
     pub fn attach_to_project(&mut self, index: usize, project: String) -> bool {
-        if !self.can_attach_to_project(index) || project.trim().is_empty() {
+        if !self.can_attach_to_project(index)
+            || project.trim().is_empty()
+            || self.worktree_prune_blocker(&project).is_some()
+        {
             return false;
         }
         let provider = self.sessions[index].scope.provider;

@@ -106,6 +106,7 @@ impl Binding {
             | Command::Archive(k, _)
             | Command::DeleteSession(k)
             | Command::Details(k)
+            | Command::BranchDetails(k)
             | Command::Fork(k, _)
             | Command::EditBranch(k, ..)
             | Command::Resume(k)

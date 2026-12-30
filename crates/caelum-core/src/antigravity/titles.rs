@@ -8,7 +8,7 @@ use caelum_protocol::{AntigravityEvent, ProviderChoices};
 use serde_json::{json, Value};
 
 use super::{lock, protocol, transport, AntigravityError, AntigravityProvider, SessionOptionState};
-use crate::projects::Project;
+use crate::{projects::Project, session_title};
 
 impl AntigravityProvider {
     pub(crate) fn generate_focus(
@@ -114,8 +114,6 @@ impl AntigravityProvider {
 
 const MAX_TURNS: usize = 12;
 const MAX_TURN_CHARS: usize = 400;
-const MAX_EXCERPT_CHARS: usize = 3_600;
-const MAX_TITLE_CHARS: usize = 80;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Role {
@@ -204,26 +202,12 @@ impl TranscriptStore {
 
     pub(super) fn format_excerpt(&self, session_id: &str) -> Option<String> {
         let turns = self.sessions.get(session_id)?;
-        let mut lines = Vec::new();
-        let mut total = 0usize;
-        for turn in turns.iter().rev() {
-            let text = turn.text.trim();
-            if text.is_empty() {
-                continue;
-            }
-            let line = format!("{}: {text}", turn.role.label());
-            let len = line.chars().count();
-            if total > 0 && total + len + 1 > MAX_EXCERPT_CHARS {
-                break;
-            }
-            total += len + 1;
-            lines.push(line);
-        }
-        if lines.is_empty() {
-            return None;
-        }
-        lines.reverse();
-        Some(lines.join("\n"))
+        session_title::excerpt(
+            turns
+                .iter()
+                .rev()
+                .map(|turn| format!("{}: {}", turn.role.label(), turn.text.trim())),
+        )
     }
 }
 
@@ -270,9 +254,7 @@ fn generate_title(
     excerpt: &str,
     model: Option<&(String, Option<String>)>,
 ) -> Result<String, AntigravityError> {
-    let prompt = format!(
-        "Generate a concise, descriptive session title (3 to 7 words, no quotes, no trailing punctuation, no markdown, single line) that captures the current topic of this conversation. Reply with ONLY the title.\n\nConversation:\n{excerpt}"
-    );
+    let prompt = session_title::prompt(excerpt);
     let raw = print_text(provider, &prompt, model)?;
     sanitize_title(&raw)
         .ok_or_else(|| AntigravityError::Protocol("Antigravity title response was empty".into()))
@@ -324,34 +306,7 @@ fn print_text(
 }
 
 pub(super) fn sanitize_title(raw: &str) -> Option<String> {
-    let line = raw.lines().map(str::trim).find(|line| !line.is_empty())?;
-    let stripped = line
-        .trim_start_matches(['#', '-', '*', ' '])
-        .trim_start_matches("Title:")
-        .trim_start_matches("title:")
-        .trim()
-        .trim_matches(['"', '\'', '`'])
-        .trim();
-    let mut collapsed = String::new();
-    let mut last_space = false;
-    for ch in stripped.chars() {
-        if ch.is_control() || ch.is_whitespace() {
-            if !last_space && !collapsed.is_empty() {
-                collapsed.push(' ');
-                last_space = true;
-            }
-        } else {
-            collapsed.push(ch);
-            last_space = false;
-        }
-    }
-    let trimmed = collapsed.trim().trim_end_matches('.').trim();
-    if trimmed.is_empty() {
-        return None;
-    }
-    let truncated: String = trimmed.chars().take(MAX_TITLE_CHARS).collect();
-    let final_title = truncated.trim();
-    (!final_title.is_empty()).then(|| final_title.to_owned())
+    session_title::sanitize(raw, &['.'])
 }
 
 #[cfg(test)]
@@ -371,6 +326,7 @@ mod tests {
             Some("Refactor Session Titles".into())
         );
         assert_eq!(sanitize_title("   \n\"\"  "), None);
+        assert_eq!(sanitize_title("Review?").as_deref(), Some("Review?"));
     }
 
     #[test]

@@ -85,7 +85,7 @@ pub(crate) fn removal(s: &Workspace, k: &Kit) -> El {
                                 format!(
                                     "{} · {}",
                                     c.source.repository,
-                                    super::status::branch(c).unwrap_or("Remote checkout")
+                                    c.branch().unwrap_or("Remote checkout")
                                 ),
                                 k,
                             )

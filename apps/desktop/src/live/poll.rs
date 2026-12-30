@@ -47,7 +47,10 @@ impl Live {
         changed |= crate::panels::poll_auto_resume(self, now, tx);
         changed |= crate::checkouts::poll_cleanup(self, now, tx);
         if self.app.last_archived().is_some() {
-            tx.wake_after(std::time::Duration::from_millis(100));
+            tx.wake_after_key(
+                crate::state::wake::ARCHIVE_NOTICE,
+                std::time::Duration::from_millis(100),
+            );
         }
         if self.evaluation {
             self.evaluation_ticks += 1;
@@ -80,7 +83,7 @@ impl Live {
                 self.app.dismiss_side_question(index);
                 false
             } else {
-                sync_text(&mut session.side_draft, &editor.text);
+                session.sync_side_draft_text(&editor.text);
                 true
             }
         });
@@ -205,9 +208,10 @@ impl Live {
             } else {
                 self.review_refresh = None;
             }
-            let mut recorded = false;
             for (id, command) in self.app.commands() {
-                recorded |= matches!(command, caelum_core::application::Command::RecordUsage(_));
+                if let caelum_core::application::Command::RecordUsage(record) = &command {
+                    self.spend.invalidate(record);
+                }
                 if let caelum_core::application::Command::Notify(notification) = command {
                     if let Err(error) = self.notifications.send(id, notification) {
                         eprintln!("Notification: {error}");
@@ -224,7 +228,7 @@ impl Live {
                     changed = true;
                 }
             }
-            changed |= self.poll_spend(recorded);
+            changed |= self.poll_spend(tx);
         }
         self.sync_editors();
         self.forms.sync(&self.app.questions);

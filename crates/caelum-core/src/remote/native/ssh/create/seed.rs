@@ -217,30 +217,8 @@ async fn run(command: Command, timeout: Duration) -> Result<Output, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::isolated_git_text as git;
     use std::{fs, process::Command as StdCommand};
-
-    fn git(directory: &Path, args: &[&str]) -> String {
-        let output = StdCommand::new("git")
-            .current_dir(directory)
-            .env("GIT_CONFIG_GLOBAL", "/dev/null")
-            .env("GIT_CONFIG_NOSYSTEM", "1")
-            .env("GIT_AUTHOR_NAME", "Fixture")
-            .env("GIT_AUTHOR_EMAIL", "fixture@example.com")
-            .env("GIT_COMMITTER_NAME", "Fixture")
-            .env("GIT_COMMITTER_EMAIL", "fixture@example.com")
-            .args(args)
-            .output()
-            .unwrap();
-        assert!(
-            output.status.success(),
-            "{args:?}: {}",
-            String::from_utf8_lossy(&output.stderr)
-        );
-        String::from_utf8(output.stdout)
-            .unwrap()
-            .trim_end()
-            .to_owned()
-    }
 
     fn init(directory: &Path) {
         fs::create_dir_all(directory).unwrap();

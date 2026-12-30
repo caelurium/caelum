@@ -1,6 +1,13 @@
 use super::*;
 
 #[test]
+fn legacy_idle_days_clamp_before_narrowing() {
+    let settings =
+        Preferences::import_tauri(r#"{"version":1,"worktreeIdleDays":4294967296}"#).unwrap();
+    assert_eq!(settings.worktree_idle_days, 365);
+}
+
+#[test]
 fn repairing_codex_origins_persists_only_the_corrected_links() {
     use caelum_protocol::SessionOrigin::Subagent;
 
@@ -48,13 +55,7 @@ fn repairing_codex_origins_persists_only_the_corrected_links() {
 
     for pass in 0..2 {
         let decoded = serde_json::from_value(serde_json::to_value(snapshot).unwrap()).unwrap();
-        let mut app = Workspace::default();
-        app.enable_store("/unused-in-reducer-test".into());
-        let (load, _) = app.commands().pop().unwrap();
-        app.apply(Event::Completed(
-            load,
-            Ok(Reply::Snapshot(Some(Box::new(decoded)))),
-        ));
+        let mut app = restore(decoded);
         assert_eq!(
             app.general_sidebar_sessions("", false),
             [FeedSession::Local(1)]
@@ -243,13 +244,7 @@ fn restart_accepts_new_background_prompts_without_replaying_recovered_work() {
     let idle = original.new_background_session(sc);
     original.sessions[idle].remote_id = Some("idle".into());
 
-    let mut restored = Workspace::default();
-    restored.enable_store("/unused-in-reducer-test".into());
-    let (load, _) = restored.commands().pop().unwrap();
-    restored.apply(Event::Completed(
-        load,
-        Ok(Reply::Snapshot(Some(Box::new(original.snapshot())))),
-    ));
+    let mut restored = restore(original.snapshot());
     assert!(restored.send_background(pending, "blocked".into()).is_err());
     restored.send_background(idle, "new work".into()).unwrap();
     assert!(restored.sessions[idle].loading());
@@ -267,13 +262,7 @@ fn restart_preserves_unsent_and_unacknowledged_prompts_and_pauses_all_queues() {
     original.send(index, "pending admission".into());
     original.send(index, "queued after admission".into());
     original.sessions[index].draft = "newer draft".into();
-    let mut restored = Workspace::default();
-    restored.enable_store("/unused-in-reducer-test".into());
-    let (load, _) = restored.commands().pop().unwrap();
-    restored.apply(Event::Completed(
-        load,
-        Ok(Reply::Snapshot(Some(Box::new(original.snapshot())))),
-    ));
+    let mut restored = restore(original.snapshot());
     assert_eq!(restored.sessions[index].draft, "newer draft");
     assert_eq!(
         restored.sessions[index].failed_prompt.as_deref(),
@@ -410,13 +399,7 @@ fn pinned_sessions_and_bookmarks_persist_and_order_above_unpinned() {
         vec!["msg-2".to_owned()]
     );
 
-    let mut restored = Workspace::default();
-    restored.enable_store("/unused-in-reducer-test".into());
-    let (load, _) = restored.commands().pop().unwrap();
-    restored.apply(Event::Completed(
-        load,
-        Ok(Reply::Snapshot(Some(Box::new(decoded)))),
-    ));
+    let restored = restore(decoded);
     assert!(restored.sessions[older].pinned);
     assert!(restored.sessions[older].is_bookmarked("msg-2"));
     assert!(!restored.sessions[newer].pinned);

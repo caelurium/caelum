@@ -197,7 +197,6 @@ impl Workspace {
             .filter(|(_, session)| {
                 session.can_open_tab()
                     && !session.archiving()
-                    && !session.deleting()
                     && (session.scope.project == path
                         || (machine && self.session_group(&session.scope.project) == path)
                         || (crate::remote::native::checkout_id(&session.scope.project).is_none()
@@ -298,7 +297,6 @@ impl Workspace {
             .filter(|(_, session)| {
                 session.can_open_tab()
                     && !session.archiving()
-                    && !session.deleting()
                     && self.project_is_open(&session.scope.project)
             })
             .max_by_key(|(index, session)| {
@@ -414,8 +412,7 @@ impl Workspace {
         session.last_activity = Some(crate::application::presentation::now());
         session.invalidate_history();
         self.refresh(index);
-        self.active_project = Some(checkout.clone());
-        self.remembered_checkouts.insert(checkout, index);
+        self.active_project = Some(checkout);
         self.remembered.insert(root, index);
         index
     }
@@ -444,10 +441,7 @@ impl Workspace {
     fn checkout_session(&self, path: &str) -> Option<usize> {
         let usable = |i: usize| {
             let session = &self.sessions[i];
-            session.scope.project == path
-                && session.can_open_tab()
-                && !session.archiving()
-                && !session.deleting()
+            session.scope.project == path && session.can_open_tab() && !session.archiving()
         };
         self.remembered_checkouts
             .get(path)

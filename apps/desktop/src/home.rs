@@ -129,7 +129,7 @@ pub(crate) fn select_destination(l: &mut Live, path: Option<&str>) {
 pub fn changed(s: &mut Workspace, _: &mut Tx) {
     crate::latency::edit(live(s));
     let l = live_mut(s);
-    l.completion.active = 0;
+    l.completion.edited();
     l.app.home.draft.text.clone_from(&l.home.editor.text);
     l.app.home.error = None;
 }

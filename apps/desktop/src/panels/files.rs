@@ -112,7 +112,6 @@ pub(super) fn focus_search(l: &mut Live, content: bool) {
 pub(super) fn open(l: &mut Live, project: &str, path: &str, line: Option<usize>) {
     sync_owner(l);
     l.panels.pending_line = line.map(|line| (project.into(), path.into(), line));
-    l.panels.preview_page = line.unwrap_or(1).saturating_sub(1) / 200;
     l.panels.selection = None;
     l.app.open_file(project.into(), path.into());
     if l.panels.browser.project.as_deref() == Some(project) {
@@ -138,7 +137,6 @@ fn select_tab(s: &mut Workspace, path: &str, tx: &mut Tx) {
         ));
     } else {
         l.panels.pending_line = None;
-        l.panels.preview_page = 0;
         l.panels.selection = None;
     }
     l.app.open_file(project, path.to_owned());
@@ -511,6 +509,14 @@ fn tab(
     )
 }
 
+fn matching_lines(content: &str, query: &str) -> impl Iterator<Item = usize> {
+    content
+        .lines()
+        .enumerate()
+        .filter(move |(_, line)| line.to_lowercase().contains(query))
+        .map(|(i, _)| i + 1)
+}
+
 pub(super) fn find_next(s: &mut Workspace, backwards: bool, tx: &mut Tx) {
     let l = live_mut(s);
     let Some(project) = context_project(l) else {
@@ -529,13 +535,7 @@ pub(super) fn find_next(s: &mut Workspace, backwards: bool, tx: &mut Tx) {
     if query.is_empty() {
         return;
     }
-    let lines: Vec<_> = file
-        .content
-        .lines()
-        .enumerate()
-        .filter(|(_, line)| line.to_lowercase().contains(&query))
-        .map(|(i, _)| i + 1)
-        .collect();
+    let lines: Vec<_> = matching_lines(&file.content, &query).collect();
     if lines.is_empty() {
         return;
     }

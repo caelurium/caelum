@@ -289,6 +289,7 @@ impl Workspace {
         task: Task,
         result: Result<Reply, String>,
     ) {
+        let ci_fix = self.pending_ci_fixes.remove(&request);
         let launch = self
             .launches
             .remove(&request)
@@ -399,16 +400,16 @@ impl Workspace {
                 }
                 self.refresh_project_config(&worktree.project.path);
                 self.handle_created_worktree_setup(&root, &worktree.project.path);
-                if !self.complete_ci_fix_worktree(request, worktree) {
-                    if let Some(destination) = launch {
-                        let path = &worktree.project.path;
-                        if !matches!(destination, WorktreeDestination::Session(_))
-                            && !self.projects.iter().any(|p| &p.path == path)
-                        {
-                            self.projects.push(worktree.project.clone());
-                        }
-                        self.open_created_worktree(path, destination);
+                if let Some(pending) = ci_fix {
+                    self.complete_ci_fix_worktree(pending, worktree);
+                } else if let Some(destination) = launch {
+                    let path = &worktree.project.path;
+                    if !matches!(destination, WorktreeDestination::Session(_))
+                        && !self.projects.iter().any(|p| &p.path == path)
+                    {
+                        self.projects.push(worktree.project.clone());
                     }
+                    self.open_created_worktree(path, destination);
                 }
             }
             if matches!(task, Task::RemoveWorktree { .. }) {

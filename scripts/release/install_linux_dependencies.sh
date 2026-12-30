@@ -6,7 +6,7 @@ packages=(
     pkg-config libxkbcommon-dev libxkbcommon-x11-dev
     libwayland-dev libfontconfig1-dev libvulkan1 mesa-vulkan-drivers
     libx11-dev libxcb-shape0-dev libxcb-xfixes0-dev dbus-x11 xvfb
-    weston xdotool xclip xdg-desktop-portal xdg-desktop-portal-gtk
+    weston xdotool wmctrl xclip xdg-desktop-portal xdg-desktop-portal-gtk
     desktop-file-utils xdg-utils fuse3 squashfs-tools patchelf openbox
 )
 

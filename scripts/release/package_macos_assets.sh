@@ -15,7 +15,12 @@ case "$ARCH:$TARGET" in
 esac
 scratch="$(mktemp -d "$RUNNER_TEMP/caelum-package.XXXXXX")"
 mounted=false
+updater_build=
 cleanup() {
+  if [[ -n "$updater_build" ]]; then
+    kill "$updater_build" 2>/dev/null || true
+    wait "$updater_build" 2>/dev/null || true
+  fi
   if [[ "$mounted" == true ]]; then hdiutil detach "$scratch/mount" >/dev/null; fi
   rm -rf "$scratch"
 }
@@ -61,6 +66,11 @@ app_bundle="target/$TARGET/release/bundle/macos/Caelum.app"
 bash scripts/release/package_macos_app.sh --with-cli
 verify_app "$app_bundle"
 
+# Build the updater harness while verifying the standalone CLI and DMG.
+# smoke_update.py still resolves it through Cargo and runs it after the app quits.
+cargo test --locked --timings -p caelum-core --lib --no-run &
+updater_build=$!
+
 cp "target/$TARGET/release/caelum" "$scratch/cli/caelum"
 source scripts/release/macos_libraries.sh
 system_libraries "$scratch/cli/caelum"
@@ -82,6 +92,8 @@ mounted=true
 verify_app "$scratch/mount/Caelum.app"
 diff -qr "$app_bundle" "$scratch/mount/Caelum.app"
 python3 scripts/release/smoke_macos_app.py --app "$app_bundle" --cli "$scratch/extracted/caelum"
+wait "$updater_build"
+updater_build=
 python3 scripts/release/smoke_update.py --app "$app_bundle" --package "$dmg"
 
 echo "Verified $ARCH app, DMG, and standalone CLI for $RELEASE_TAG"

@@ -10,19 +10,17 @@ pub(super) struct Read {
     revision: u64,
 }
 
+pub(super) struct HistoryRead {
+    owner: SessionKey,
+    follow_up: bool,
+}
+
 impl Session {
     pub fn shell_controls_available(&self) -> bool {
         self.scope.provider == Provider::OpenCode
-            && self.interactive()
-            && self.scope.provider_available()
+            && self.interaction_available()
             && self.remote_id.is_some()
             && !self.disconnected
-            && !self.relocation.pending()
-            && !self.forgotten()
-            && !self.archived()
-            && !self.archiving()
-            && !self.deleting()
-            && !self.rewinding()
     }
 
     pub(super) fn shell_started(&mut self, info: &Value) {
@@ -246,19 +244,40 @@ impl Workspace {
     // restart its list poll, or apply unrelated history/activity to a live turn.
     fn recover_shell_results(&mut self, index: usize) {
         let session = &self.sessions[index];
-        if session.loading()
-            || self
-                .pending
-                .values()
-                .any(|p| matches!(p, Pending::ShellHistory(i, _) if *i == index))
-        {
+        let Some(owner) = session.key() else { return };
+        for pending in self.pending.values_mut() {
+            if let Pending::ShellHistory(i, read) = pending {
+                if *i == index && read.owner == owner {
+                    // This release may postdate the in-flight page's snapshot.
+                    read.follow_up = true;
+                    return;
+                }
+            }
+        }
+        // A concurrent transcript read may be paging backwards or predate the release.
+        let read = HistoryRead {
+            owner: owner.clone(),
+            follow_up: false,
+        };
+        self.request(
+            Command::History(owner, None),
+            Pending::ShellHistory(index, read),
+        );
+    }
+
+    pub(super) fn complete_shell_history(
+        &mut self,
+        index: usize,
+        read: HistoryRead,
+        data: &[Value],
+    ) {
+        let session = &mut self.sessions[index];
+        if !session.shell_controls_available() || session.key().as_ref() != Some(&read.owner) {
             return;
         }
-        if let Some(key) = session.key() {
-            self.request(
-                Command::History(key.clone(), None),
-                Pending::ShellHistory(index, key),
-            );
+        session.conversation.recover_shell_results(data);
+        if read.follow_up {
+            self.recover_shell_results(index);
         }
     }
 

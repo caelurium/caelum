@@ -282,6 +282,17 @@ pub fn panel(s: &Workspace, k: &Kit) -> El {
         .child(ui::caption(project, k).truncate())
         .child(controls);
 
+    if let Some(error) = l.app.runner.stop_error(project) {
+        body = body.child(
+            text(format!("Could not stop: {error}"))
+                .font(k.ty.small)
+                .color(k.c.danger.fg)
+                .wrap()
+                .role("alert")
+                .key("runner-stop-error"),
+        );
+    }
+
     if let Some(error) = l.app.project_config_error(project) {
         body = body.child(
             text(error)

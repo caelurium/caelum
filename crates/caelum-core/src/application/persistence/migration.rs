@@ -179,31 +179,11 @@ pub(super) fn saved(scope: Scope, remote_id: Option<String>) -> SavedSession {
 mod tests {
     use super::*;
     use crate::application::Workspace;
-    use std::sync::atomic::{AtomicU64, Ordering};
-
-    static NEXT_TEMP_DIR: AtomicU64 = AtomicU64::new(0);
-
-    struct Temp(PathBuf);
-    impl Temp {
-        fn new() -> Self {
-            let path = std::env::temp_dir().join(format!(
-                "caelum-migration-{}-{}",
-                std::process::id(),
-                NEXT_TEMP_DIR.fetch_add(1, Ordering::Relaxed)
-            ));
-            fs::create_dir(&path).expect("create isolated migration fixture");
-            Self(path)
-        }
-    }
-    impl Drop for Temp {
-        fn drop(&mut self) {
-            let _ = fs::remove_dir_all(&self.0);
-        }
-    }
+    use crate::test_support::TestDirectory;
 
     #[test]
     fn candidate_migration_preserves_every_draft_and_never_reimports() {
-        let root = Temp::new();
+        let root = TestDirectory::new("migration");
         let source = Store(root.0.join("candidate/workspace-v1.json"));
         let destination = Store(root.0.join("production/workspace-v1.json"));
         let mut app = Workspace::default();
@@ -279,7 +259,7 @@ mod tests {
 
     #[test]
     fn legacy_workspace_and_branch_history_are_copied_without_changing_source() {
-        let root = Temp::new();
+        let root = TestDirectory::new("migration");
         let legacy = root.0.join("legacy/workspace.sqlite3");
         let database = WorkspaceDatabase::open(&legacy).unwrap();
         let wal = Connection::open(&legacy).unwrap();
@@ -347,8 +327,7 @@ mod tests {
 
     #[test]
     fn corrupt_or_future_candidate_data_never_becomes_an_empty_workspace() {
-        let root = Temp::new();
-        fs::create_dir_all(&root.0).unwrap();
+        let root = TestDirectory::new("migration");
         let source = root.0.join("candidate.json");
         let destination = Store(root.0.join("production/workspace-v1.json"));
         fs::write(&source, "broken").unwrap();

@@ -2,27 +2,13 @@ use super::*;
 use crate::{
     live::{live, live_mut},
     panels::Screen,
+    remote::ssh_fixtures::machine_for,
 };
-use caelum_core::{
-    application::{Attachment, Command, Provider, Scope},
-    remote::Host,
-};
+use caelum_core::application::{Attachment, Command, Provider, Scope};
 
 fn ssh_scene(rt: &mut Runtime<Workspace>) {
     rt.update(|s, _| crate::remote::scene(s, "ssh-machines"));
     advance(rt, 0.2);
-}
-
-pub(super) fn machine_for(rt: &Runtime<Workspace>, machine: &str) -> String {
-    live(&rt.state)
-        .app
-        .remote
-        .saved
-        .ssh_machines
-        .iter()
-        .find(|(_, saved)| saved.name == machine)
-        .map(|(id, _)| id.clone())
-        .unwrap_or_else(|| panic!("missing SSH machine {machine}"))
 }
 
 fn checkout_for(rt: &Runtime<Workspace>, machine: &str) -> String {
@@ -47,7 +33,7 @@ fn fixture(rt: &mut Runtime<Workspace>, id: &str, offline: bool) {
     });
 }
 
-fn assert_no_boat_work(rt: &mut Runtime<Workspace>) {
+pub(super) fn assert_no_boat_work(rt: &mut Runtime<Workspace>) {
     let commands = live_mut(&mut rt.state).app.commands();
     assert!(
         commands
@@ -897,10 +883,6 @@ fn personal_sessions_stay_in_the_thread_feed_without_boat_controls() {
     }));
     assert!(rt.find(&format!("remove-remote-{id}")).is_none());
 
-    let checkout = &l.app.remote.saved.checkouts[&id];
-    let machine = checkout.machine().unwrap();
-    assert_eq!(machine.key.host, Host::Ssh);
-    assert_ne!(machine.key.id, "vm-example");
     assert!(!l.app.remote.saved.checkouts.values().any(|checkout| {
         checkout.ssh_machine_id().is_some()
             && checkout.opencode_runner

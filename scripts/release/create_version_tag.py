@@ -22,11 +22,9 @@ def git(*args: str) -> str:
     return subprocess.check_output(["git", *args], text=True).strip()
 
 
-def project_versions(revision: str) -> dict[str, str]:
+def workspace_version(revision: str) -> str:
     cargo = tomllib.loads(git("show", f"{revision}:Cargo.toml"))
-    return {
-        "Cargo workspace": cargo["workspace"]["package"]["version"],
-    }
+    return cargo["workspace"]["package"]["version"]
 
 
 def workspace_lock_versions_from_text(lockfile: str) -> dict[str, str]:
@@ -44,14 +42,7 @@ def workspace_lock_versions(revision: str) -> dict[str, str]:
 
 
 def validate_version(revision: str) -> str:
-    versions = project_versions(revision)
-    if len(set(versions.values())) != 1:
-        raise SystemExit(
-            "Workspace versions must match: "
-            + ", ".join(f"{name}={version}" for name, version in versions.items())
-        )
-
-    version = next(iter(versions.values()))
+    version = workspace_version(revision)
     lock_versions = workspace_lock_versions(revision)
     if not lock_versions or any(lock_version != version for lock_version in lock_versions.values()):
         raise SystemExit(
@@ -220,8 +211,6 @@ def automatic_release_commit(source_commit: str, root: Path) -> tuple[str, str]:
         if attempt == 4:
             raise SystemExit(push.stderr.strip() or "Could not push the automatic release commit.")
 
-    raise AssertionError("unreachable")
-
 
 class SupersededRelease(Exception):
     pass
@@ -293,9 +282,9 @@ def main() -> None:
 
     if git("rev-parse", "HEAD") != commit:
         raise SystemExit("The checkout must match the triggering commit.")
-    current = project_versions(commit)
+    current = workspace_version(commit)
     before = os.environ.get("BEFORE_SHA", "")
-    previous = None if not before or set(before) == {"0"} else project_versions(before)
+    previous = None if not before or set(before) == {"0"} else workspace_version(before)
     if previous == current:
         try:
             version, commit = automatic_release_commit(commit, Path.cwd())

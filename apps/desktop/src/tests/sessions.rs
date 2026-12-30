@@ -99,14 +99,7 @@ fn session_popover_roves_without_selecting_its_background_owner() {
     assert!(!rt.state.live.as_ref().unwrap().app.sessions[0].stopping());
     click(&mut rt, "session-actions-1");
     click(&mut rt, "refresh-history");
-    let commands = rt.state.live.as_mut().unwrap().app.commands();
-    assert!(commands.iter().any(|(_, c)| matches!(c, caelum_core::application::Command::Resume(key) if key.id == "background")));
-    assert!(
-        !commands
-            .iter()
-            .any(|(_, c)| matches!(c, caelum_core::application::Command::RegenerateTitle(_)))
-    );
-    assert_eq!(rt.state.live.as_ref().unwrap().app.selected, Some(0));
+    assert_background_refresh(&mut rt);
 }
 
 #[test]

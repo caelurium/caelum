@@ -494,7 +494,6 @@ fn a_question_takeover_dismisses_the_previous_editors_context_menu() {
 
 #[test]
 fn native_side_questions_preserve_main_draft_focus_and_reject_late_answers() {
-    use caelum_core::application::{Command, Event, Reply};
     let mut rt = live_runtime();
     click(&mut rt, "live-session-1");
     rt.update(|s, _| {
@@ -536,7 +535,6 @@ fn native_side_questions_preserve_main_draft_focus_and_reject_late_answers() {
 
 #[test]
 fn native_question_forms_send_scoped_values_and_keep_invalid_answers_editable() {
-    use caelum_core::application::{Command, Event};
     let mut rt = live_runtime();
     rt.state.live.as_mut().unwrap().app.commands();
     rt.update(|s, _| {
@@ -564,7 +562,7 @@ fn native_question_forms_send_scoped_values_and_keep_invalid_answers_editable() 
 
 #[test]
 fn codex_side_questions_and_stats_provider_filters_dispatch_expected_commands() {
-    use caelum_core::application::{Command, Task};
+    use caelum_core::application::Task;
     use caelum_protocol::StatsProvider;
 
     let mut rt = live_runtime();

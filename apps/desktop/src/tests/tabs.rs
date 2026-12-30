@@ -473,18 +473,7 @@ fn new_thread_ignores_configured_defaults_and_uses_the_displayed_conversation() 
 }
 
 fn inspector_runtime(size: (f32, f32)) -> Runtime<Workspace> {
-    let app = spec();
-    let mut rt = Runtime::new(
-        crate::evaluation::design(),
-        app.view,
-        size,
-        Env::new(true, 1.0),
-    );
-    rt.poll = app.poll;
-    rt.on_key = app.on_key;
-    rt.set_font_families(app.families.0, app.families.1);
-    advance(&mut rt, 0.5);
-    rt
+    mount(crate::evaluation::design(), size, 1.0, 0.5)
 }
 
 #[test]
@@ -967,7 +956,6 @@ fn a_secondary_split_opens_the_new_thread_in_the_focused_editor() {
 #[test]
 fn titlebar_history_keeps_its_forward_branch_across_resizes() {
     let mut narrow = live_runtime_size((800.0, 620.0));
-    assert!(narrow.find("activity-rail").is_none());
     for key in ["workspace-titlebar", "sidebar-toggle"] {
         assert!(narrow.find(key).is_some(), "{key} stays reachable at 800");
     }

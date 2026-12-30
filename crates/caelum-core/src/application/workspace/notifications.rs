@@ -34,7 +34,6 @@ impl Workspace {
                 && !session.archived()
                 && !session.forgotten()
                 && !session.archiving()
-                && !session.deleting()
                 && self.project_is_open(&session.scope.project)
         }) {
             self.select(index);

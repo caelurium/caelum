@@ -176,11 +176,23 @@ impl Live {
         {
             return None;
         }
-        let peek = self.panels.screen == crate::panels::Screen::Conversation
-            && !self.base_obscured()
-            && !self.expanded.is_disjoint(&self.visible_entries)
-            && self.app.selected.is_some_and(|i| {
-                let parent = &self.app.sessions[i];
+        let primary = (self.panels.screen == Screen::Conversation)
+            .then_some(self.app.selected)
+            .flatten();
+        let peek = !self.base_obscured()
+            && [
+                (primary, &self.visible_entries),
+                (self.secondary_session(), &self.secondary_visible_entries),
+            ]
+            .into_iter()
+            .any(|(owner, visible)| {
+                let Some(i) = owner else { return false };
+                if self.expanded.is_disjoint(visible) {
+                    return false;
+                }
+                let Some(parent) = self.app.sessions.get(i) else {
+                    return false;
+                };
                 parent.scope == session.scope
                     && parent
                         .conversation
@@ -189,8 +201,8 @@ impl Live {
                         .rev()
                         .filter(|e| e.name == "subagent")
                         .any(|e| {
-                            let row = (i, e.id.clone());
-                            self.visible_entries.contains(&row)
+                            let row = (i, parent.transcript_id(e).into_owned());
+                            visible.contains(&row)
                                 && self.expanded.contains(&row)
                                 && caelum_core::application::subagents::Subagent::from_entry(e)
                                     .is_some_and(|t| t.session_id.as_deref() == Some(id))

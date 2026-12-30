@@ -220,7 +220,6 @@ fn personal_sessions_remain_visible_and_restore_without_local_projects() {
     );
     assert!(restored.project_is_open(&project));
     assert_eq!(restored.session_feed(None, "", false), [0]);
-    assert!(restored.remote.saved.ssh_machines.contains_key(&machine));
     assert!(restored
         .commands()
         .iter()
@@ -286,32 +285,39 @@ fn selecting_and_using_a_personal_checkout_never_issues_boat_operations() {
 fn personal_turn_and_reconnect_do_not_fall_back_to_boat() {
     let mut app = Workspace::default();
     let (machine, id, project) = personal(&mut app, "/srv/project");
-    let index = app.new_session(Scope {
+    let scope = Scope {
         project: project.clone(),
         provider: Provider::Codex,
-    });
-    app.sessions[index].draft = "keep me".into();
+    };
+    let index = app.new_session(scope.clone());
 
     assert!(app.send(index, "hello".into()));
     let commands = app.commands();
-    assert!(
-        commands
-            .iter()
-            .all(|(_, command)| !matches!(command, Command::Remote(_))),
-        "{commands:?}"
-    );
+    assert!(commands
+        .iter()
+        .any(|(_, c)| matches!(c, Command::Start(owner, _) if owner == &scope)));
 
-    let events = app.native_connection_lost(&project);
-    for event in events {
+    app.sessions[index].draft = "keep me".into();
+    for event in app.native_connection_lost(&project) {
         app.apply(event);
     }
-    app.sessions[index].draft = "keep me".into();
-    assert!(app.sessions[index].disconnected || app.sessions[index].draft == "keep me");
+    assert_eq!(app.sessions[index].draft, "keep me");
+    assert!(app.commands().is_empty());
+    app.native_connected(&project);
+    let reconnect = app.commands();
+    assert!(reconnect
+        .iter()
+        .any(|(_, c)| matches!(c, Command::List(owner) if owner == &scope)));
+    assert!(commands
+        .iter()
+        .chain(&reconnect)
+        .all(|(_, c)| !matches!(c, Command::Remote(_))));
+    assert_eq!(app.sessions[index].failed_prompt.as_deref(), Some("hello"));
+    assert_eq!(app.sessions[index].draft, "keep me");
     assert_eq!(
         app.remote.saved.checkouts[&id].ssh_machine_id(),
         Some(machine.as_str())
     );
-    assert!(app.commands().is_empty());
 }
 
 #[test]

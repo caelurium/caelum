@@ -182,13 +182,7 @@ impl CodexPermissions {
     }
 
     pub fn from_id(id: &str) -> Option<Self> {
-        match id {
-            "ask" => Some(Self::Ask),
-            "auto-review" => Some(Self::AutoReview),
-            "auto-workspace" => Some(Self::AutoWorkspace),
-            "full-access" => Some(Self::FullAccess),
-            _ => None,
-        }
+        Self::ALL.into_iter().find(|p| p.as_str() == id)
     }
 
     pub fn label(self) -> &'static str {

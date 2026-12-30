@@ -1,7 +1,7 @@
 //! Line-delimited MCP stdio adapter. The desktop owns all session state.
 use caelum_core::application::Store;
 use reqwest::blocking::Client;
-use serde_json::{json, Value};
+use serde_json::{json, Map, Value};
 use std::{
     fs,
     io::{self, BufRead, Write},
@@ -67,13 +67,13 @@ pub fn run(register: bool) -> Result<(), Error> {
 fn tools() -> Value {
     let id = json!({"type":"string","format":"uuid"});
     let prompt = json!({"type":"string","minLength":1});
-    let mut create = caelum_api::ssh_schema("ssh_sessions_create")["properties"].take();
+    let remote = caelum_api::ssh_schema("ssh_sessions_create");
+    let mut create = remote["properties"].clone();
     create["provider"]["enum"] = json!(["codex", "opencode", "antigravity"]);
-    create["worktree"] = json!({"type":"string","description":"Open local checkout or absolute remote Git root with machine"});
+    create["worktree"] = json!({"type":"string","minLength":1,"description":"Open local checkout or absolute remote Git root with machine"});
     let add = caelum_api::ssh_schema("worktrees_create");
     let group = caelum_api::group_schema();
-    create["projects"] = group["properties"]["projects"].clone();
-    create["group"] = json!({"type":"string","description":"Saved group. Supply the primary worktree on the selected machine. Explicit projects replace the saved list."});
+    create["group"]["description"] = json!("Saved group. Supply the primary worktree on the selected machine. Explicit projects replace the saved list.");
     let definitions=[
         ("groups_list","List saved project groups and their machines",json!({}),json!([])),
         ("groups_save","Save or replace a named group of checkouts on one machine",json!({"machine":create["machine"],"name":{"type":"string"},"group":group}),json!(["name","group"])),
@@ -83,17 +83,44 @@ fn tools() -> Value {
         ("sessions_status","Get status, queue depth and errors for a session",json!({"id":id}),json!(["id"])),
         ("sessions_read","Read recent messages; pass next_cursor as cursor for older messages until null. Retry the same arguments if loading. Legacy offset cannot be combined with cursor.",
             json!({"id":id,"cursor":{"type":"string","minLength":1},"offset":{"type":"integer","minimum":0}}),json!(["id"])),
-        ("sessions_create","Create a Desktop session. Remote: supply machine ID, absolute worktree and opencode or codex. SSH also accepts model, effort (variant), title and expected_branch. Read-only requires Codex. Never switches branches.",
+        ("sessions_create","Create a Desktop session. Remote: supply machine ID, absolute worktree and opencode or codex. SSH only: model, effort or variant, title and expected_branch. Read-only requires Codex. Never switches branches.",
             create,json!(["worktree","provider"])),
         ("sessions_send","Submit a literal prompt to an existing session. Busy sessions queue the work.",
             json!({"id":id,"prompt":prompt}),json!(["id","prompt"])),
         ("machines_list","List saved SSH machines and registered Boat VMs with their IDs",json!({}),json!([])),
-        ("worktrees_list","List open local checkouts, or with machine discover SSH repositories and linked worktrees or list registered Boat checkouts. Supply worktree to inspect one absolute remote path.",caelum_api::ssh_schema("ssh_worktrees_list")["properties"].take(),json!([])),
+        ("worktrees_list","List open local checkouts, or with machine discover SSH repositories and linked worktrees or list registered Boat checkouts. Supply worktree with machine to inspect one absolute remote path.",caelum_api::ssh_schema("ssh_worktrees_list")["properties"].take(),json!([])),
         ("worktrees_create","Create a fresh linked worktree and branch from base on the saved SSH machine. Returns its absolute path.",add["properties"].clone(),add["required"].clone()),
     ];
-    Value::Array(definitions.into_iter().map(|(name,description,properties,required)|
-        json!({"name":name,"description":description,"inputSchema":{"type":"object","properties":properties,"required":required,"additionalProperties":false}})
-    ).collect())
+    Value::Array(definitions.into_iter().map(|(name,description,properties,required)| {
+        // Keep the flat property list for clients that only read the object shape.
+        let mut schema = json!({"type":"object","properties":properties,"required":required,"additionalProperties":false});
+        match name {
+            "sessions_create" => {
+                schema["if"] = json!({"required":["machine"]});
+                schema["then"] = json!({
+                    "properties":{"provider":remote["properties"]["provider"],"worktree":remote["properties"]["worktree"]},
+                    "not":{"required":["effort","variant"]}
+                });
+                schema["else"] = json!({"properties":{
+                    "model":false,"effort":false,"variant":false,"title":false,"expected_branch":false
+                }});
+                // Apply the same access rule on both routes without a top-level
+                // allOf, which some tool clients reject.
+                for route in ["then", "else"] {
+                    schema[route]["if"] = json!({"properties":{"provider":{"enum":["codex"]}}});
+                    schema[route]["else"] = json!({"properties":{"projects":{
+                        "type":"array","items":{"type":"object","properties":{"access":{"enum":["write"]}}}
+                    }}});
+                }
+            }
+            "worktrees_list" => {
+                schema["if"] = json!({"required":["worktree"]});
+                schema["then"] = json!({"required":["machine"]});
+            }
+            _ => {}
+        }
+        json!({"name":name,"description":description,"inputSchema":schema})
+    }).collect())
 }
 
 fn failure(id: Value, code: i32, message: &str) -> Value {
@@ -125,11 +152,24 @@ fn dispatch(request: Value, client: &Client, path: &Path) -> Option<Value> {
                 Ok(value) => (value.to_string(), false),
                 Err(error) => (error.to_string(), true),
             };
-            json!({"content":[{"type":"text","text":text}],"isError":error})
+            Value::Object(Map::from_iter([
+                (
+                    "content".to_owned(),
+                    Value::Array(vec![Value::Object(Map::from_iter([
+                        ("type".to_owned(), Value::String("text".to_owned())),
+                        ("text".to_owned(), Value::String(text)),
+                    ]))]),
+                ),
+                ("isError".to_owned(), Value::Bool(error)),
+            ]))
         }
         _ => return Some(failure(id, -32601, "Method not found")),
     };
-    Some(json!({"jsonrpc":"2.0","id":id,"result":result}))
+    Some(Value::Object(Map::from_iter([
+        ("jsonrpc".to_owned(), Value::String("2.0".to_owned())),
+        ("id".to_owned(), id),
+        ("result".to_owned(), result),
+    ])))
 }
 
 fn call(client: &Client, path: &Path, name: &str, args: &Value) -> Result<Value, Error> {

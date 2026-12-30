@@ -390,14 +390,19 @@ fn codex_file_change_scopes_each_hunk_once_in_provider_order() {
         {"path":"d","diff":native}
     ]);
     let entries = history(json!([{"type":"fileChange","id":"edit","changes":changes}]));
-    let tool = Tool::from_entry(&entries[0], 0);
+    let (tool, counts) = Tool::from_entry_with_changes(&entries[0], 0);
     assert_eq!(tool.name, "Patch");
     assert_eq!(
         tool.patch,
         format!("--- a/b\n+++ b/b\n{fragment}\n--- a/a\n+++ b/a\n{fragment}\n{full}\n{native}")
     );
-    assert_eq!(patch_text(&json!({"changes":changes})), tool.patch);
-    assert!(patch_text(&json!([{"path":"empty","diff":""},{"path":"missing"}])).is_empty());
+    assert_eq!(Tool::from_entry(&entries[0], 0).patch, tool.patch);
+    assert_eq!((counts.additions, counts.deletions), (4, 4));
+    assert!(patch_text(
+        &json!([{"path":"empty","diff":""},{"path":"missing"}]),
+        None
+    )
+    .is_empty());
     let files = turn_files(&entries);
     assert_eq!(files.len(), 4);
     assert!(files.iter().all(|file| file.counts() == Some((1, 1))));

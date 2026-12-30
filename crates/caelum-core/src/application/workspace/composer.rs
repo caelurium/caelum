@@ -83,6 +83,9 @@ impl Workspace {
         self.sessions[index]
             .attachment_errors
             .retain(|(path, _)| *path != attachment.path);
+        self.worktree_lifecycle
+            .guard
+            .mark_busy(&self.sessions[index].scope.project);
         self.sessions[index].attachments.push(attachment);
         true
     }
@@ -109,33 +112,29 @@ impl Workspace {
     }
 
     pub fn attach_file(&mut self, index: usize, path: String) {
-        if self.sessions[index].reserved_attachments() >= 16 {
-            self.sessions[index]
-                .attachment_error(path, "Attach at most 16 items per message".into());
-            return;
-        }
-        self.sessions[index]
-            .attachment_errors
-            .retain(|(name, _)| *name != path);
-        self.sessions[index].attaching += 1;
         let task = Task::file_preview(&self.sessions[index].scope.project, &path);
-        self.request(Command::Task(task), Pending::Attachment(index, path));
+        self.queue_attachment(index, path, task);
     }
 
     pub fn attach_image(&mut self, index: usize, name: String, bytes: Vec<u8>) {
-        if self.sessions[index].reserved_attachments() >= 16 {
-            self.sessions[index]
-                .attachment_error(name, "Attach at most 16 items per message".into());
-            return;
-        }
-        self.sessions[index]
-            .attachment_errors
-            .retain(|(path, _)| *path != name);
-        self.sessions[index].attaching += 1;
         let task = Task::EncodeImage {
             project: self.sessions[index].scope.project.clone(),
             bytes,
         };
+        self.queue_attachment(index, name, task);
+    }
+
+    fn queue_attachment(&mut self, index: usize, name: String, task: Task) {
+        let session = &mut self.sessions[index];
+        if session.reserved_attachments() >= 16 {
+            session.attachment_error(name, "Attach at most 16 items per message".into());
+            return;
+        }
+        session.attachment_errors.retain(|(path, _)| *path != name);
+        self.worktree_lifecycle
+            .guard
+            .mark_busy(&session.scope.project);
+        session.attaching += 1;
         self.request(Command::Task(task), Pending::Attachment(index, name));
     }
 
@@ -187,6 +186,9 @@ impl Workspace {
             return None;
         }
         let draft = draft.clone();
+        self.worktree_lifecycle
+            .guard
+            .mark_busy(&session.scope.project);
         session.attaching += 1;
         if side {
             session.set_side_context_error(None);

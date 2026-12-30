@@ -1,28 +1,15 @@
 use super::*;
+use crate::github::tests::Fixture;
 use caelum_protocol::GitHubFeedbackKind;
 use serde_json::{json, Value};
-use std::sync::atomic::{AtomicU64, Ordering};
 
 const URL: &str = "https://git.example.com/upstream/repo/pull/44";
 const HEAD: &str = "abcdefabcdefabcdefabcdefabcdefabcdefabcd";
 const BASE: &str = "1111111111111111111111111111111111111111";
 
-struct Fixture(PathBuf);
 impl Fixture {
-    fn new(script: &str) -> Self {
-        static NEXT: AtomicU64 = AtomicU64::new(0);
-        let path = env::temp_dir().join(format!(
-            "caelum-review-{}-{}",
-            std::process::id(),
-            NEXT.fetch_add(1, Ordering::Relaxed)
-        ));
-        fs::create_dir_all(&path).unwrap();
-        let fixture = Self(path.canonicalize().unwrap());
-        crate::test_support::write_executable(
-            &fixture.0.join("gh"),
-            format!("#!/bin/sh\nprintf '%s\\n' \"$@\" >> arguments\n{script}\n"),
-        );
-        fixture
+    fn review(script: &str) -> Self {
+        Self::new(&format!("printf '%s\\n' \"$@\" >> arguments\n{script}"))
     }
     fn write(&self, name: &str, value: Value) {
         fs::write(self.0.join(name), value.to_string()).unwrap();
@@ -37,11 +24,6 @@ impl Fixture {
     }
     fn files(&self, page: u32) -> Result<caelum_protocol::GitHubPullRequestFiles, GitHubError> {
         files(&self.0.join("gh"), &self.0, URL, HEAD, BASE, page)
-    }
-}
-impl Drop for Fixture {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
     }
 }
 fn connection(nodes: Value, cursor: Option<&str>) -> Value {
@@ -62,7 +44,7 @@ fn graphql(name: &str, nodes: Value, cursor: Option<&str>) -> Value {
 #[test]
 fn files_are_paginated_and_pin_the_canonical_repository_and_head() {
     let fixture =
-        Fixture::new("case \"$*\" in *'/files?'*) cat files.json;; *) cat pr.json;; esac");
+        Fixture::review("case \"$*\" in *'/files?'*) cat files.json;; *) cat pr.json;; esac");
     fixture.write("pr.json", pr());
     let mut entries = vec![
         json!({"filename":"src/new name.ts", "previous_filename":"src/old name.ts", "status":"renamed", "additions":1, "deletions":1, "patch":"@@ -1 +1 @@\n-old\n+new"});
@@ -95,7 +77,7 @@ fn files_are_paginated_and_pin_the_canonical_repository_and_head() {
 
 #[test]
 fn files_reject_changes_during_loading_and_invalid_targets() {
-    let fixture = Fixture::new("case \"$*\" in *'/files?'*) touch read-files; printf '[]';; *) if [ -f read-files ]; then cat changed.json; else cat pr.json; fi;; esac");
+    let fixture = Fixture::review("case \"$*\" in *'/files?'*) touch read-files; printf '[]';; *) if [ -f read-files ]; then cat changed.json; else cat pr.json; fi;; esac");
     fixture.write("pr.json", pr());
     let mut changed = pr();
     changed["head"]["sha"] = json!("f".repeat(40));
@@ -167,7 +149,7 @@ fn files_reject_changes_during_loading_and_invalid_targets() {
 
 #[test]
 fn review_threads_preserve_context_resolution_and_reply_pagination() {
-    let fixture = Fixture::new("cat response.json");
+    let fixture = Fixture::review("cat response.json");
     fixture.write(
         "response.json",
         graphql(
@@ -209,7 +191,7 @@ fn review_threads_preserve_context_resolution_and_reply_pagination() {
 
 #[test]
 fn discussion_reviews_and_replies_keep_their_native_identity_and_scope() {
-    let fixture = Fixture::new("cat response.json");
+    let fixture = Fixture::review("cat response.json");
     fixture.write(
         "response.json",
         graphql("comments", json!([comment("discussion")]), None),
@@ -256,7 +238,7 @@ fn discussion_reviews_and_replies_keep_their_native_identity_and_scope() {
 
 #[test]
 fn partial_graphql_errors_missing_cursors_and_stale_heads_are_not_silent_misses() {
-    let fixture = Fixture::new("cat response.json");
+    let fixture = Fixture::review("cat response.json");
     fixture.write(
         "response.json",
         json!({"errors":[{"message":"Rate limited"}]}),
@@ -287,7 +269,7 @@ fn partial_graphql_errors_missing_cursors_and_stale_heads_are_not_silent_misses(
 
 #[test]
 fn transferred_files_still_require_the_displayed_head_and_base() {
-    let fixture = Fixture::new("case \"$*\" in *'GET repos/upstream/repo') cat repository.json;; *'/files?'*) printf '[]';; *) cat pr.json;; esac");
+    let fixture = Fixture::review("case \"$*\" in *'GET repos/upstream/repo') cat repository.json;; *'/files?'*) printf '[]';; *) cat pr.json;; esac");
     let canonical = "https://git.example.com/team/renamed/pull/44";
     fixture.write(
         "repository.json",
@@ -307,7 +289,7 @@ fn transferred_files_still_require_the_displayed_head_and_base() {
 
 #[test]
 fn feedback_follows_verified_transfers_without_accepting_other_repositories_or_heads() {
-    let fixture = Fixture::new("case \"$*\" in *'GET repos/upstream/repo') cat repository.json;; *) cat response.json;; esac");
+    let fixture = Fixture::review("case \"$*\" in *'GET repos/upstream/repo') cat repository.json;; *) cat response.json;; esac");
     let canonical = "https://git.example.com/team/renamed/pull/44";
     fixture.write(
         "repository.json",

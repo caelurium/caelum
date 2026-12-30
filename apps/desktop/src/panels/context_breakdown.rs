@@ -391,15 +391,7 @@ fn categories_section(breakdown: &ContextBreakdown, k: &Kit) -> El {
 }
 
 fn segmented_bar(breakdown: &ContextBreakdown, k: &Kit) -> El {
-    let mut bar = row()
-        .w_full()
-        .h(8.0)
-        .radius(4.0)
-        .fill(k.c.layer_03)
-        .border(1.0, k.alpha(k.c.text_base, 0.05))
-        .clip_rounded(4.0)
-        .role("progressbar")
-        .label("Context category breakdown");
+    let mut bar = super::breakdown::track("Context category breakdown", k);
 
     let use_window = breakdown.context_window.is_some();
     for share in &breakdown.categories {
@@ -424,39 +416,13 @@ fn segmented_bar(breakdown: &ContextBreakdown, k: &Kit) -> El {
 
 fn category_row(share: &ContextCategoryShare, k: &Kit) -> El {
     let pct = (share.fraction_of_used * 100.0).round() as u64;
-    row()
-        .w_full()
-        .center_y()
-        .gap(8.0)
-        .child(
-            rune::el()
-                .size(7.0, 7.0)
-                .radius(3.5)
-                .fill(category_color(share.category, k))
-                .a11y_hidden(),
-        )
-        .child(
-            text(share.category.label())
-                .font(k.ty.small)
-                .color(k.c.text_base)
-                .truncate()
-                .grow(1.0)
-                .min_w(0.0),
-        )
-        .child(
-            row().w(52.0).justify_end().child(
-                text(format!("~{}", compact_tokens(share.estimated_tokens)))
-                    .font(k.ty.mono)
-                    .color(k.c.text_muted),
-            ),
-        )
-        .child(
-            row().w(32.0).justify_end().child(
-                text(format!("{pct}%"))
-                    .font(k.ty.mono)
-                    .color(k.c.text_faint),
-            ),
-        )
+    super::breakdown::legend_row(
+        share.category.label(),
+        format!("~{}", compact_tokens(share.estimated_tokens)),
+        pct,
+        category_color(share.category, k),
+        k,
+    )
 }
 
 fn largest_items_section(index: usize, items: &[ContextItem], k: &Kit) -> El {
@@ -535,13 +501,12 @@ fn actions_section(s: &Workspace, k: &Kit, index: usize) -> El {
     let l = live(s);
     let session = &l.app.sessions[index];
     let can_compact = l.app.supports_compaction(index);
-    let compact_disabled =
-        !can_compact || session.working() || session.commanding() || !session.can_submit();
     let fresh_disabled = session.conversation.entries.is_empty();
 
     let mut actions = col().w_full().px(6.0).pb(2.0).gap(6.0);
     let mut buttons = row().w_full().gap(6.0).center_y().flex_wrap();
     if can_compact {
+        let compact_disabled = session.working() || session.commanding() || !session.can_submit();
         buttons = buttons.child(
             Button::new("Compact session")
                 .variant(ButtonVariant::Neutral)

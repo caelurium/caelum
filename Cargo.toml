@@ -9,7 +9,7 @@ members = [
 ]
 
 [workspace.package]
-version = "0.1.400"
+version = "0.1.422"
 edition = "2021"
 rust-version = "1.99.1"
 
@@ -24,6 +24,13 @@ thiserror = "2"
 [profile.dev]
 opt-level = 1
 debug = 0
+
+# Speed up test rebuilds while keeping Rune and other dependencies optimized.
+[profile.test.package.caelum-desktop]
+opt-level = 0
+
+[profile.test.package.caelum-core]
+opt-level = 0
 
 [profile.release]
 lto = "thin"

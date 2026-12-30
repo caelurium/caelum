@@ -166,17 +166,11 @@ pub(super) fn view(s: &Workspace, k: &Kit) -> El {
                 .justify_between()
                 .gap(6.0)
                 .child(tabs)
-                .child(
-                    row()
-                        .gap(6.0)
-                        .child(
-                            ui::metadata(format!("+{}", details.additions), k)
-                                .color(k.c.success.fg),
-                        )
-                        .child(
-                            ui::metadata(format!("−{}", details.deletions), k).color(k.c.danger.fg),
-                        ),
-                )
+                .child(crate::overview::changes(
+                    details.additions,
+                    details.deletions,
+                    k,
+                ))
                 .children(target.and_then(|key| {
                     l.app
                         .services

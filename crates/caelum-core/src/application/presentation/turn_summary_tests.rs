@@ -64,6 +64,55 @@ fn recorded_patch_headers_provide_paths_and_exact_counts() {
 }
 
 #[test]
+fn fragment_and_native_edits_keep_header_like_content_on_the_recorded_path() {
+    let files = turn_files(&[
+        tool(
+            "edit",
+            "edit",
+            json!({
+                "filePath": "notes", "oldString": "-- old", "newString": "++ new\nmore"
+            }),
+        ),
+        tool(
+            "patch",
+            "apply_patch",
+            json!({
+                "patch": "*** Begin Patch\n*** Update File: query\n@@\n--- old\n+++ new\n*** End Patch"
+            }),
+        ),
+        tool(
+            "multi",
+            "multiedit",
+            json!({
+                "filePath": "nested", "edits": [{"oldString": "-- a", "newString": "++ b"}]
+            }),
+        ),
+    ]);
+    assert_eq!(files.len(), 3);
+    assert_eq!(files[0].path, "notes");
+    assert_eq!(files[0].counts(), Some((2, 1)));
+    assert_eq!(
+        files[0].patch,
+        "--- a/notes\n+++ b/notes\n--- old\n+++ new\n+more\n"
+    );
+    assert_eq!(files[1].path, "query");
+    assert_eq!(files[1].counts(), Some((1, 1)));
+    assert_eq!(files[2].path, "nested");
+    assert_eq!(files[2].counts(), Some((1, 1)));
+}
+
+#[test]
+fn unified_headers_resume_only_after_both_ranges_are_consumed() {
+    let patch = "--- a/x\n+++ b/x\n@@ -1,3 +1,4 @@\n same\n\n--- old\n+++ new\n+extra\n--- a/y\n+++ b/y\n@@ -0,0 +1 @@\n+++ added\n";
+    let files = turn_files(&[tool("patch", "apply_patch", json!({"patch": patch}))]);
+    assert_eq!(files.len(), 2);
+    assert_eq!(files[0].path, "x");
+    assert_eq!(files[0].counts(), Some((2, 1)));
+    assert_eq!(files[1].path, "y");
+    assert_eq!(files[1].counts(), Some((1, 0)));
+}
+
+#[test]
 fn commands_and_prose_never_become_files_or_check_results() {
     let mut run = tool("run", "bash", json!({"command": "cargo test"}));
     run.output = "test result: ok. All checks passed.".into();

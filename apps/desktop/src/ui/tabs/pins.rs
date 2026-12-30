@@ -3,7 +3,7 @@
 //! Pinned projects stay anchored first (even with zero open tabs), followed by
 //! any other projects with open threads. Clicking a project switches the strip
 //! to that project's threads.
-use super::{TabItemStatus, groups, layout, select};
+use super::{TabItemStatus, groups, layout, select, switching};
 use crate::{
     Workspace,
     live::{live, live_mut},
@@ -30,9 +30,6 @@ pub(super) fn rail(s: &Workspace, k: &Kit, viewport: Option<f32>) -> Option<(El,
         return None;
     }
     let projects = l.tabs.groups.rail_projects(&l.app);
-    if projects.is_empty() {
-        return None;
-    }
     // Keep the active conversation and trailing actions reachable at compact widths.
     let pitch = SIZE + layout::GAP;
     let capacity = (viewport.unwrap_or(f32::INFINITY) / 3. / pitch)
@@ -51,10 +48,8 @@ pub(super) fn rail(s: &Workspace, k: &Kit, viewport: Option<f32>) -> Option<(El,
             .filter(|slot| !slot.active)
             .and_then(|slot| groups::summary(l, slot));
         let activity = status.map(|status| match status {
-            TabItemStatus::Attention => ("Needs attention", ui::status_dot(k.c.warning.fg)),
-            TabItemStatus::Failed => ("Failed", ui::status_dot(k.c.danger.fg)),
-            TabItemStatus::Busy => ("Working", super::switching::ring(k)),
-            _ => ("Unread", ui::status_dot(k.c.text_accent)),
+            TabItemStatus::Saved => switching::activity(TabItemStatus::Unread, k),
+            other => switching::activity(other, k),
         });
         let target = path.clone();
         let label = if pinned && count == 0 {

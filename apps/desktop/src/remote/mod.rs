@@ -12,6 +12,8 @@ mod picker;
 mod scene;
 mod setup;
 mod sidebar;
+#[cfg(test)]
+pub(crate) mod ssh_fixtures;
 mod ssh_stats;
 mod stats;
 mod status;

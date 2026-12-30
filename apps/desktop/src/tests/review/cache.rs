@@ -1,7 +1,7 @@
 use super::*;
 use caelum_core::application::{Command, Event, Reply, Task, TaskReply};
 
-fn diff_offset(rt: &Runtime<Workspace>) -> f32 {
+pub(super) fn diff_offset(rt: &Runtime<Workspace>) -> f32 {
     let elements = rt.elements();
     let view = elements
         .iter()
@@ -15,14 +15,7 @@ fn diff_offset(rt: &Runtime<Workspace>) -> f32 {
 }
 
 fn find_changed_file(rt: &mut Runtime<Workspace>) {
-    key(
-        rt,
-        Key::Command('f'),
-        Mods {
-            cmd: true,
-            ..Default::default()
-        },
-    );
+    cmd_key(rt, 'f');
     advance(rt, 0.2);
     assert!(element(rt, "review-file-search").focused);
     assert!(rt.find("session-search").is_none());

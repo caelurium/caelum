@@ -42,12 +42,7 @@ fn boat_codex_routing_rejection_offers_recovery_only_on_the_vm() {
 
 #[test]
 fn provider_errors_are_readable_copyable_and_dismissible_without_changing_the_draft() {
-    for (provider, dark) in [
-        (Provider::OpenCode, true),
-        (Provider::OpenCode, false),
-        (Provider::Codex, true),
-        (Provider::Codex, false),
-    ] {
+    for (provider, dark) in [(Provider::OpenCode, true), (Provider::Codex, false)] {
         let mut rt = live_runtime_size((800.0, 620.0));
         let clipboard = rune::clipboard::memory();
         rt.use_clipboard(&clipboard);

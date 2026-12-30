@@ -115,70 +115,31 @@ async fn polls_pending_complete_failed_and_expired_states() {
     };
     let route = format!("/api/integration/openai/connect/oauth/{ATTEMPT}");
 
-    let pending = Mock::given(method("GET"))
-        .and(path(route.clone()))
-        .and(query_param("location[directory]", ROOT))
-        .and(basic_auth("opencode", "fixture"))
-        .respond_with(status(json!({
-            "status": "pending",
+    for name in ["pending", "complete", "failed", "expired"] {
+        let mut state = json!({
+            "status": name,
             "time": { "created": 1000, "expires": 2000 }
-        })))
-        .mount_as_scoped(&mock)
-        .await;
-    assert!(matches!(
-        poll(mock.uri(), ATTEMPT).await.unwrap(),
-        VmChatGptLoginStatus::Pending { time } if time.expires == 2000
-    ));
-    drop(pending);
-
-    let complete = Mock::given(method("GET"))
-        .and(path(route.clone()))
-        .and(query_param("location[directory]", ROOT))
-        .and(basic_auth("opencode", "fixture"))
-        .respond_with(status(json!({
-            "status": "complete",
-            "time": { "created": 1000, "expires": 2000 }
-        })))
-        .mount_as_scoped(&mock)
-        .await;
-    assert!(matches!(
-        poll(mock.uri(), ATTEMPT).await.unwrap(),
-        VmChatGptLoginStatus::Complete { .. }
-    ));
-    drop(complete);
-
-    let failed = Mock::given(method("GET"))
-        .and(path(route.clone()))
-        .and(query_param("location[directory]", ROOT))
-        .and(basic_auth("opencode", "fixture"))
-        .respond_with(status(json!({
-            "status": "failed",
-            "message": "authorization was denied",
-            "time": { "created": 1000, "expires": 2000 }
-        })))
-        .mount_as_scoped(&mock)
-        .await;
-    assert!(matches!(
-        poll(mock.uri(), ATTEMPT).await.unwrap(),
-        VmChatGptLoginStatus::Failed { ref message, .. } if message == "authorization was denied"
-    ));
-    drop(failed);
-
-    let expired = Mock::given(method("GET"))
-        .and(path(route))
-        .and(query_param("location[directory]", ROOT))
-        .and(basic_auth("opencode", "fixture"))
-        .respond_with(status(json!({
-            "status": "expired",
-            "time": { "created": 1000, "expires": 2000 }
-        })))
-        .mount_as_scoped(&mock)
-        .await;
-    assert!(matches!(
-        poll(mock.uri(), ATTEMPT).await.unwrap(),
-        VmChatGptLoginStatus::Expired { .. }
-    ));
-    drop(expired);
+        });
+        if name == "failed" {
+            state["message"] = json!("authorization was denied");
+        }
+        let _guard = Mock::given(method("GET"))
+            .and(path(route.clone()))
+            .and(query_param("location[directory]", ROOT))
+            .and(basic_auth("opencode", "fixture"))
+            .respond_with(status(state))
+            .mount_as_scoped(&mock)
+            .await;
+        match (name, poll(mock.uri(), ATTEMPT).await.unwrap()) {
+            ("pending", VmChatGptLoginStatus::Pending { time }) => assert_eq!(time.expires, 2000),
+            ("complete", VmChatGptLoginStatus::Complete { .. }) => {}
+            ("failed", VmChatGptLoginStatus::Failed { message, .. }) => {
+                assert_eq!(message, "authorization was denied");
+            }
+            ("expired", VmChatGptLoginStatus::Expired { .. }) => {}
+            _ => panic!("unexpected login status for {name}"),
+        }
+    }
 }
 
 #[tokio::test]

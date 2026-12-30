@@ -103,6 +103,7 @@ pub struct Session {
     /// newer editor draft. The UI can explicitly restore/copy it.
     pub failed_prompt: Option<String>,
     pub draft: String,
+    prune_guard: Option<worktree_lifecycle::WorktreePruneGuard>,
     paste: paste::State,
     pub attachments: SnapshotList<Attachment>,
     pub attaching: usize,
@@ -201,6 +202,7 @@ impl Session {
             error: None,
             failed_prompt: None,
             draft: String::new(),
+            prune_guard: None,
             paste: Default::default(),
             attachments: SnapshotList::default(),
             attaching: 0,
@@ -299,34 +301,36 @@ impl Session {
             || self.title != "New session"
     }
 
-    pub fn can_send(&self) -> bool {
+    fn interaction_available(&self) -> bool {
         self.scope.provider_available()
             && self.interactive()
             && !self.rewinding()
             && !self.relocation.pending()
-            && !self.working()
-            && self.priority.is_none()
-            && self.question_wait.is_none()
+            && !self.archived()
+            && !self.forgotten()
+            && !self.archiving()
+    }
+
+    fn ready_for_input(&self) -> bool {
+        self.interaction_available()
             && self.loaded()
             && !self.loading()
             && !self.disconnected
             && !self.stopping()
-            && !self.archived()
-            && !self.forgotten()
-            && !self.archiving()
+    }
+
+    pub fn can_send(&self) -> bool {
+        self.ready_for_input()
+            && !self.working()
+            && self.priority.is_none()
+            && self.question_wait.is_none()
             && self.attaching == 0
     }
 
     /// Whether a draft may be submitted, including to the queue while working.
     pub fn can_submit(&self) -> bool {
-        self.scope.provider_available()
-            && self.interactive()
-            && !self.rewinding()
-            && !self.relocation.pending()
-            && !self.archived()
-            && !self.forgotten()
+        self.interaction_available()
             && !self.stopping()
-            && !self.archiving()
             && self.attaching == 0
             && !self.commanding()
     }
@@ -335,19 +339,7 @@ impl Session {
     /// The session may be mid-turn, but it must be connected and not busy with a
     /// lifecycle operation that would discard the reply.
     pub fn can_answer_request(&self) -> bool {
-        self.scope.provider_available()
-            && self.interactive()
-            && self.remote_id.is_some()
-            && !self.rewinding()
-            && !self.relocation.pending()
-            && self.loaded()
-            && !self.loading()
-            && !self.disconnected
-            && !self.stopping()
-            && !self.archived()
-            && !self.forgotten()
-            && !self.archiving()
-            && !self.deleting()
+        self.ready_for_input() && self.remote_id.is_some()
     }
 }
 
@@ -369,6 +361,8 @@ enum Pending {
     RegenerateTitle(usize),
     SessionFocus(usize),
     Notify,
+    RunCommand(String, u64),
+    StopCommand(String, u64),
     Load,
     Save,
     Task(Task),
@@ -376,7 +370,7 @@ enum Pending {
     Skills(Scope),
     Shells(usize, shells::Read),
     BackgroundTasks(usize, SessionKey),
-    ShellHistory(usize, SessionKey),
+    ShellHistory(usize, shells::HistoryRead),
     ListArchived(Scope),
     Archive(usize),
     DeleteSession(usize),
@@ -482,16 +476,14 @@ impl Workspace {
             return None;
         }
         let (run_id, command) = self.runner.start(&project, command)?;
-        self.next_request += 1;
-        let id = self.next_request;
-        self.outgoing.push((
-            id,
+        self.request(
             Command::RunCommand {
-                project,
+                project: project.clone(),
                 run_id,
                 command,
             },
-        ));
+            Pending::RunCommand(project, run_id),
+        );
         Some(run_id)
     }
 
@@ -502,15 +494,14 @@ impl Workspace {
         let Some(run_id) = self.runner.running_id(project) else {
             return false;
         };
-        self.next_request += 1;
-        let id = self.next_request;
-        self.outgoing.push((
-            id,
+        self.runner.stop_errors.remove(&run_id);
+        self.request(
             Command::StopCommand {
                 project: project.to_owned(),
                 run_id,
             },
-        ));
+            Pending::StopCommand(project.to_owned(), run_id),
+        );
         true
     }
 

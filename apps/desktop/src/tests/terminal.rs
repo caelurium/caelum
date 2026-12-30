@@ -167,13 +167,7 @@ fn pty_runtime_size(name: &str, size: (f32, f32)) -> (Runtime<Workspace>, PathBu
     });
     live.app.select(index);
     live.poll(&mut rune::Tx::default());
-    let app = spec();
-    let mut rt = Runtime::new(state, app.view, size, Env::new(true, 1.0));
-    rt.poll = app.poll;
-    rt.on_key = app.on_key;
-    rt.set_font_families(app.families.0, app.families.1);
-    advance(&mut rt, 0.4);
-    (rt, root)
+    (mount(state, size, 1.0, 0.4), root)
 }
 
 fn pty_runtime(name: &str) -> (Runtime<Workspace>, PathBuf) {
@@ -204,14 +198,8 @@ fn pty_two_checkouts(name: &str) -> (Runtime<Workspace>, PathBuf, String, String
     });
     live.app.select(first_index);
     live.poll(&mut rune::Tx::default());
-    let app = spec();
-    let mut rt = Runtime::new(state, app.view, (1280.0, 1000.0), Env::new(true, 1.0));
-    rt.poll = app.poll;
-    rt.on_key = app.on_key;
-    rt.set_font_families(app.families.0, app.families.1);
-    advance(&mut rt, 0.4);
     (
-        rt,
+        mount(state, (1280.0, 1000.0), 1.0, 0.4),
         root,
         first.to_string_lossy().into_owned(),
         second.to_string_lossy().into_owned(),
@@ -379,8 +367,6 @@ fn terminal_pane_reads_the_prompt_and_coexists_with_files_and_changes() {
     assert_eq!(screen.label.as_deref(), Some("Terminal output"));
     assert!(terminal_text(&rt).contains("git status"));
     assert!(terminal_text(&rt).contains("On branch main"));
-    assert!(rt.find("open-terminal").is_none());
-    assert!(rt.find("nav-terminal").is_none());
 
     click(&mut rt, "terminal-tab-1");
     advance(&mut rt, 0.2);
@@ -429,7 +415,6 @@ fn terminal_pane_reads_the_prompt_and_coexists_with_files_and_changes() {
         panel.rect
     );
     assert!(terminal_text(&rt).contains("cargo test"));
-    assert!(rt.find("nav-terminal").is_none());
 }
 
 #[test]
@@ -701,7 +686,6 @@ fn hiding_terminal_after_switching_conversations_focuses_the_displayed_draft() {
 #[test]
 fn workspace_terminal_command_matches_the_displayed_checkout_owner() {
     let mut rt = live_runtime_size((800.0, 620.0));
-    assert!(rt.find("open-terminal").is_none());
     assert!(rt.find("terminal-pane").is_none());
 
     click(&mut rt, "workspace-trigger");
@@ -719,7 +703,6 @@ fn workspace_terminal_command_matches_the_displayed_checkout_owner() {
         l.app.home_select_general();
     });
     advance(&mut rt, 0.2);
-    assert!(rt.find("open-terminal").is_none());
     click(&mut rt, "workspace-trigger");
     advance(&mut rt, 0.2);
     assert!(
@@ -746,7 +729,6 @@ fn workspace_terminal_command_matches_the_displayed_checkout_owner() {
 fn titlebar_palette_and_workspace_menu_open_the_same_terminal_pane() {
     let (mut rt, root) = pty_runtime("palette-terminal");
     let owner = root.to_string_lossy().into_owned();
-    assert!(rt.find("open-terminal").is_none());
 
     rt.update(|s, _| crate::palette::open(s));
     advance(&mut rt, 0.2);
@@ -808,7 +790,7 @@ fn negative_runtime(secondary: Scope, unbound: bool) -> (Runtime<Workspace>, Pat
     });
     live.app.select(primary);
     live.app.active_project = Some(root.to_string_lossy().into_owned());
-    let secondary = live.app.new_session(secondary);
+    let secondary = live.app.new_background_session(secondary);
     if unbound {
         live.app.sessions[secondary].unbound = true;
     }
@@ -816,12 +798,11 @@ fn negative_runtime(secondary: Scope, unbound: bool) -> (Runtime<Workspace>, Pat
     live.split.orientation = SplitOrientation::Vertical;
     live.split.active = ActivePane::Secondary;
     live.poll(&mut rune::Tx::default());
-    let app = spec();
-    let mut rt = Runtime::new(state, app.view, (1280.0, 1000.0), Env::new(true, 1.0));
-    rt.poll = app.poll;
-    rt.on_key = app.on_key;
-    rt.set_font_families(app.families.0, app.families.1);
-    advance(&mut rt, 0.4);
+    let mut rt = mount(state, (1280.0, 1000.0), 1.0, 0.4);
+    let live = crate::live::live(&rt.state);
+    assert_eq!(live.app.selected, Some(primary));
+    assert_eq!(live.secondary_session(), Some(secondary));
+    assert_eq!(crate::split::composer_target(live), Some(secondary));
     rt.update(|s, _| {
         s.live.as_mut().unwrap().panels.terminal.show_for_test();
     });

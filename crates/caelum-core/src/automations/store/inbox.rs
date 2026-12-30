@@ -1,5 +1,26 @@
-use super::{params, prune_runs, OptionalExtension, Store, Uuid};
+use super::{bounded, params, prune_runs, OptionalExtension, Store, Uuid, MAX_DETAIL_BYTES};
+
+pub(super) fn deadline_detail(deadline_ms: i64) -> String {
+    format!("Run exceeded its {} minute deadline.", deadline_ms / 60_000)
+}
+
 impl Store {
+    pub fn record_deadline_cleanup(
+        &self,
+        id: &str,
+        deadline_ms: i64,
+        cleanup: &str,
+    ) -> Result<(), String> {
+        let deadline = deadline_detail(deadline_ms);
+        let detail = bounded(&format!("{deadline}\n\n{cleanup}"), MAX_DETAIL_BYTES);
+        self.connection.execute(
+            "UPDATE automation_runs SET detail = ?3
+             WHERE id = ?1 AND terminal = 1 AND status = 'failed' AND target = 'fresh_vm' AND detail = ?2",
+            params![id, deadline, detail],
+        ).map_err(|error| error.to_string())?;
+        Ok(())
+    }
+
     pub fn cancel(&mut self, id: &str, now: i64) -> Result<(), String> {
         let tx = self.connection.transaction().map_err(|e| e.to_string())?;
         let definition:Option<String>=tx.query_row(

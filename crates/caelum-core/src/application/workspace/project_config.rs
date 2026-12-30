@@ -64,16 +64,10 @@ impl Workspace {
     /// Preferred provider for a new session in `project`, honoring `.caelum/config.toml`
     /// when that provider is available for the checkout.
     pub fn project_default_provider(&self, project: &str) -> Provider {
-        let preferred = self
-            .project_config(project)
+        self.project_config(project)
             .and_then(|c| c.defaults.provider)
-            .unwrap_or(self.preferences.default_provider);
-        let available = self.available_providers(Some(project));
-        if available.is_empty() || available.contains(&preferred) {
-            preferred
-        } else {
-            self.preferences.default_provider
-        }
+            .filter(|provider| self.available_providers(Some(project)).contains(provider))
+            .unwrap_or_else(|| self.default_provider_for(Some(project)))
     }
 
     /// Starting model/effort/agent options for a new session in `scope`, overlaying

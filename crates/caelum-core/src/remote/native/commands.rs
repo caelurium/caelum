@@ -44,6 +44,7 @@ pub(super) fn admitted(command: &Command, root: &str, runner: bool, host: Host) 
         | Command::Archive(k, _)
         | Command::DeleteSession(k)
         | Command::Details(k)
+        | Command::BranchDetails(k)
         | Command::Fork(k, _)
         | Command::EditBranch(k, ..)
         | Command::Resume(k)
@@ -62,7 +63,7 @@ pub(super) fn admitted(command: &Command, root: &str, runner: bool, host: Host) 
         Command::Approve(p, _) if p.provider == Provider::Codex.as_str() => &p.project_path,
         Command::Answer(p, _) if p.provider == Provider::Codex.as_str() => &p.project_path,
         Command::Task(Task::Image { project, source })
-            if !source.starts_with("opencode-media:") =>
+            if runner || !source.starts_with("opencode-media:") =>
         {
             project
         }
@@ -118,12 +119,20 @@ fn runner_owner(command: &Command) -> Option<&str> {
         | Command::Enqueue(k, ..)
         | Command::Steer(k, ..)
         | Command::Send(k, ..)
+        | Command::RunOpenCodeCommand(k, ..)
+        | Command::Generate(k, _)
+        | Command::CheckpointFiles(k, ..)
+        | Command::Export(k, ..)
+        | Command::Rewind { key: k, .. }
+        | Command::Fork(k, _)
+        | Command::EditBranch(k, ..)
         | Command::Shells(k)
         | Command::BackgroundTasks(k)
         | Command::Attach(k)
         | Command::Resume(k)
         | Command::History(k, _)
         | Command::Details(k)
+        | Command::BranchDetails(k)
         | Command::Archive(k, _)
         | Command::DeleteSession(k)
         | Command::Rename(k, _)

@@ -78,7 +78,7 @@ impl State {
     }
 }
 
-fn refresh_task(app: &Application, project: &str) -> Task {
+pub(crate) fn refresh_task(app: &Application, project: impl Into<String>) -> Task {
     Task::Worktrees {
         project: project.into(),
         directory: app.preferences.worktree_directory.clone(),
@@ -109,7 +109,7 @@ pub fn manage(s: &mut Workspace, project: String) {
 
 fn refresh(l: &mut Live, project: &str) {
     l.app.task(refresh_task(&l.app, project));
-    lifecycle::refresh(&mut l.app, project);
+    l.app.refresh_worktree_lifecycle(project);
 }
 
 pub(crate) fn refresh_worktrees(l: &mut Live, project: &str) {

@@ -446,6 +446,9 @@ fn boat_members_must_match_the_exact_account_machine_and_registered_root() {
         );
     }
     let host = "boat:team:vm1";
+    app.save_ssh_machine(None, host, "personal.fixture", None)
+        .unwrap();
+    assert!(crate::boat::is_host(&app, host));
     let mut args = json!({"worktree":"/work/caelum","provider":"codex","projects":[{"worktree":"/work/foreign","access":"read"}]});
     let launch = |app: &mut Workspace, args| {
         crate::boat::dispatch(app, "ssh_sessions_create", host, args).unwrap_or_else(|r| r)

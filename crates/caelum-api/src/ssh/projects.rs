@@ -55,6 +55,7 @@ impl Endpoint {
     pub(super) async fn ssh_projects(
         &self,
         machine: &Machine,
+        provider: Provider,
         args: &Value,
     ) -> Result<Option<Vec<Binding>>, Reply> {
         let explicit = args
@@ -67,11 +68,6 @@ impl Endpoint {
         };
         let root = args["worktree"].as_str().unwrap().to_owned();
         let machine = machine.clone();
-        let provider = if args["provider"] == "opencode" {
-            Provider::OpenCode
-        } else {
-            Provider::Codex
-        };
         self.workspace(
             |_| false,
             move |app| {
@@ -104,17 +100,21 @@ impl Endpoint {
         name: String,
         group: ProjectGroup,
     ) -> Result<Reply, Reply> {
-        if selector.starts_with("boat:") {
-            return self
-                .workspace(
-                    |_| true,
-                    move |app| crate::boat::save(app, &selector, &name, group),
-                )
-                .await;
-        }
-        let machine = self
-            .workspace(|_| false, move |app| Machine::resolve(app, &selector))
+        let target = self
+            .workspace(
+                |r| matches!(r, Ok((200, _))),
+                move |app| {
+                    if crate::boat::is_host(app, &selector) {
+                        return crate::boat::save(app, &selector, &name, group).map(Ok);
+                    }
+                    Ok(Err((Machine::resolve(app, &selector)?, name, group)))
+                },
+            )
             .await?;
+        let (machine, name, group) = match target {
+            Ok(reply) => return Ok(reply),
+            Err(remote) => remote,
+        };
         let paths = std::iter::once(group.worktree.clone())
             .chain(group.projects.iter().map(|p| p.worktree.clone()))
             .collect();

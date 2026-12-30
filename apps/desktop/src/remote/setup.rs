@@ -68,7 +68,7 @@ pub(super) fn view(s: &Workspace, k: &Kit, id: &str, c: &Checkout, padding: f32)
     };
     let max_height =
         rune::memo::window_layout("main-pane").map_or(144.0, |r| (r[3] * 0.24).clamp(52.0, 144.0));
-    let repository = super::status::branch(c).map_or_else(
+    let repository = c.branch().map_or_else(
         || c.source.repository.clone(),
         |branch| format!("{} · {branch}", c.source.repository),
     );

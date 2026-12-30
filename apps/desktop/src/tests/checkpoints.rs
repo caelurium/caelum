@@ -61,13 +61,22 @@ fn antigravity_checkpoints_review_local_files_before_restore() {
             request,
             Ok(Reply::Task(TaskReply::CheckpointDiff(CheckpointDiff {
                 paths: vec!["src/main.rs".into()],
-                diff: "+reviewed".into(),
+                diff: "--- a/src/main.rs\n+++ b/src/main.rs\n@@ -1 +1 @@\n--- old\n+++ new\n"
+                    .into(),
                 working_tree: "review-tree".into(),
                 truncated: false,
             }))),
         ));
     });
     advance(&mut rt, 0.2);
+    let rows = rt.elements();
+    assert!(rows.iter().any(|e| e.text.as_deref() == Some("--- old")));
+    assert!(rows.iter().any(|e| e.text.as_deref() == Some("+++ new")));
+    assert!(
+        !rows
+            .iter()
+            .any(|e| e.text.as_deref() == Some("--- a/src/main.rs"))
+    );
     click(&mut rt, "checkpoint-restore");
     click(&mut rt, "confirm-checkpoint-restore");
     assert!(

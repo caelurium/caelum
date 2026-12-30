@@ -7,7 +7,7 @@ use super::worktree_lifecycle::{
     DEFAULT_WORKTREE_IDLE_DAYS, MAX_WORKTREE_IDLE_DAYS, MIN_WORKTREE_IDLE_DAYS,
 };
 use crate::application::{
-    Command, Event, Provider, QueuedPrompt, Reply, Scope, Task, TaskReply, Workspace,
+    Attachment, Command, Event, Provider, QueuedPrompt, Reply, Scope, Task, TaskReply, Workspace,
 };
 
 const WEEK_MS: u64 = 7 * 24 * 60 * 60 * 1_000;
@@ -61,7 +61,6 @@ fn refresh_carries_live_activity_and_accepts_the_current_generation() {
     let index = app.new_session(scope("/linked"));
     app.sessions[index].last_activity = Some(5_000);
     app.sessions[index].conversation.set_working(true);
-    app.preferences.worktree_directory = "/custom-worktrees".into();
     app.preferences.worktree_idle_days = 14;
 
     app.refresh_worktree_lifecycle("/linked");
@@ -255,6 +254,164 @@ fn running_targets_are_flagged_busy_for_the_worker_to_skip() {
         .error
         .as_deref()
         .is_some_and(|error| error.contains("cleaned up")));
+}
+
+#[test]
+fn manual_and_weekly_prune_recheck_unsent_work_after_an_idle_preview() {
+    use WorktreeLifecycleFlag::{CleanIdle, Merged};
+
+    for automatic in [false, true] {
+        let mut app = Workspace::default();
+        let targets = ["/draft", "/attachment", "/side", "/context", "/idle"].map(|path| {
+            app.project_roots.insert(path.into(), "/main".into());
+            app.managed_worktrees.insert(path.into());
+            lifecycle(path, vec![Merged, CleanIdle])
+        });
+        app.refresh_worktree_lifecycle("/main");
+        let (id, _) = find_task(&mut app, |task| {
+            matches!(task, Task::WorktreeLifecycle { .. })
+        })
+        .unwrap();
+        completed(
+            &mut app,
+            id,
+            TaskReply::WorktreeLifecycle(snapshot("/main", targets.to_vec())),
+        );
+
+        let draft = app.new_session(scope("/draft"));
+        app.sessions[draft].draft = "unsent".into();
+        let attached = app.new_session(scope("/attachment"));
+        app.sessions[attached].attachments.push(Attachment::new(
+            "file.rs".into(),
+            "context".into(),
+            None,
+            false,
+        ));
+        let side = app.new_session(scope("/side"));
+        let context = app.new_session(scope("/context"));
+        app.sessions[side].side_draft = "unsent question".into();
+        app.sessions[context].side_attachments.push(Attachment::new(
+            "side.rs".into(),
+            "context".into(),
+            None,
+            false,
+        ));
+        assert!(app.worktree_in_use("/side"));
+        assert!(app.worktree_in_use("/context"));
+
+        if automatic {
+            app.set_weekly_worktree_cleanup(true);
+            app.poll_worktree_cleanup(0);
+            app.poll_worktree_cleanup(WEEK_MS);
+        } else {
+            app.prune_merged_worktrees("/main", targets.to_vec());
+        }
+        let (_, task) =
+            find_task(&mut app, |task| matches!(task, Task::PruneMerged { .. })).unwrap();
+        let Task::PruneMerged {
+            guard: Some(guard), ..
+        } = task
+        else {
+            panic!("expected a prune reservation")
+        };
+        assert!(guard.busy("/draft"));
+        assert!(guard.busy("/attachment"));
+        assert!(guard.busy("/side"));
+        assert!(guard.busy("/context"));
+        assert!(guard.is_reserved("/idle"));
+        assert!(!guard.busy("/idle"));
+    }
+}
+
+#[test]
+fn reserved_checkout_rejects_draft_retarget_and_general_attachment_until_release() {
+    let mut app = Workspace::default();
+    for path in ["/main", "/linked"] {
+        app.projects.push(ProjectInfo {
+            path: path.into(),
+            name: path.into(),
+        });
+    }
+    app.project_roots.insert("/linked".into(), "/main".into());
+    app.managed_worktrees.insert("/linked".into());
+    let draft = app.new_thread(scope("/main"), None);
+    app.sessions[draft].sync_draft_text("keep this draft");
+    let general = app.new_background_general_draft(Provider::Codex);
+    app.sessions[general].sync_draft_text("general draft");
+    app.prune_merged_worktrees(
+        "/main",
+        vec![lifecycle("/linked", vec![WorktreeLifecycleFlag::Merged])],
+    );
+    let (id, _) = find_task(&mut app, |task| matches!(task, Task::PruneMerged { .. })).unwrap();
+    assert!(app.retarget_session(draft, "/linked").is_err());
+    assert_eq!(app.sessions[draft].scope.project, "/main");
+    assert!(!app.attach_to_project(general, "/linked".into()));
+    assert!(app.sessions[general].unbound);
+
+    app.apply(Event::Completed(id, Err("cleanup cancelled".into())));
+    assert_eq!(app.retarget_session(draft, "/linked"), Ok(true));
+    assert_eq!(app.sessions[draft].draft, "keep this draft");
+    assert!(app.attach_to_project(general, "/linked".into()));
+    assert_eq!(app.sessions[general].draft, "general draft");
+}
+
+#[test]
+fn composer_activity_after_dispatch_protects_only_the_affected_reservations() {
+    let mut app = Workspace::default();
+    let paths = [
+        "/typed", "/side", "/image", "/direct", "/home", "/summary", "/idle",
+    ];
+    let targets = paths.map(|path| {
+        app.project_roots.insert(path.into(), "/main".into());
+        app.managed_worktrees.insert(path.into());
+        lifecycle(path, vec![WorktreeLifecycleFlag::Merged])
+    });
+    let typed = app.new_session(scope("/typed/sub"));
+    let image = app.new_session(scope("/image"));
+    let direct = app.new_session(scope("/direct"));
+    let parent = app.new_session(scope("/summary"));
+    app.projects.push(ProjectInfo {
+        name: "Home target".into(),
+        path: "/home".into(),
+    });
+    app.home_select_project("/home".into());
+    app.home.draft.attachments.push(Attachment::new(
+        "notes.rs".into(),
+        "context".into(),
+        None,
+        false,
+    ));
+    app.prune_merged_worktrees("/main", targets.to_vec());
+    let (_, task) = find_task(&mut app, |task| matches!(task, Task::PruneMerged { .. })).unwrap();
+    let Task::PruneMerged {
+        guard: Some(guard), ..
+    } = task
+    else {
+        panic!("expected a prune reservation")
+    };
+    assert!(paths
+        .iter()
+        .all(|path| guard.is_reserved(path) && !guard.busy(path)));
+
+    app.sessions[typed].sync_draft_text("new draft");
+    let side = app.new_background_session(scope("/side"));
+    app.sessions[side].sync_side_draft_text("new question");
+    app.attach_image(image, "paste.png".into(), vec![1]);
+    app.attach(
+        direct,
+        Attachment::new("file.rs".into(), "context".into(), None, false),
+    );
+    let transferred = app.home_project_draft().unwrap();
+    assert_eq!(app.sessions[transferred].attachments.len(), 1);
+    app.start_fresh_with_summary(parent).unwrap();
+
+    assert!(guard.busy("/typed"));
+    assert!(guard.busy("/side"));
+    assert!(guard.busy("/image"));
+    assert!(guard.busy("/direct"));
+    assert!(guard.busy("/home"));
+    assert!(guard.busy("/summary"));
+    assert!(!guard.busy("/idle"));
 }
 
 #[test]

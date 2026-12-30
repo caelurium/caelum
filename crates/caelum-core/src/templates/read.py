@@ -24,10 +24,12 @@ def files():
             for i, entry in enumerate(directory):
                 if i >= 4096:
                     raise ValueError("Too many entries in .caelum/commands")
+                if entry.name[:-3] in reserved:
+                    continue
                 if re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}\.md", entry.name):
                     names.append(entry.name)
         result = []
-        for name in sorted(names):
+        for name in sorted(names, key=lambda filename: filename[:-3]):
             try:
                 fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=root)
             except OSError:

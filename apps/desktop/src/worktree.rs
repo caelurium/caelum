@@ -196,15 +196,6 @@ pub(crate) fn discard_stale(l: &mut Live) {
     }
 }
 
-pub(crate) fn open_from(
-    s: &mut Workspace,
-    project: String,
-    provider: Provider,
-    base: Option<&str>,
-) {
-    start(s, project, provider, base, Destination::navigation(live(s)));
-}
-
 fn start(
     s: &mut Workspace,
     project: String,
@@ -235,10 +226,7 @@ fn start(
     };
     form.sync(&l.app);
     l.app.refresh_project_config(&project);
-    l.app.task(Task::Worktrees {
-        project,
-        directory: l.app.preferences.worktree_directory.clone(),
-    });
+    l.app.task(crate::checkouts::refresh_task(&l.app, project));
     l.panels.worktree_form = Some(Box::new(form));
     if !embedded {
         l.panels.focus_route("worktree-branch");
@@ -492,10 +480,7 @@ pub fn view(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {
     let busy = matches!(form.phase, Phase::Submitted(..))
         || task.as_ref().is_some_and(|task| l.app.services.busy(task));
     let editable = task.is_some() && !busy && crate::remote::native::git_ready(l, &form.project);
-    let refresh = Task::Worktrees {
-        project: form.project.clone(),
-        directory: l.app.preferences.worktree_directory.clone(),
-    };
+    let refresh = crate::checkouts::refresh_task(&l.app, &form.project);
     let listing = l
         .app
         .services
@@ -506,7 +491,7 @@ pub fn view(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {
         format!(
             "{} · {}",
             crate::checkouts::checkout_label(&l.app, &form.project),
-            ui::provider_name(form.provider)
+            form.provider.name()
         ),
         k,
     ));

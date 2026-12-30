@@ -256,9 +256,40 @@ fn home_round_trips_and_older_snapshots_default_to_an_empty_home() {
         Ok(Reply::Snapshot(Some(Box::new(restored)))),
     ));
     assert_eq!(fresh.home.draft, snapshot.home);
-    fresh.home.draft.text = "Typing during launch".into();
-    fresh.home.restore(HomeDraft::default());
-    assert_eq!(fresh.home.draft.text, "Typing during launch");
+}
+
+#[test]
+fn home_send_during_load_preserves_the_launch_draft_and_saved_workspace() {
+    let saved = workspace().snapshot();
+    let mut app = Workspace::default();
+    app.enable_store("/unused-in-home-test".into());
+    let (load, Command::Load(_)) = app.commands().pop().unwrap() else {
+        panic!("expected startup load");
+    };
+    app.home.draft.text = "Typing during launch".into();
+    assert_eq!(app.send_home(), None);
+    assert!(app.sessions.is_empty());
+    assert!(app.commands().is_empty());
+
+    app.apply(Event::Completed(
+        load,
+        Ok(Reply::Snapshot(Some(Box::new(saved.clone())))),
+    ));
+    assert_eq!(app.home.draft.text, "Typing during launch");
+    let next = app
+        .commands()
+        .into_iter()
+        .find_map(|(_, command)| match command {
+            Command::Save(_, snapshot) => Some(snapshot),
+            _ => None,
+        })
+        .expect("save the launch draft");
+    assert_eq!(next.home, app.home.draft);
+    assert_eq!(next.projects, saved.projects);
+    assert_eq!(next.open_tabs, saved.open_tabs);
+    assert_eq!(next.sessions.len(), 1);
+    assert_eq!(next.sessions[0].local_id, saved.sessions[0].local_id);
+    assert_eq!(next.sessions[0].draft, saved.sessions[0].draft);
 }
 
 #[test]

@@ -1,7 +1,7 @@
 use std::{
     io::{self, Read},
     path::{Path, PathBuf},
-    process::{Child, Command, Stdio},
+    process::Command,
     sync::mpsc,
     thread,
     time::{Duration, Instant},
@@ -10,6 +10,8 @@ use std::{
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 use time::{format_description::well_known::Rfc3339, OffsetDateTime};
+
+use crate::automations::executor::process::{configure_capture, terminate};
 
 const MAX_RESPONSE_BYTES: usize = 8 * 1024 * 1024;
 const TIMEOUT: Duration = Duration::from_secs(20);
@@ -27,17 +29,10 @@ impl Client {
     }
 
     pub(super) fn api(&self, project: &Path, arguments: &[String]) -> Result<Vec<u8>, String> {
-        let mut command = Command::new(&self.program);
+        let mut command = crate::github::github_command(&self.program, project);
         command
             .args(["api", "--hostname", "github.com"])
-            .args(arguments)
-            .current_dir(project)
-            .stdin(Stdio::null())
-            .env_remove("GH_REPO")
-            .env("GH_PROMPT_DISABLED", "1")
-            .env("GH_PAGER", "cat")
-            .env("GH_SPINNER_DISABLED", "1")
-            .env("GH_NO_UPDATE_NOTIFIER", "1");
+            .args(arguments);
         checked_output(command, TIMEOUT)
     }
 
@@ -63,15 +58,7 @@ impl Client {
 }
 
 fn checked_output(mut command: Command, timeout: Duration) -> Result<Vec<u8>, String> {
-    command
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-    #[cfg(unix)]
-    {
-        use std::os::unix::process::CommandExt;
-        command.process_group(0);
-    }
+    configure_capture(&mut command);
     let mut child = command
         .spawn()
         .map_err(|error| format!("Could not start the GitHub CLI: {error}"))?;
@@ -154,17 +141,6 @@ fn checked_output(mut command: Command, timeout: Duration) -> Result<Vec<u8>, St
         return Err(format!("GitHub request failed: {message}"));
     }
     Ok(stdout)
-}
-
-fn terminate(child: &mut Child, process_group: i32) {
-    #[cfg(unix)]
-    if let Some(pid) = rustix::process::Pid::from_raw(process_group) {
-        let _ = rustix::process::kill_process_group(pid, rustix::process::Signal::KILL);
-    }
-    #[cfg(not(unix))]
-    let _ = process_group;
-    let _ = child.kill();
-    let _ = child.wait();
 }
 
 fn read_bounded(pipe: impl Read) -> io::Result<Vec<u8>> {
@@ -291,11 +267,9 @@ mod tests {
 
     #[test]
     fn remote_text_is_single_line_and_bounded() {
-        let cleaned = text("name\nwith\tcontrol\u{1b}[31m and spaces   ", 16);
-        assert!(!cleaned.contains('\n'));
-        assert!(!cleaned.contains('\t'));
-        assert!(!cleaned.contains('\u{1b}'));
-        assert!(cleaned.chars().count() <= 16);
+        let input = "a\nb\tc   d\x1b[31m  ";
+        assert_eq!(text(input, 32), "a b c d [31m");
+        assert_eq!(text(input, 10), "a b c d [3");
         assert_eq!(text("", 16), "");
     }
 }

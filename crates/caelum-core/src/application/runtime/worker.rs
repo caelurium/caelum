@@ -19,6 +19,7 @@ const HISTORY_LIMIT: usize = 2;
 const ACTIONS_LIMIT: usize = 4;
 const CONTROL_LIMIT: usize = 2;
 const FOCUS_LIMIT: usize = 2;
+const RUNNER_LIMIT: usize = 1;
 
 pub(super) struct Mailboxes {
     normal: mpsc::Sender<Request>,
@@ -26,15 +27,22 @@ pub(super) struct Mailboxes {
     actions: mpsc::Sender<Request>,
     control: mpsc::Sender<Request>,
     focus: mpsc::Sender<Request>,
+    runner: mpsc::Sender<Request>,
 }
 
 impl Mailboxes {
     pub(super) fn try_send(&self, id: u64, command: Command) -> Result<(), String> {
+        // Serialize launch and stop, not the child processes. Stop must never
+        // overtake a launch that has not registered its process yet.
         let queue = if matches!(
+            command,
+            Command::RunCommand { .. } | Command::StopCommand { .. }
+        ) {
+            &self.runner
+        } else if matches!(
             command,
             Command::Cancel(_)
                 | Command::Steer(..)
-                | Command::StopCommand { .. }
                 | Command::Remote(crate::remote::Operation::Interrupt(..))
                 | Command::Task(Task::Shell { stop: true, .. })
                 | Command::Approve(..)
@@ -95,13 +103,19 @@ impl Workers {
         let (actions_tx, actions) = mpsc::channel(128);
         let (control_tx, control) = mpsc::channel(128);
         let (focus_tx, focus) = mpsc::channel(16);
+        let (runner_tx, runner) = mpsc::channel(128);
         let (stop, stopped) = oneshot::channel();
         let thread = thread::Builder::new()
             .name("caelum-commands".into())
             .spawn(move || {
                 let runtime = tokio::runtime::Builder::new_current_thread()
                     .max_blocking_threads(
-                        NORMAL_LIMIT + HISTORY_LIMIT + ACTIONS_LIMIT + CONTROL_LIMIT + FOCUS_LIMIT,
+                        NORMAL_LIMIT
+                            + HISTORY_LIMIT
+                            + ACTIONS_LIMIT
+                            + CONTROL_LIMIT
+                            + FOCUS_LIMIT
+                            + RUNNER_LIMIT,
                     )
                     .build()
                     .expect("start command runtime");
@@ -129,6 +143,7 @@ impl Workers {
                                 dispatch(history, HISTORY_LIMIT, run.clone()),
                                 dispatch(actions, ACTIONS_LIMIT, run.clone()),
                                 dispatch(focus, FOCUS_LIMIT, run.clone()),
+                                dispatch(runner, RUNNER_LIMIT, run.clone()),
                                 dispatch(control, CONTROL_LIMIT, run),
                             );
                         } => {}
@@ -144,6 +159,7 @@ impl Workers {
                 actions: actions_tx,
                 control: control_tx,
                 focus: focus_tx,
+                runner: runner_tx,
             },
             Self { thread, stop },
         )

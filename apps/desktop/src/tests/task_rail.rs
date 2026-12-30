@@ -85,6 +85,33 @@ fn task_rail_header_keeps_the_active_step_readable_in_a_narrow_split() {
 }
 
 #[test]
+fn terminal_plans_are_dismissible_but_only_success_reports_completion() {
+    let mut rt = design_runtime("composer-long", (1280.0, 900.0));
+    for (status, expected) in [
+        ("failed", "1 failed"),
+        ("cancelled", "1 skipped"),
+        ("completed", "All steps completed"),
+    ] {
+        rt.update(|s, _| {
+            s.live.as_mut().unwrap().app.sessions[0].conversation.apply(
+                Provider::OpenCode,
+                "todo.updated",
+                &json!({"todos": [
+                    {"content": "Read code", "status": "completed"},
+                    {"content": "Run checks", "status": status}
+                ]}),
+            );
+        });
+        advance(&mut rt, 0.2);
+        let header = element(&rt, "live-task-rail-toggle-0").path;
+        assert!(rt.elements().iter().any(|e| !e.exiting
+            && e.path.starts_with(&header)
+            && e.text.as_deref() == Some(expected)));
+        assert!(rt.find("live-task-rail-dismiss-0").is_some());
+    }
+}
+
+#[test]
 fn task_rail_renders_collapsed_expands_steers_pending_step_and_dismisses_when_finished() {
     let mut rt = design_runtime("composer-long", (1280.0, 900.0));
     rt.update(|s, _| {

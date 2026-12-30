@@ -272,3 +272,46 @@ fn partial_launch_updates_preserve_role_prompt_and_report_and_only_link_structur
         |(_, cmd)| matches!(cmd, Command::Resume(key) if key.scope == scope() && key.id == "child")
     ));
 }
+
+#[test]
+fn replay_keeps_interleaved_tools_in_launch_order_and_accepts_late_output() {
+    let updates = [
+        json!({"sessionUpdate":"tool_call","toolCallId":"plan","name":"run_command",
+            "rawInput":{"CommandLine":"cargo check"}}),
+        json!({"sessionUpdate":"agent_message_chunk","text":"checking"}),
+        json!({"sessionUpdate":"tool_call","toolCallId":"read","name":"read_file",
+            "rawInput":"{\"Path\":\"/project/lib.rs\"}"}),
+        json!({"sessionUpdate":"plan","entries":[{"content":"Check the result","status":"pending"}]}),
+        json!({"sessionUpdate":"tool_call_update","toolCallId":"read","status":"completed",
+            "rawOutput":"1: fn main() {}"}),
+        json!({"sessionUpdate":"tool_call_update","toolCallId":"plan",
+            "rawOutput":{"output":"Created At: 10\nCommand output:\nok"}}),
+        json!({"sessionUpdate":"tool_call_update","toolCallId":"plan",
+            "status":"completed","rawOutput":{"exitCode":0}}),
+    ];
+    let page = crate::antigravity::protocol::history_from_updates(
+        &updates,
+        "parent",
+        &Default::default(),
+        Some("/project".as_ref()),
+    );
+    assert_eq!(page.data.len(), 4);
+    assert_eq!(page.data[0]["output"], "ok");
+    assert_eq!(page.data[0]["metadata"]["exitCode"], 0);
+    assert_eq!(page.data[1]["text"], "checking");
+    assert_eq!(page.data[2]["output"], "fn main() {}");
+    assert_eq!(page.data[3]["id"], "acp-plan");
+
+    let mut conversation = crate::application::Conversation::default();
+    conversation.history(Provider::Antigravity, &page.data, false);
+    conversation.apply(
+        Provider::Antigravity,
+        "tool_call_update",
+        &json!({"toolCallId":"plan","rawOutput":{"output":"late"}}),
+    );
+    let entry = &conversation.entries[0];
+    assert_eq!(entry.output, "late");
+    assert!(entry.complete());
+    assert_eq!(entry.metadata["exitCode"], 0);
+    assert!(entry.input.contains("cargo check"));
+}

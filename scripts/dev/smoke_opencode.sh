@@ -12,4 +12,6 @@ EOF
 chmod 700 "$home/isolated"
 "$home/isolated" opencode --version
 cargo test --locked -p caelum-core --config "target.'cfg(unix)'.runner=['$home/isolated']" \
-    opencode::tests::smoke:: -- --ignored --test-threads=1
+    --lib -- --ignored --exact --test-threads=1 \
+    opencode::tests::smoke::real_concurrent_sessions_survive_provider_restart \
+    opencode::tests::smoke::real_background_shell_lifecycle_smoke

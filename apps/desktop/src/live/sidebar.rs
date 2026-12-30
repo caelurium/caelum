@@ -4,6 +4,7 @@ mod feed;
 mod group;
 mod icons;
 mod list;
+mod recency;
 mod reorder;
 mod row;
 mod sections;
@@ -29,26 +30,9 @@ use crate::{
 use feed::Feed;
 use group::Item;
 pub(crate) use icons::decode as decode_project_icon;
+use recency::Recency;
 pub(crate) use sections::open_section;
 pub(crate) const SESSION_ROW_HEIGHT: f32 = row::HEIGHT + row::GAP;
-
-enum Recency {
-    Paused {
-        displayed_at: u64,
-    },
-    Showing {
-        displayed_at: u64,
-        wake_at: Option<u64>,
-    },
-}
-
-impl Recency {
-    fn displayed_at(&self) -> u64 {
-        match self {
-            Self::Paused { displayed_at } | Self::Showing { displayed_at, .. } => *displayed_at,
-        }
-    }
-}
 
 pub struct State {
     sections: sections::Sections,
@@ -233,27 +217,7 @@ impl State {
         }
         if clock && !app.window_background {
             let now = caelum_core::application::presentation::now();
-            changed |= self
-                .visible
-                .rows()
-                .filter_map(|row| row.last_activity(app))
-                .any(|at| age(Some(at), self.displayed_at()).0 != age(Some(at), now).0);
-            let deadline = self
-                .visible
-                .rows()
-                .filter_map(|row| age(row.last_activity(app), now).1)
-                .min();
-            if let Some(at) = deadline
-                && !matches!(self.recency, Recency::Showing { wake_at: Some(wake), .. } if wake == at && now < wake)
-            {
-                tx.wake_after(std::time::Duration::from_millis(
-                    at.saturating_sub(now).max(1),
-                ));
-            }
-            self.recency = Recency::Showing {
-                displayed_at: now,
-                wake_at: deadline,
-            };
+            changed |= self.recency.refresh(&self.visible, app, now, tx);
         } else {
             self.set_display_clock(self.displayed_at());
         }

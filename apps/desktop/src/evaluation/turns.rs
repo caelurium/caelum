@@ -198,8 +198,7 @@ pub(super) fn timeline_page(l: &mut crate::live::Live) {
             "status":if i == 4 { "inProgress" } else { "completed" }
         })
     }).collect();
-    l.app.preferences.theme_family = "vercel".into();
-    l.app.preferences.accent_color = "theme".into();
+    super::vercel_theme(l, true);
     let session = &mut l.app.sessions[0];
     session.remote_id = Some("timeline-page".into());
     session.conversation = Default::default();

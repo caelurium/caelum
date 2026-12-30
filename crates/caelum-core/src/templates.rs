@@ -19,16 +19,17 @@ pub struct Template {
     body: String,
 }
 
+fn reserved_names() -> impl Iterator<Item = &'static str> {
+    std::iter::once("ask").chain(crate::application::commands::COMMANDS.iter().map(|c| c.0))
+}
+
 fn valid_name(name: &str) -> bool {
     (1..=64).contains(&name.len())
         && name.as_bytes()[0].is_ascii_alphanumeric()
         && name
             .bytes()
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_'))
-        && name != "ask"
-        && !crate::application::commands::COMMANDS
-            .iter()
-            .any(|(n, _, _)| *n == name)
+        && !reserved_names().any(|reserved| reserved == name)
 }
 
 impl Template {
@@ -218,11 +219,14 @@ pub(crate) fn load(project: &str) -> Result<Vec<Template>, String> {
     with_user(read_dir(Path::new(project))?)
 }
 
-pub(crate) const REMOTE_READ: &str = concat!(
-    "python3 -I - <<'CAELUM_TEMPLATES'\n",
-    include_str!("templates/read.py"),
-    "\nCAELUM_TEMPLATES\n"
-);
+pub(crate) fn remote_read() -> String {
+    let reserved = serde_json::json!(reserved_names().collect::<Vec<_>>());
+    format!(
+        "python3 -I - <<'CAELUM_TEMPLATES'\nreserved = {reserved}\n{}\nCAELUM_TEMPLATES\n",
+        include_str!("templates/read.py")
+    )
+}
+
 pub(crate) const REMOTE_LIMIT: usize = COUNT_LIMIT * (FILE_LIMIT.div_ceil(3) * 4 + 128) + 4;
 
 fn remote_files(output: &[u8]) -> Result<Vec<(String, String)>, String> {

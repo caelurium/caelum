@@ -834,3 +834,43 @@ fn saved_working_set_restores_the_dragged_order_without_reopening_closed_tabs() 
     assert!(tab(&rt, 7).is_none());
     assert!(tab(&rt, 6).unwrap().rect[0] < tab(&rt, 4).unwrap().rect[0]);
 }
+
+#[test]
+fn project_rail_adds_the_switcher_only_below_the_exact_fit() {
+    use caelum_core::application::{Provider, Scope};
+
+    for dark in [false, true] {
+        let mut state = Workspace::live(None);
+        let l = live_mut(&mut state);
+        l.panels.screen = crate::panels::Screen::Conversation;
+        l.app.preferences.pinned_projects = vec!["/project".into()];
+        for title in ["One", "Two"] {
+            let index = l.app.new_session(Scope {
+                project: "/project".into(),
+                provider: Provider::Codex,
+            });
+            l.app.sessions[index].title = title.into();
+            l.app.sessions[index].remote_id = Some(title.into());
+            l.sync_tabs();
+        }
+        let mut rt = Runtime::new(
+            state,
+            |s, cx| {
+                let width = cx.layout_size("strip").map(|size| size[0]);
+                let k = rune_kit::Kit::neutral(cx.system_dark());
+                crate::ui::tabs::strip(s, &k, width).key("strip")
+            },
+            (325., 40.),
+            Env::new(dark, 1.),
+        );
+        // One badge with divider and gaps (35), two tabs (140 + 124),
+        // two gaps (6) and the new-thread button (20).
+        advance(&mut rt, 0.4);
+        assert!(rt.find("t-project-/project").is_some());
+        assert!(tab(&rt, 0).is_some() && tab(&rt, 1).is_some());
+        assert!(rt.find("thread-switcher-trigger").is_none());
+        rt.set_viewport((324., 40.), 1.);
+        advance(&mut rt, 0.4);
+        assert!(rt.find("thread-switcher-trigger").is_some());
+    }
+}

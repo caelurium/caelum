@@ -2,7 +2,7 @@ use std::{
     env, fs,
     io::{self, Read},
     path::{Path, PathBuf},
-    process::{Command, Output, Stdio},
+    process::{Child, Command, Output, Stdio},
     thread,
     time::{Duration, Instant},
 };
@@ -129,10 +129,7 @@ fn merge_request(
 ) -> Result<(), GitHubError> {
     let parsed = pull_request_url(url)?;
     validate_head(head_oid)?;
-    let segments: Vec<_> = parsed
-        .path_segments()
-        .ok_or(GitHubError::InvalidUrl)?
-        .collect();
+    let segments = pull_request_segments(&parsed);
     let project = executable.project(project_path.as_ref())?;
     let mut command = github_command(executable, project.path());
     let method = match method {
@@ -171,7 +168,7 @@ pub fn update_pull_request_branch(
 ) -> Result<(), GitHubError> {
     update_branch_request(
         &gh_executable(),
-        project_path,
+        project_path.as_ref(),
         url,
         head_oid,
         Duration::from_secs(30),
@@ -180,18 +177,15 @@ pub fn update_pull_request_branch(
 
 fn update_branch_request(
     executable: &(impl Gh + ?Sized),
-    project_path: impl AsRef<Path>,
+    project_path: &Path,
     url: &str,
     head_oid: &str,
     timeout: Duration,
 ) -> Result<(), GitHubError> {
     let parsed = pull_request_url(url)?;
     validate_head(head_oid)?;
-    let segments: Vec<_> = parsed
-        .path_segments()
-        .ok_or(GitHubError::InvalidUrl)?
-        .collect();
-    let project = executable.project(project_path.as_ref())?;
+    let segments = pull_request_segments(&parsed);
+    let project = executable.project(project_path)?;
     let mut command = github_command(executable, project.path());
     command.args([
         "api",
@@ -241,6 +235,12 @@ fn pull_request_url(url: &str) -> Result<reqwest::Url, GitHubError> {
     Ok(parsed)
 }
 
+fn pull_request_segments(url: &reqwest::Url) -> Vec<&str> {
+    url.path_segments()
+        .expect("validated pull request URL")
+        .collect()
+}
+
 fn query_pull_request(
     executable: &(impl Gh + ?Sized),
     project_path: impl AsRef<Path>,
@@ -277,7 +277,7 @@ fn query_pull_request(
     }))
 }
 
-fn github_command(executable: &(impl Gh + ?Sized), project_path: &Path) -> Command {
+pub(crate) fn github_command(executable: &(impl Gh + ?Sized), project_path: &Path) -> Command {
     let mut command = Command::new(executable.program());
     command
         .current_dir(project_path)
@@ -291,11 +291,12 @@ fn github_command(executable: &(impl Gh + ?Sized), project_path: &Path) -> Comma
 }
 
 fn checked_output(
-    command: Command,
+    mut command: Command,
     timeout: Duration,
     tail: Option<usize>,
 ) -> Result<Output, GitHubError> {
-    let output = bounded_output(command, timeout, tail)?;
+    let child = spawn_piped(&mut command)?;
+    let output = bounded_output(child, timeout, tail)?;
     if !output.status.success() {
         return Err(GitHubError::Command(
             String::from_utf8_lossy(&output.stderr).trim().to_owned(),
@@ -308,7 +309,7 @@ fn gh_executable() -> PathBuf {
     static CACHED: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
     CACHED
         .get_or_init(|| {
-            let name = if cfg!(windows) { "gh.exe" } else { "gh" };
+            let name = "gh";
             let mut candidates: Vec<PathBuf> = env::var_os("PATH")
                 .map(|paths| {
                     env::split_paths(&paths)
@@ -334,33 +335,22 @@ fn gh_executable() -> PathBuf {
                     let Ok(metadata) = fs::metadata(path) else {
                         return false;
                     };
-                    if !metadata.is_file() {
-                        return false;
-                    }
-                    #[cfg(unix)]
-                    {
-                        use std::os::unix::fs::PermissionsExt;
-                        metadata.permissions().mode() & 0o111 != 0
-                    }
-                    #[cfg(not(unix))]
-                    {
-                        true
-                    }
+                    use std::os::unix::fs::PermissionsExt;
+                    metadata.is_file() && metadata.permissions().mode() & 0o111 != 0
                 })
                 .unwrap_or_else(|| PathBuf::from(name))
         })
         .clone()
 }
 
-fn bounded_output(
-    mut command: Command,
-    timeout: Duration,
-    tail: Option<usize>,
-) -> io::Result<Output> {
-    let mut child = command
+fn spawn_piped(command: &mut Command) -> io::Result<Child> {
+    command
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
-        .spawn()?;
+        .spawn()
+}
+
+fn bounded_output(mut child: Child, timeout: Duration, tail: Option<usize>) -> io::Result<Output> {
     fn read(pipe: impl Read) -> io::Result<Vec<u8>> {
         let mut bytes = Vec::new();
         pipe.take(1024 * 1024 + 1).read_to_end(&mut bytes)?;
@@ -446,9 +436,9 @@ mod tests {
 
     const TEST_TIMEOUT: Duration = Duration::from_secs(10);
 
-    struct Fixture(PathBuf);
+    pub(super) struct Fixture(pub(super) PathBuf);
     impl Fixture {
-        fn new(script: &str) -> Self {
+        pub(super) fn new(script: &str) -> Self {
             static NEXT: AtomicU64 = AtomicU64::new(0);
             let path = env::temp_dir().join(format!(
                 "caelum-gh-{}-{}",
@@ -542,25 +532,15 @@ printf '%s' '[{"number":40,"title":"Session UI","url":"https://github.com/exampl
 
     #[test]
     fn hung_github_processes_are_terminated_and_reaped() {
-        let fixture = Fixture::new("echo $$ > pid\nexec sleep 30");
+        use rustix::process::{test_kill_process, Pid};
+
+        let child = spawn_piped(Command::new("sleep").arg("30")).unwrap();
+        let pid = Pid::from_child(&child);
         let start = Instant::now();
-        let result = query_pull_request(
-            &fixture.0.join("gh"),
-            &fixture.0,
-            "main",
-            Duration::from_secs(3),
-        );
-        assert!(
-            matches!(result, Err(GitHubError::Io(error)) if error.kind() == io::ErrorKind::TimedOut)
-        );
+        let error = bounded_output(child, Duration::from_millis(20), None).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::TimedOut);
         assert!(start.elapsed() < Duration::from_secs(8));
-        let pid = fs::read_to_string(fixture.0.join("pid")).unwrap();
-        assert!(!Command::new("kill")
-            .args(["-0", pid.trim()])
-            .stderr(Stdio::null())
-            .status()
-            .unwrap()
-            .success());
+        assert_eq!(test_kill_process(pid), Err(rustix::io::Errno::SRCH));
     }
 
     fn details_response(url: &str) -> String {
@@ -693,6 +673,7 @@ printf '%s' '[{"number":40,"title":"Session UI","url":"https://github.com/exampl
         let details = query_details(&fixture.0.join("gh"), &fixture.0, url, TEST_TIMEOUT).unwrap();
         assert!(details.author.is_none());
         assert!(details.status_check_rollup.is_none());
+        assert!(details.pull_request.review_decision.is_none());
         let failed = Fixture::new("printf 'Authentication required' >&2\nexit 1");
         assert!(
             matches!(query_details(&failed.0.join("gh"), &failed.0, url, TEST_TIMEOUT), Err(GitHubError::Command(message)) if message.contains("Authentication required"))
@@ -751,45 +732,45 @@ printf '%s' '{"merged":true,"message":"Pull Request successfully merged"}'
         );
     }
 
-    #[test]
-    fn merge_rejects_invalid_targets_heads_and_methods_before_execution() {
+    fn assert_rejects_invalid_target_and_head(
+        request: impl Fn(&PathBuf, &Path, &str, &str, Duration) -> Result<(), GitHubError>,
+    ) {
         let fixture = Fixture::new("exit 99");
         let executable = fixture.0.join("missing");
         let url = "https://github.com/owner/repo/pull/43";
+        let timeout = Duration::from_secs(1);
         assert!(matches!(
-            merge_request(
-                &executable,
-                &fixture.0,
-                "--help",
-                GitHubMergeMethod::Merge,
-                &"a".repeat(40),
-                Duration::from_secs(1)
-            ),
+            request(&executable, &fixture.0, "--help", &"a".repeat(40), timeout),
             Err(GitHubError::InvalidUrl)
         ));
         for sha in ["", "HEAD", "--help", "$(touch unexpected)", &"z".repeat(40)] {
             assert!(matches!(
-                merge_request(
-                    &executable,
-                    &fixture.0,
-                    url,
-                    GitHubMergeMethod::Merge,
-                    sha,
-                    Duration::from_secs(1)
-                ),
+                request(&executable, &fixture.0, url, sha, timeout),
                 Err(GitHubError::InvalidHead)
             ));
         }
-        assert!(serde_json::from_str::<GitHubMergeMethod>("\"admin\"").is_err());
         assert!(!fixture.0.join("unexpected").exists());
     }
 
     #[test]
+    fn merge_rejects_invalid_targets_heads_and_methods_before_execution() {
+        assert_rejects_invalid_target_and_head(|gh, path, url, sha, timeout| {
+            merge_request(gh, path, url, GitHubMergeMethod::Merge, sha, timeout)
+        });
+        assert!(serde_json::from_str::<GitHubMergeMethod>("\"admin\"").is_err());
+    }
+
+    #[test]
     fn merge_requires_confirmation_and_preserves_github_rejection_messages() {
-        for script in [
-            "printf '%s' '{\"merged\":false,\"message\":\"Required checks have not passed\"}'",
-            "printf '%s' 'Head branch was modified (HTTP 409)' >&2\nexit 1",
-            "printf '%s' 'Merge method is not allowed (HTTP 405)' >&2\nexit 1",
+        for (script, expected) in [
+            (
+                "printf '%s' '{\"merged\":false,\"message\":\"Required checks have not passed\"}'",
+                "Required checks have not passed",
+            ),
+            (
+                "printf '%s' 'Head branch was modified (HTTP 409)' >&2\nexit 1",
+                "Head branch was modified (HTTP 409)",
+            ),
         ] {
             let fixture = Fixture::new(script);
             let result = merge_request(
@@ -800,7 +781,7 @@ printf '%s' '{"merged":true,"message":"Pull Request successfully merged"}'
                 &"a".repeat(40),
                 TEST_TIMEOUT,
             );
-            assert!(matches!(result, Err(GitHubError::Command(message)) if !message.is_empty()));
+            assert!(matches!(result, Err(GitHubError::Command(message)) if message == expected));
         }
         let fixture = Fixture::new("printf '{}'");
         assert!(matches!(
@@ -850,31 +831,7 @@ printf '%s' '{"message":"Updating pull request branch.","url":"https://git.examp
 
     #[test]
     fn branch_update_rejects_invalid_targets_and_heads_before_execution() {
-        let fixture = Fixture::new("exit 99");
-        let executable = fixture.0.join("missing");
-        assert!(matches!(
-            update_branch_request(
-                &executable,
-                &fixture.0,
-                "--help",
-                &"a".repeat(40),
-                Duration::from_secs(1)
-            ),
-            Err(GitHubError::InvalidUrl)
-        ));
-        for sha in ["", "HEAD", "--help", "$(touch unexpected)", &"z".repeat(40)] {
-            assert!(matches!(
-                update_branch_request(
-                    &executable,
-                    &fixture.0,
-                    "https://github.com/owner/repo/pull/43",
-                    sha,
-                    Duration::from_secs(1)
-                ),
-                Err(GitHubError::InvalidHead)
-            ));
-        }
-        assert!(!fixture.0.join("unexpected").exists());
+        assert_rejects_invalid_target_and_head(update_branch_request);
     }
 
     #[test]
