@@ -1,5 +1,8 @@
 use super::Access;
-use crate::{files, git, remote::boat::checkout_quote as quote};
+use crate::{
+    files, git,
+    remote::shell::{quote, quote_args},
+};
 use caelum_protocol::{
     GitFileDiff, GitRepositoryStatus, ProjectSearchMatch, ProjectSearchMode, ProjectSearchResults,
 };
@@ -77,7 +80,7 @@ fn content_search(root: &str, query: &str) -> String {
 impl Access {
     async fn git(&self, args: &[&str], codes: &[i32]) -> Result<Vec<u8>, String> {
         let root = quote(&self.root);
-        let args = args.iter().map(|a| quote(a)).collect::<Vec<_>>().join(" ");
+        let args = quote_args(args.iter().copied());
         let script=format!("test \"$(git -C {root} rev-parse --show-toplevel)\" = {root} && GIT_TERMINAL_PROMPT=0 GIT_OPTIONAL_LOCKS=0 LC_ALL=C.UTF-8 git -C {root} --literal-pathspecs {args}");
         self.run(&script, 8 * 1024 * 1024, codes).await
     }
@@ -91,11 +94,7 @@ impl Access {
     }
     pub(super) async fn status(&self) -> Result<GitRepositoryStatus, String> {
         let root = quote(&self.root);
-        let args = git::PORCELAIN_STATUS_ARGS
-            .iter()
-            .map(|argument| quote(argument))
-            .collect::<Vec<_>>()
-            .join(" ");
+        let args = quote_args(git::PORCELAIN_STATUS_ARGS.iter().copied());
         let script = format!(
             "test \"$(git -C {root} rev-parse --show-toplevel)\" = {root} && branch=$(git -C {root} branch --show-current) && printf '%s\\n' \"$branch\" && GIT_TERMINAL_PROMPT=0 GIT_OPTIONAL_LOCKS=0 LC_ALL=C.UTF-8 git -C {root} --literal-pathspecs {args}"
         );

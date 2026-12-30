@@ -44,7 +44,7 @@ impl Access {
         };
         let reply = match task {
             Task::Templates { .. } => {
-                let root = crate::remote::boat::checkout_quote(&self.root);
+                let root = crate::remote::shell::quote(&self.root);
                 let script = format!(
                     "cd -P {root} && test \"$PWD\" = {root} && {}",
                     crate::templates::remote_read()

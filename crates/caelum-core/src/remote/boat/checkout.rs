@@ -1,6 +1,7 @@
 use super::{setup_error::Step, worktree::Worktree, Boat};
 use crate::remote::{
-    checkout::repo_name, valid_branch, Machine, MachineId, Outcome, Plan, Size, Source, Target,
+    checkout::repo_name, shell::quote, valid_branch, Machine, MachineId, Outcome, Plan, Size,
+    Source, Target,
 };
 use boat_sdk::{
     environments::models::*,
@@ -35,10 +36,6 @@ fn workspace_environment(e: &SandboxEnvironment) -> bool {
         && !e.pass_sandbox_credentials
         && e.pass_agents_credentials
         && e.selected_repositories.as_ref().is_some_and(Vec::is_empty)
-}
-
-pub(in crate::remote) fn quote(s: &str) -> String {
-    format!("'{}'", s.replace('\'', "'\\''"))
 }
 
 // Boat may have already cloned this branch, even at a newer published commit.

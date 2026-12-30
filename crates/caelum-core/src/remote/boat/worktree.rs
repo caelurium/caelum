@@ -1,6 +1,7 @@
-use super::{checkout::quote, setup_error::Step, Boat};
+use super::{setup_error::Step, Boat};
 use crate::remote::{
     checkout::{repo_name, valid_root},
+    shell::{quote, quote_args},
     valid_branch, Source, Target,
 };
 use boat_sdk::commands::{models::CommandResponse, CommandRequest};
@@ -78,10 +79,8 @@ fi"#
             return Err("Invalid VM checkout target.".into());
         }
         let script = format!(
-            "python3 -I - {} {} {} <<'CAELUM_CHECKOUT'\n{}CAELUM_CHECKOUT",
-            quote(repo),
-            quote(target.root.as_deref().unwrap_or("")),
-            quote(base),
+            "python3 -I - {} <<'CAELUM_CHECKOUT'\n{}CAELUM_CHECKOUT",
+            quote_args([repo, target.root.as_deref().unwrap_or(""), base]),
             include_str!("locate_checkout.py"),
         );
         let mut request = CommandRequest::new(script);

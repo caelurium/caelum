@@ -1,5 +1,5 @@
 use super::Access;
-use crate::remote::boat::checkout_quote as quote;
+use crate::remote::shell::quote_args;
 use std::{process::Stdio, time::Duration};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
@@ -60,13 +60,9 @@ impl Access {
     pub(in crate::remote::native) fn invocation(&self, program: &str, args: &[&str]) -> Command {
         let mut channel = self.channel(&[]);
         channel
-            .arg(
-                std::iter::once(program)
-                    .chain(args.iter().copied())
-                    .map(quote)
-                    .collect::<Vec<_>>()
-                    .join(" "),
-            )
+            .arg(quote_args(
+                std::iter::once(program).chain(args.iter().copied()),
+            ))
             .stderr(Stdio::null());
         channel
     }

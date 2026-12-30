@@ -1,5 +1,5 @@
-use super::{checkout::quote, Boat};
-use crate::remote::{github_slug, valid_branch, GitAction, Review, Revision, Target};
+use super::Boat;
+use crate::remote::{github_slug, shell::quote, valid_branch, GitAction, Review, Revision, Target};
 
 // A temporary index produces one reviewable tree including non-ignored new files
 // without staging anything in the user's index. The blobs stay on the VM.
