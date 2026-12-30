@@ -99,7 +99,7 @@ fn conversation(s: &Workspace, k: &Kit, item: &RowItem, child: Option<usize>, re
             .iter()
             .rev()
             .any(|e| e.kind() == EntryKind::Assistant && entry_visible(e)))
-    .then_some(item.output.as_str());
+    .then_some(item.output.as_ref());
     let error = (!item.error.trim().is_empty())
         .then_some(item.error.as_str())
         .or_else(|| session?.error.as_deref())
