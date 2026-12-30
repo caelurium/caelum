@@ -8,7 +8,7 @@ use caelum_protocol::{
     WorktreePruneReport,
 };
 
-use super::{Scope, Workspace};
+use super::{Scope, Session, Workspace};
 use crate::application::{Task, TaskReply};
 
 pub const DEFAULT_WORKTREE_IDLE_DAYS: u32 = 7;
@@ -29,20 +29,11 @@ struct GuardState {
     reservations: BTreeMap<String, Reservation>,
 }
 
+#[derive(Debug)]
 struct Reservation {
     token: u64,
     paths: BTreeSet<String>,
     busy: BTreeSet<String>,
-}
-
-impl std::fmt::Debug for Reservation {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("Reservation")
-            .field("token", &self.token)
-            .field("paths", &self.paths)
-            .field("busy", &self.busy)
-            .finish()
-    }
 }
 
 impl WorktreePruneGuard {
@@ -76,6 +67,26 @@ impl WorktreePruneGuard {
             .reservations
             .values()
             .any(|reservation| matches(&reservation.paths, path))
+    }
+
+    pub(super) fn protect_draft(&self, session: &Session) {
+        if session.has_unsent_draft() {
+            self.mark_busy(&session.scope.project);
+        }
+    }
+
+    // Once edited, skip the whole containing checkout for this prune attempt.
+    pub(super) fn mark_busy(&self, project: &str) {
+        let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        for reservation in state.reservations.values_mut() {
+            for path in &reservation.paths {
+                if std::path::Path::new(project).starts_with(path)
+                    && !reservation.busy.contains(path)
+                {
+                    reservation.busy.insert(path.clone());
+                }
+            }
+        }
     }
 
     pub(crate) fn busy(&self, path: &str) -> bool {
@@ -161,6 +172,15 @@ struct Cleanup {
     next_due_ms: Option<u64>,
 }
 
+impl Session {
+    fn has_unsent_draft(&self) -> bool {
+        !self.draft.is_empty()
+            || !self.attachments.is_empty()
+            || (self.side_exchange().is_none()
+                && (!self.side_draft.is_empty() || !self.side_attachments.is_empty()))
+    }
+}
+
 impl Workspace {
     pub fn worktree_lifecycle(&self, project: &str) -> Option<&WorktreeLifecycleSnapshot> {
         let project = self.group_path(project);
@@ -190,7 +210,7 @@ impl Workspace {
     pub fn refresh_worktree_lifecycle(&mut self, project: &str) {
         let project = self.group_path(project).to_owned();
         let idle_days = self.worktree_idle_days();
-        let activity = self.worktree_activity();
+        let activity = self.worktree_activity(true);
         let managed = self.worktree_managed_paths(&project);
         let state = self
             .worktree_lifecycle
@@ -339,7 +359,7 @@ impl Workspace {
     }
 
     fn start_prune(&mut self, project: String, targets: Vec<WorktreeLifecycle>, automatic: bool) {
-        let activity = self.worktree_activity();
+        let activity = self.worktree_activity(true);
         let managed = self.worktree_managed_paths(&project);
         let paths: BTreeSet<String> = targets.iter().map(|target| target.path.clone()).collect();
         let busy: BTreeSet<String> = targets
@@ -361,6 +381,11 @@ impl Workspace {
         self.worktree_lifecycle
             .guard
             .reserve(&project, generation, &paths, busy);
+        for session in &mut self.sessions {
+            if matches(&paths, &session.scope.project) {
+                session.prune_guard = Some(self.worktree_lifecycle.guard.clone());
+            }
+        }
         self.task(Task::PruneMerged {
             project,
             managed,
@@ -382,7 +407,7 @@ impl Workspace {
         })
     }
 
-    fn worktree_activity(&self) -> BTreeMap<String, WorktreeActivity> {
+    fn worktree_activity(&self, include_drafts: bool) -> BTreeMap<String, WorktreeActivity> {
         let mut activity: BTreeMap<String, WorktreeActivity> = BTreeMap::new();
         for session in &self.sessions {
             if session.forgotten() {
@@ -400,6 +425,7 @@ impl Workspace {
             entry.busy |= session.working()
                 || session.commanding()
                 || session.attaching > 0
+                || (include_drafts && session.has_unsent_draft())
                 || session.generating_side_answer()
                 || session.archiving()
                 || session.rewinding()
@@ -417,22 +443,12 @@ impl Workspace {
 
     pub(super) fn checkout_active(&self, project: &str) -> bool {
         self.runner.running_id(project).is_some()
-            || activity_blocks(&self.worktree_activity(), project)
+            || activity_blocks(&self.worktree_activity(false), project)
     }
 
     pub(super) fn worktree_in_use(&self, path: &str) -> bool {
-        self.checkout_active(path)
-            || self.sessions.iter().any(|s| {
-                std::path::Path::new(&s.scope.project).starts_with(path)
-                    && !s.forgotten()
-                    && (s.working()
-                        || s.attaching > 0
-                        || s.generating_side_answer()
-                        || s.archiving()
-                        || !s.queue.is_empty()
-                        || !s.draft.is_empty()
-                        || !s.attachments.is_empty())
-            })
+        self.runner.running_id(path).is_some()
+            || activity_blocks(&self.worktree_activity(true), path)
     }
 
     pub fn bulk_removal_blocker(&self, project: &str, paths: &[String]) -> Option<&'static str> {

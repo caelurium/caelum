@@ -150,6 +150,40 @@ fn stdio_client_can_discover_and_prompt_an_existing_session() {
         create["inputSchema"]["properties"]["machine"]["type"],
         "string"
     );
+    let schema = &create["inputSchema"];
+    assert_eq!(schema["if"]["required"], json!(["machine"]));
+    assert!(schema["properties"]["provider"]["enum"]
+        .as_array()
+        .unwrap()
+        .contains(&json!("antigravity")));
+    assert_eq!(
+        schema["then"]["properties"]["provider"]["enum"],
+        json!(["opencode", "codex"])
+    );
+    for key in ["model", "effort", "variant", "title", "expected_branch"] {
+        assert_eq!(schema["else"]["properties"][key], false);
+    }
+    assert_eq!(
+        schema["properties"]["projects"]["items"]["properties"]["access"]["enum"],
+        json!(["read", "write"])
+    );
+    for route in ["then", "else"] {
+        let branch = &schema[route];
+        assert_eq!(
+            branch["if"]["properties"]["provider"]["enum"],
+            json!(["codex"])
+        );
+        assert_eq!(
+            branch["else"]["properties"]["projects"]["items"]["properties"]["access"]["enum"],
+            json!(["write"])
+        );
+    }
+    let list = &tools
+        .iter()
+        .find(|tool| tool["name"] == "worktrees_list")
+        .unwrap()["inputSchema"];
+    assert_eq!(list["if"]["required"], json!(["worktree"]));
+    assert_eq!(list["then"]["required"], json!(["machine"]));
     let list = request("tools/call", json!({"name":"sessions_list"}));
     let chat = &list[1]["id"];
     let latest = request(

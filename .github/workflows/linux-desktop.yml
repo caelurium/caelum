@@ -13,6 +13,9 @@ on:
       package:
         type: boolean
         default: true
+      package_arm64:
+        type: boolean
+        default: true
 
 permissions:
   contents: read
@@ -20,15 +23,11 @@ permissions:
 jobs:
   desktop-tests:
     name: linux-desktop-tests-${{ matrix.arch }}
-    strategy: &linux-architectures
+    strategy:
       fail-fast: false
       matrix:
-        include:
-          - arch: x86_64
-            runner: ubuntu-22.04
-          - arch: aarch64
-            runner: ubuntu-22.04-arm
-    runs-on: ${{ matrix.runner }}
+        arch: [x86_64, aarch64]
+    runs-on: &linux-runner ${{ matrix.arch == 'aarch64' && 'ubuntu-22.04-arm' || 'ubuntu-22.04' }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -37,18 +36,45 @@ jobs:
         with:
           python-version: '3.12'
       - &linux-dependencies
-        name: Install Linux desktop dependencies
-        run: bash scripts/release/install_linux_dependencies.sh
+        name: start-linux-dependencies
+        # Rustup and cache restore don't need the native libraries. Redirect
+        # all three streams so the runner can finish this step immediately.
+        run: |
+          (
+            status=0
+            bash scripts/release/install_linux_dependencies.sh || status=$?
+            echo "$status" > "$RUNNER_TEMP/apt.status"
+          ) </dev/null >"$RUNNER_TEMP/apt.log" 2>&1 &
       - uses: dtolnay/rust-toolchain@master
         with:
           toolchain: '1.99.1'
           components: clippy
+      # The portable rust-tests job on main fills this source-only cache.
+      - &cargo-git
+        uses: actions/cache/restore@v5
+        id: cargo-git
+        with:
+          path: ~/.cargo/git
+          key: linux-cargo-git-${{ hashFiles('apps/desktop/Cargo.toml', 'crates/caelum-core/Cargo.toml') }}
+          restore-keys: linux-cargo-git-
       - uses: Swatinem/rust-cache@v2
         with:
           shared-key: linux-desktop-${{ matrix.arch }}-desktop-tests
+          cache-directories: &exclude-git ${{ (steps.cargo-git.outputs.cache-matched-key || github.ref == 'refs/heads/main') && '!~/.cargo/git' || '' }}
           save-if: ${{ github.ref == 'refs/heads/main' }}
+      - &wait-linux-dependencies
+        name: finish-linux-dependencies
+        timeout-minutes: 10
+        run: |
+          until [[ -s "$RUNNER_TEMP/apt.status" ]]; do sleep 1; done
+          cat "$RUNNER_TEMP/apt.log"
+          exit "$(cat "$RUNNER_TEMP/apt.status")"
       - name: Lint Linux desktop and tests
         run: cargo clippy --locked --timings -p caelum-desktop --all-targets -- -D warnings
+      - &ci-profile
+        name: configure-ci-profile
+        if: hashFiles('.cargo/ci.toml') != ''
+        run: cat .cargo/ci.toml >> .cargo/config.toml
       - name: Run Linux desktop interaction tests
         run: dbus-run-session -- cargo test --locked --timings -p caelum-desktop -- --test-threads=4
       - name: Upload Cargo build timings
@@ -63,8 +89,11 @@ jobs:
   appimage:
     name: linux-appimage-${{ matrix.arch }}
     if: ${{ !inputs.revision || inputs.package }}
-    strategy: *linux-architectures
-    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: ${{ fromJSON(github.event_name == 'pull_request' && !inputs.package_arm64 && '["x86_64"]' || '["x86_64","aarch64"]') }}
+    runs-on: *linux-runner
     steps:
       - uses: actions/checkout@v7
         with:
@@ -76,15 +105,22 @@ jobs:
       - uses: dtolnay/rust-toolchain@master
         with:
           toolchain: '1.99.1'
+      - *cargo-git
       - uses: Swatinem/rust-cache@v2
         with:
           shared-key: linux-desktop-${{ matrix.arch }}-appimage
+          cache-directories: *exclude-git
           save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: configure-pr-package
+        if: github.event_name == 'pull_request'
+        run: bash scripts/release/configure_pr_package.sh "${{ matrix.arch }}-unknown-linux-gnu"
+      - *wait-linux-dependencies
       - name: Package and audit AppImage
         env:
           TARGET: ${{ matrix.arch }}-unknown-linux-gnu
           RELEASE_TAG: ${{ inputs.release_tag }}
         run: bash scripts/release/package_linux_assets.sh
+      - *ci-profile
       - name: Verify X11, Wayland and update relaunch on the packaged AppImage
         run: bash scripts/release/smoke_linux_package.sh "$RUNNER_TEMP"/release/*.AppImage
       - name: Upload Linux AppImage

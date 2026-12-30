@@ -5,7 +5,7 @@ use crate::{
 };
 
 /// The same head-pinned API requests run `gh` in the checkout that owns them.
-pub(super) trait Gh {
+pub(crate) trait Gh {
     fn program(&self) -> &Path;
     fn project(&self, path: &Path) -> Result<Project, ProjectError> {
         Project::open(path)
@@ -63,7 +63,8 @@ impl Gh for Access {
         timeout: Duration,
         limit: usize,
     ) -> Result<(Vec<u8>, bool), GitHubError> {
-        self.output(cmd, timeout)
+        self.gh_tail(cmd.get_args(), timeout, limit + 1)
+            .map_err(GitHubError::Command)
             .map(|bytes| log_tail(bytes, limit))
     }
     fn json_input(

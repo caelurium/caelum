@@ -217,7 +217,7 @@ pub(crate) fn window(
         .label("Settings")
         .leading(breadcrumb(s, k))
         .trailing(close_button(s, k));
-    let page = WindowPage::new(surface(s, k, layers))
+    let page = WindowPage::new(view(s, k, layers))
         .titlebar_inset(titlebar_inset)
         .past_lights((width - titlebar_inset).max(ui::workspace::GUTTER), width)
         .toolbar(toolbar)
@@ -243,10 +243,6 @@ pub(crate) fn window(
 }
 
 pub fn view(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {
-    surface(s, k, layers)
-}
-
-fn surface(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {
     row()
         .key("settings-page")
         .w_full()

@@ -171,7 +171,7 @@ impl OpenCodeProvider {
         }
         if entry.is_null() {
             let updated = patch_orchestrator_preset(raw.as_deref(), true)?;
-            self.write_config_file(&path, &updated)?;
+            self.write_config_file(&path, raw.as_deref(), &updated)?;
             server.request_json(Method::POST, "/api/location/reload", &[], None)?;
         }
         // V2 publishes built-ins before configured agents. Only retry the agent
@@ -209,12 +209,17 @@ impl OpenCodeProvider {
         }
     }
 
-    fn write_config_file(&self, path: &Path, content: &str) -> Result<(), OpenCodeError> {
+    fn write_config_file(
+        &self,
+        path: &Path,
+        previous: Option<&str>,
+        content: &str,
+    ) -> Result<(), OpenCodeError> {
         if let Some(vm) = &self.inner.remote {
             let path_str = path
                 .to_str()
                 .ok_or_else(|| OpenCodeError::Protocol("Invalid remote config path.".into()))?;
-            vm.write_opencode_config(path_str, content)
+            vm.write_opencode_config(path_str, previous, content)
                 .map_err(OpenCodeError::Protocol)
         } else {
             write_local_atomic(path, content)
@@ -249,7 +254,7 @@ impl OpenCodeProvider {
 
         let raw = self.read_config_file(&path)?;
         let updated = patch(raw.as_deref())?;
-        self.write_config_file(&path, &updated)?;
+        self.write_config_file(&path, raw.as_deref(), &updated)?;
 
         server.request_json(Method::POST, "/api/location/reload", &[], None)?;
         wait_for_settled(
@@ -336,13 +341,8 @@ fn write_local_atomic(path: &Path, content: &str) -> Result<(), OpenCodeError> {
     })
 }
 
-pub(super) fn patch_subagent_model(
-    raw: Option<&str>,
-    agent: &str,
-    model: Option<&str>,
-    effort: Option<&str>,
-) -> Result<String, OpenCodeError> {
-    let mut doc = match raw.map(str::trim).filter(|s| !s.is_empty()) {
+fn config_object(raw: Option<&str>) -> Result<Map<String, Value>, OpenCodeError> {
+    let doc = match raw.map(str::trim).filter(|s| !s.is_empty()) {
         Some(text) => {
             let stripped = strip_jsonc(text);
             serde_json::from_str::<Value>(&stripped).map_err(|error| {
@@ -352,33 +352,58 @@ pub(super) fn patch_subagent_model(
         None => json!({ "$schema": "https://opencode.ai/config.json" }),
     };
 
-    let root = doc.as_object_mut().ok_or_else(|| {
-        OpenCodeError::Protocol("OpenCode config root must be a JSON object.".into())
-    })?;
+    match doc {
+        Value::Object(root) => Ok(root),
+        _ => Err(OpenCodeError::Protocol(
+            "OpenCode config root must be a JSON object.".into(),
+        )),
+    }
+}
 
+fn config_entry<'a>(
+    root: &'a mut Map<String, Value>,
+    agent: &str,
+) -> Result<&'a mut Map<String, Value>, OpenCodeError> {
+    let agents = root
+        .entry("agents")
+        .or_insert_with(|| Value::Object(Map::new()))
+        .as_object_mut()
+        .ok_or_else(|| {
+            OpenCodeError::Protocol("OpenCode config `agents` must be an object.".into())
+        })?;
+    agents
+        .entry(agent)
+        .or_insert_with(|| Value::Object(Map::new()))
+        .as_object_mut()
+        .ok_or_else(|| {
+            OpenCodeError::Protocol(format!(
+                "OpenCode config `agents.{agent}` must be an object."
+            ))
+        })
+}
+
+fn config_json(root: &Map<String, Value>) -> Result<String, OpenCodeError> {
+    let mut out = serde_json::to_string_pretty(root).map_err(|error| {
+        OpenCodeError::Protocol(format!("Could not serialize OpenCode config: {error}"))
+    })?;
+    out.push('\n');
+    Ok(out)
+}
+
+pub(super) fn patch_subagent_model(
+    raw: Option<&str>,
+    agent: &str,
+    model: Option<&str>,
+    effort: Option<&str>,
+) -> Result<String, OpenCodeError> {
+    let mut root = config_object(raw)?;
     match model.map(str::trim).filter(|m| !m.is_empty()) {
         Some(model_id) => {
             let value = match effort.map(str::trim).filter(|e| !e.is_empty()) {
                 Some(variant) => format!("{model_id}#{variant}"),
                 None => model_id.to_owned(),
             };
-            let agents = root
-                .entry("agents")
-                .or_insert_with(|| Value::Object(Map::new()))
-                .as_object_mut()
-                .ok_or_else(|| {
-                    OpenCodeError::Protocol("OpenCode config `agents` must be an object.".into())
-                })?;
-            let entry = agents
-                .entry(agent.to_owned())
-                .or_insert_with(|| Value::Object(Map::new()))
-                .as_object_mut()
-                .ok_or_else(|| {
-                    OpenCodeError::Protocol(format!(
-                        "OpenCode config `agents.{agent}` must be an object."
-                    ))
-                })?;
-            entry.insert("model".into(), Value::String(value));
+            config_entry(&mut root, agent)?.insert("model".into(), Value::String(value));
         }
         None => {
             if let Some(agents) = root.get_mut("agents").and_then(Value::as_object_mut) {
@@ -395,48 +420,16 @@ pub(super) fn patch_subagent_model(
         }
     }
 
-    let mut out = serde_json::to_string_pretty(&doc).map_err(|error| {
-        OpenCodeError::Protocol(format!("Could not serialize OpenCode config: {error}"))
-    })?;
-    out.push('\n');
-    Ok(out)
+    config_json(&root)
 }
 
 pub(super) fn patch_orchestrator_preset(
     raw: Option<&str>,
     enabled: bool,
 ) -> Result<String, OpenCodeError> {
-    let mut doc = match raw.map(str::trim).filter(|s| !s.is_empty()) {
-        Some(text) => {
-            let stripped = strip_jsonc(text);
-            serde_json::from_str::<Value>(&stripped).map_err(|error| {
-                OpenCodeError::Protocol(format!("Invalid OpenCode config JSON: {error}"))
-            })?
-        }
-        None => json!({ "$schema": "https://opencode.ai/config.json" }),
-    };
-
-    let root = doc.as_object_mut().ok_or_else(|| {
-        OpenCodeError::Protocol("OpenCode config root must be a JSON object.".into())
-    })?;
-
+    let mut root = config_object(raw)?;
     if enabled {
-        let agents = root
-            .entry("agents")
-            .or_insert_with(|| Value::Object(Map::new()))
-            .as_object_mut()
-            .ok_or_else(|| {
-                OpenCodeError::Protocol("OpenCode config `agents` must be an object.".into())
-            })?;
-        let entry = agents
-            .entry(ORCHESTRATOR_AGENT_ID.to_owned())
-            .or_insert_with(|| Value::Object(Map::new()))
-            .as_object_mut()
-            .ok_or_else(|| {
-                OpenCodeError::Protocol(format!(
-                    "OpenCode config `agents.{ORCHESTRATOR_AGENT_ID}` must be an object."
-                ))
-            })?;
+        let entry = config_entry(&mut root, ORCHESTRATOR_AGENT_ID)?;
         entry.insert("mode".into(), Value::String("all".into()));
         entry.insert(
             "description".into(),
@@ -462,96 +455,46 @@ pub(super) fn patch_orchestrator_preset(
         }
     }
 
-    let mut out = serde_json::to_string_pretty(&doc).map_err(|error| {
-        OpenCodeError::Protocol(format!("Could not serialize OpenCode config: {error}"))
-    })?;
-    out.push('\n');
-    Ok(out)
+    config_json(&root)
 }
 
 fn strip_jsonc(input: &str) -> String {
-    let bytes = input.as_bytes();
-    let mut no_comments = String::with_capacity(input.len());
-    let mut i = 0;
+    let mut chars = input.chars().peekable();
+    let mut out = String::with_capacity(input.len());
+    let mut comma = None;
     let mut in_string = false;
-    let mut escaped = false;
-
-    while i < bytes.len() {
-        let ch = bytes[i];
-        if in_string {
-            no_comments.push(ch as char);
-            if escaped {
-                escaped = false;
-            } else if ch == b'\\' {
-                escaped = true;
-            } else if ch == b'"' {
-                in_string = false;
-            }
-            i += 1;
-            continue;
-        }
-        if ch == b'"' {
-            in_string = true;
-            no_comments.push('"');
-            i += 1;
-            continue;
-        }
-        if ch == b'/' && i + 1 < bytes.len() && bytes[i + 1] == b'/' {
-            i += 2;
-            while i < bytes.len() && bytes[i] != b'\n' {
-                i += 1;
-            }
-            continue;
-        }
-        if ch == b'/' && i + 1 < bytes.len() && bytes[i + 1] == b'*' {
-            i += 2;
-            while i + 1 < bytes.len() && !(bytes[i] == b'*' && bytes[i + 1] == b'/') {
-                i += 1;
-            }
-            i = (i + 2).min(bytes.len());
-            continue;
-        }
-        no_comments.push(ch as char);
-        i += 1;
-    }
-
-    let chars: Vec<char> = no_comments.chars().collect();
-    let mut out = String::with_capacity(no_comments.len());
-    let mut idx = 0;
-    in_string = false;
-    escaped = false;
-    while idx < chars.len() {
-        let ch = chars[idx];
+    while let Some(ch) = chars.next() {
         if in_string {
             out.push(ch);
-            if escaped {
-                escaped = false;
-            } else if ch == '\\' {
-                escaped = true;
+            if ch == '\\' {
+                out.extend(chars.next());
             } else if ch == '"' {
                 in_string = false;
             }
-            idx += 1;
             continue;
         }
-        if ch == '"' {
-            in_string = true;
-            out.push(ch);
-            idx += 1;
+        if ch == '/' && chars.peek() == Some(&'/') {
+            while chars.next_if(|&c| c != '\n').is_some() {}
             continue;
         }
-        if ch == ',' {
-            let mut look = idx + 1;
-            while look < chars.len() && chars[look].is_whitespace() {
-                look += 1;
+        if ch == '/' && chars.peek() == Some(&'*') {
+            chars.next();
+            while let Some(c) = chars.next() {
+                if c == '*' && chars.next_if_eq(&'/').is_some() {
+                    break;
+                }
             }
-            if look < chars.len() && matches!(chars[look], '}' | ']') {
-                idx += 1;
-                continue;
+            continue;
+        }
+        // Only whitespace and comments may separate a trailing comma from the close.
+        if !ch.is_whitespace() {
+            if let (Some(index), '}' | ']') = (comma, ch) {
+                out.remove(index);
             }
+            comma = (ch == ',').then_some(out.len());
+            in_string = ch == '"';
         }
         out.push(ch);
-        idx += 1;
     }
     out
 }
@@ -559,6 +502,27 @@ fn strip_jsonc(input: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn preserves_utf8_across_preset_and_model_edits() {
+        let initial = r#"{
+            "agents": {"探索": {"description": "café \"🌍\" // /* — */,]",},}, // fin
+            "plugins": ["日本語", /* 注 */ ],
+        }"#;
+        let enabled = patch_orchestrator_preset(Some(initial), true).unwrap();
+        let updated = patch_subagent_model(Some(&enabled), "探索", Some("local/a"), None).unwrap();
+        let parsed: Value = serde_json::from_str(&updated).unwrap();
+        assert_eq!(
+            parsed["agents"]["探索"]["description"],
+            "café \"🌍\" // /* — */,]"
+        );
+        assert_eq!(parsed["agents"]["探索"]["model"], "local/a");
+        assert_eq!(
+            parsed["agents"]["orchestrator"]["system"],
+            ORCHESTRATOR_SYSTEM
+        );
+        assert_eq!(parsed["plugins"], json!(["日本語"]));
+    }
 
     #[test]
     fn patches_jsonc_subagent_model_and_clears_empty_objects() {

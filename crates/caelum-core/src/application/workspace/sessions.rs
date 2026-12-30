@@ -304,6 +304,7 @@ impl Workspace {
         let created = &mut self.sessions[next];
         created.options = options;
         created.draft = summary;
+        self.worktree_lifecycle.guard.protect_draft(created);
         Some(next)
     }
 
@@ -319,16 +320,25 @@ impl Workspace {
         self.append_session(scope.for_new_session())
     }
 
-    fn append_session(&mut self, scope: Scope) -> usize {
+    pub(super) fn push_session(&mut self, mut session: Session) -> usize {
+        // Sessions can open in a secondary pane without ever being selected.
+        let guard = &self.worktree_lifecycle.guard;
+        if guard.is_reserved(&session.scope.project) {
+            session.prune_guard = Some(guard.clone());
+        }
+        let index = self.sessions.len();
+        self.sessions.push(session);
+        index
+    }
+
+    pub(super) fn append_session(&mut self, scope: Scope) -> usize {
         let mut session = Session::new(scope.clone());
         session.record_activity(crate::application::presentation::now());
         session.options = self.project_options(&scope);
         if let Some(choices) = self.choices.get(&scope) {
             session.options.apply_model_defaults(choices);
         }
-        let index = self.sessions.len();
-        self.sessions.push(session);
-        index
+        self.push_session(session)
     }
 
     pub fn project_draft(&mut self, scope: Scope) -> usize {
@@ -442,6 +452,9 @@ impl Workspace {
     }
 
     fn change_target(&mut self, index: usize, project: Option<&str>) -> Result<(), &'static str> {
+        if let Some(reason) = project.and_then(|path| self.worktree_prune_blocker(path)) {
+            return Err(reason);
+        }
         let s = &self.sessions[index];
         let draft = s.composer_draft();
         if project.is_some_and(|p| !self.checkout_available(p)) {
@@ -683,8 +696,8 @@ impl Workspace {
                 session.options.permissions =
                     self.provider_options(scope).and_then(|o| o.permissions);
                 update_summary(&mut session, summary, request);
-                self.sessions.push(session);
-                self.detail_queue.push(self.sessions.len() - 1);
+                let index = self.push_session(session);
+                self.detail_queue.push(index);
             }
         }
         self.schedule_details();
@@ -707,7 +720,7 @@ impl Workspace {
                 .key()
                 .filter(|k| k.scope.provider_available())
             {
-                self.request(Command::Details(key), Pending::Details(index));
+                self.request(Command::BranchDetails(key), Pending::Details(index));
             }
         }
     }

@@ -31,46 +31,14 @@ impl ProviderRuntime {
                 options.effort.as_deref(),
                 options.agent.as_deref(),
             )
-            .map(|s| Summary {
-                key: SessionKey {
-                    scope: scope.clone(),
-                    id: s.session.id,
-                },
-                title: s.session.title,
-                updated_at: s.session.updated_at,
-                working: s.session.is_working,
-                parent_id: None,
-                options: Options {
-                    model: s.session.model,
-                    effort: s.session.effort,
-                    agent: s.session.agent,
-                    ..Default::default()
-                },
-            })
+            .map(|s| summary(scope, s.session))
             .map_err(|e| e.to_string())
     }
 
     pub(super) fn resume_antigravity(&self, key: &SessionKey) -> Result<Reply, String> {
         self.antigravity
             .resume_session(&key.scope.project, &key.id)
-            .map(|(info, page)| {
-                Reply::Resumed(
-                    Summary {
-                        key: key.clone(),
-                        title: info.session.title,
-                        updated_at: info.session.updated_at,
-                        working: info.session.is_working,
-                        parent_id: None,
-                        options: Options {
-                            model: info.session.model,
-                            effort: info.session.effort,
-                            agent: info.session.agent,
-                            ..Default::default()
-                        },
-                    },
-                    Box::new(page),
-                )
-            })
+            .map(|(info, page)| Reply::Resumed(summary(&key.scope, info.session), Box::new(page)))
             .map_err(|e| e.to_string())
     }
 }
@@ -79,23 +47,24 @@ fn antigravity_summaries(
     scope: &Scope,
     sessions: Vec<caelum_protocol::AntigravitySession>,
 ) -> Vec<Summary> {
-    sessions
-        .into_iter()
-        .map(|s| Summary {
-            key: SessionKey {
-                scope: scope.clone(),
-                id: s.id,
-            },
-            title: s.title,
-            updated_at: s.updated_at,
-            working: s.is_working,
-            parent_id: None,
-            options: Options {
-                model: s.model,
-                effort: s.effort,
-                agent: s.agent,
-                ..Default::default()
-            },
-        })
-        .collect()
+    sessions.into_iter().map(|s| summary(scope, s)).collect()
+}
+
+fn summary(scope: &Scope, s: caelum_protocol::AntigravitySession) -> Summary {
+    Summary {
+        key: SessionKey {
+            scope: scope.clone(),
+            id: s.id,
+        },
+        title: s.title,
+        updated_at: s.updated_at,
+        working: s.is_working,
+        parent_id: None,
+        options: Options {
+            model: s.model,
+            effort: s.effort,
+            agent: s.agent,
+            ..Default::default()
+        },
+    }
 }

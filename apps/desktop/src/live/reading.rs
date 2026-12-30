@@ -1,6 +1,6 @@
 use super::Live;
 use crate::Workspace;
-use caelum_core::application::FeedSession;
+use caelum_core::application::{FeedSession, Session};
 use rune::{El, ScrollPos, Tx, col, icon, row, text};
 use rune_kit::{Kit, glyphs};
 use std::{
@@ -139,6 +139,17 @@ pub(crate) struct Bookmark {
     pub(super) entry: String,
     pub(super) inset: f32,
     pub(super) settled: bool,
+}
+
+impl Bookmark {
+    fn visible_in(&self, session: &Session) -> bool {
+        session
+            .conversation
+            .entries
+            .iter()
+            .find(|e| session.transcript_id(e) == self.entry.as_str())
+            .is_some_and(caelum_core::application::presentation::entry_visible)
+    }
 }
 
 #[derive(Default)]
@@ -347,12 +358,7 @@ impl Live {
             .bookmark
             .as_ref()
             .filter(|mark| mark.prefix == prefix)
-            && self.app.sessions[index]
-                .conversation
-                .entries
-                .iter()
-                .find(|e| e.id == mark.entry)
-                .is_some_and(caelum_core::application::presentation::entry_visible)
+            && mark.visible_in(&self.app.sessions[index])
         {
             let row = format!("{}-entry-{index}-{}", mark.prefix, mark.entry);
             tx.scroll_center_in_instant(format!("{}-transcript-{index}", mark.prefix), &row);
@@ -404,12 +410,7 @@ impl Live {
             return false;
         }
         if let Some(mark) = self.reading[index].bookmark.take()
-            && self.app.sessions[index]
-                .conversation
-                .entries
-                .iter()
-                .find(|e| e.id == mark.entry)
-                .is_some_and(caelum_core::application::presentation::entry_visible)
+            && mark.visible_in(&self.app.sessions[index])
         {
             let row = format!("{prefix}-entry-{index}-{}", mark.entry);
             tx.scroll_key_to(row, mark.inset);

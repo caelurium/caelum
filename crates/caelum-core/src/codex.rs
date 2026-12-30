@@ -1,5 +1,5 @@
 use std::{
-    collections::{HashMap, HashSet, VecDeque},
+    collections::{HashMap, HashSet},
     path::{Path, PathBuf},
     process::Command,
     sync::{
@@ -170,12 +170,13 @@ struct CodexConnection {
     next_id: AtomicU64,
     alive: Arc<AtomicBool>,
     thread_ids: Mutex<HashSet<String>>,
-    pending_turns: Mutex<VecDeque<String>>,
-    turn_threads: Mutex<HashMap<String, String>>,
+    turn_start: Mutex<()>,
+    turns: Mutex<transport::TurnOwnership>,
 }
 
 struct PendingRequest {
     reply: Sender<Result<Value, CodexError>>,
+    starts_turn: bool,
     observe_thread: Option<String>,
 }
 
@@ -185,6 +186,17 @@ struct ReaderContext {
     approvals: ApprovalBroker,
     questions: QuestionBroker,
     project: Project,
+}
+
+pub(crate) fn initialize_params() -> Value {
+    json!({
+        "capabilities": { "experimentalApi": true },
+        "clientInfo": {
+            "name": "caelum",
+            "title": "Caelum",
+            "version": env!("CARGO_PKG_VERSION")
+        }
+    })
 }
 
 impl CodexProvider {
@@ -275,11 +287,7 @@ impl CodexProvider {
             let Some(connection) = slot.current() else {
                 continue;
             };
-            let starting = !connection
-                .pending_turns
-                .lock()
-                .unwrap_or_else(|p| p.into_inner())
-                .is_empty();
+            let starting = connection.turn_start.try_lock().is_err();
             if starting
                 || Self::list_sessions_on(
                     &self.project(&path)?,
@@ -441,8 +449,8 @@ impl CodexProvider {
             next_id: AtomicU64::new(1),
             alive,
             thread_ids: Mutex::new(HashSet::new()),
-            pending_turns: Mutex::default(),
-            turn_threads: Mutex::default(),
+            turn_start: Mutex::default(),
+            turns: Mutex::default(),
         });
 
         let handle = spawn_reader(
@@ -462,14 +470,7 @@ impl CodexProvider {
         let init_result = connection
             .request_timeout(
                 "initialize",
-                json!({
-                    "capabilities": { "experimentalApi": true },
-                    "clientInfo": {
-                        "name": "caelum",
-                        "title": "Caelum",
-                        "version": env!("CARGO_PKG_VERSION")
-                    }
-                }),
+                initialize_params(),
                 if project.is_remote() {
                     REQUEST_TIMEOUT
                 } else {

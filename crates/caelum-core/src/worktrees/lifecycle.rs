@@ -2,7 +2,7 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     fs,
     path::Path,
-    sync::{Arc, OnceLock},
+    sync::OnceLock,
     time::{SystemTime, UNIX_EPOCH},
 };
 
@@ -126,7 +126,8 @@ pub(super) fn prune(
     managed: &BTreeSet<String>,
     targets: &[WorktreeLifecycle],
     automatic: bool,
-    busy: &Arc<dyn Fn(&str) -> bool + Send + Sync>,
+    busy: &dyn Fn(&str) -> bool,
+    blocked: &dyn Fn(&str) -> bool,
 ) -> Result<WorktreePruneReport, WorktreeError> {
     let project = Project::open(project_path)?;
     let mut inventory = Inventory::open(&project)?;
@@ -138,6 +139,7 @@ pub(super) fn prune(
         inventory: &inventory,
         managed,
         busy,
+        blocked,
         base: MergeBase::new(&inventory.root),
     };
 
@@ -167,7 +169,8 @@ struct Prune<'a> {
     project: &'a Project,
     inventory: &'a Inventory<'a>,
     managed: &'a BTreeSet<String>,
-    busy: &'a Arc<dyn Fn(&str) -> bool + Send + Sync>,
+    busy: &'a dyn Fn(&str) -> bool,
+    blocked: &'a dyn Fn(&str) -> bool,
     base: MergeBase<'a>,
 }
 
@@ -256,7 +259,7 @@ impl Prune<'_> {
             }
         }
 
-        if (self.busy)(&entry.path) {
+        if (self.blocked)(&entry.path) || (self.busy)(&entry.path) {
             return Err("Work is running or queued, or idle status could not be verified.".into());
         }
         // PR and live-provider checks may block. Refresh Git ownership and
@@ -305,6 +308,10 @@ impl Prune<'_> {
                 return Err("New ignored files appeared after inspection.".into());
             }
             _ => {}
+        }
+        // A composer edit can invalidate the reservation during provider or Git checks.
+        if (self.blocked)(&entry.path) {
+            return Err("Worktree became active during cleanup.".into());
         }
         checked(
             &self.inventory.root,
@@ -420,6 +427,9 @@ fn classify(
             } else if !request.is_some_and(|pr| pr.state == WorktreePullRequestState::Open)
                 && base.includes(path, &head_oid)
             {
+                if request.is_some_and(|pr| pr.state == WorktreePullRequestState::Closed) {
+                    pr_number = None;
+                }
                 merged = true;
                 pushed = true;
             }

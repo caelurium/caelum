@@ -9,8 +9,10 @@ use super::{Live, live, live_mut};
 
 pub fn new_general_session(s: &mut Workspace) {
     let l = live_mut(s);
-    l.schedule();
-    l.reveal_new_session();
+    let provider = l.app.preferences.default_provider;
+    if !l.prepare_draft(None, provider) {
+        return;
+    }
     l.attach_menu = None;
     if let Some(current) = crate::split::composer_target(l)
         && l.app.sessions.get(current).is_some_and(|session| {
@@ -23,7 +25,6 @@ pub fn new_general_session(s: &mut Workspace) {
         l.focus();
         return;
     }
-    let provider = l.app.preferences.default_provider;
     let index = l.app.new_background_general_draft(provider);
     l.sync_editors();
     crate::split::choose_session(l, index);

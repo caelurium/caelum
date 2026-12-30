@@ -148,7 +148,6 @@ impl Workspace {
             || session.archived()
             || session.archiving()
             || session.forgotten()
-            || session.deleting()
             || session.disconnected
         {
             return;

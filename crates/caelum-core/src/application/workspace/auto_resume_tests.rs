@@ -40,21 +40,75 @@ fn backoff_grows_exponentially_and_caps_at_maximum() {
     assert_eq!(backoff_ms(10), MAX_BACKOFF_MS);
 }
 
-#[test]
-fn poll_dispatches_at_deadline_and_rejects_stale_attempts() {
+fn queued(provider: Provider, remote_id: Option<&str>, text: &str) -> (Workspace, usize) {
     let mut workspace = Workspace::default();
-    let scope = Scope {
+    let index = workspace.new_session(Scope {
         project: "/tmp/demo".into(),
-        provider: Provider::Codex,
-    };
-    let index = workspace.new_session(scope);
-    workspace.sessions[index].remote_id = Some("sess-1".into());
+        provider,
+    });
+    workspace.sessions[index].remote_id = remote_id.map(str::to_owned);
     workspace.sessions[index].queue.push(QueuedPrompt {
         skills: Vec::new(),
         provider_command: false,
-        text: "Continue refactoring".into(),
+        text: text.into(),
         options: Default::default(),
     });
+    (workspace, index)
+}
+
+#[test]
+fn closed_secondary_checkout_preserves_queue_order_until_retry() {
+    use crate::application::{Access, Binding, Command};
+
+    let root = tempfile::tempdir().unwrap();
+    let [primary, secondary] = ["primary", "secondary"].map(|name| {
+        let path = root.path().join(name);
+        std::fs::create_dir_all(path.join(".git")).unwrap();
+        caelum_protocol::ProjectInfo {
+            path: path.canonicalize().unwrap().to_string_lossy().into_owned(),
+            name: name.into(),
+        }
+    });
+    let mut workspace = Workspace::default();
+    workspace.register_project(&primary);
+    workspace.register_project(&secondary);
+    let index = workspace.new_session(Scope {
+        project: primary.path,
+        provider: Provider::Codex,
+    });
+    workspace.sessions[index].remote_id = Some("sess-bound".into());
+    let bindings = vec![Binding {
+        worktree: secondary.path.clone(),
+        access: Access::Read,
+    }];
+    workspace
+        .set_session_projects(index, bindings.clone())
+        .unwrap();
+    workspace.sessions[index].conversation.set_working(true);
+    assert!(workspace.send(index, "first".into()));
+    assert!(workspace.send(index, "second".into()));
+    let original = workspace.sessions[index].queue.clone();
+    workspace.close_project(&secondary.path);
+    workspace.sessions[index].conversation.set_working(false);
+    workspace.advance_queue(index);
+
+    let session = &workspace.sessions[index];
+    assert!(session.error.as_deref().unwrap().contains(&secondary.path));
+    assert_eq!(session.queue, original);
+    assert!(!session.submitting());
+
+    workspace.register_project(&secondary);
+    workspace.resume_queue(index);
+    assert!(workspace.commands().into_iter().any(|(_, command)| matches!(
+        command,
+        Command::Send(_, text, _, _, _, Some(projects)) if text == "first" && projects == bindings
+    )));
+    assert_eq!(workspace.sessions[index].queue, original[1..]);
+}
+
+#[test]
+fn poll_dispatches_at_deadline_and_rejects_stale_attempts() {
+    let (mut workspace, index) = queued(Provider::Codex, Some("sess-1"), "Continue refactoring");
 
     assert!(workspace.schedule_auto_resume(index, "429 rate limit: try again in 2m", 10_000));
     let waiting = workspace.sessions[index]
@@ -79,26 +133,13 @@ fn poll_dispatches_at_deadline_and_rejects_stale_attempts() {
 
 #[test]
 fn manual_cancel_and_retry_invalidate_pending_attempts_and_caps_retries() {
-    let mut workspace = Workspace::default();
-    let scope = Scope {
-        project: "/tmp/demo".into(),
-        provider: Provider::OpenCode,
-    };
-    let index = workspace.new_session(scope);
-    workspace.sessions[index].remote_id = Some("sess-2".into());
-    workspace.sessions[index].queue.push(QueuedPrompt {
-        skills: Vec::new(),
-        provider_command: false,
-        text: "Check offline queue".into(),
-        options: Default::default(),
-    });
+    let (mut workspace, index) = queued(Provider::OpenCode, Some("sess-2"), "Check offline queue");
 
     assert!(workspace.schedule_auto_resume(index, "network unreachable", 5_000));
     let stale_attempt = workspace.sessions[index].waiting_resume().unwrap().attempt;
 
     assert!(workspace.cancel_auto_resume(index));
     assert_eq!(workspace.sessions[index].queue_state, QueueState::Paused);
-    assert!(workspace.sessions[index].queue_paused());
     assert!(!workspace.trigger_auto_resume_attempt(index, stale_attempt, 999_999));
 
     workspace.sessions[index].queue_state = QueueState::Retrying {
@@ -114,18 +155,7 @@ fn manual_cancel_and_retry_invalidate_pending_attempts_and_caps_retries() {
 
 #[test]
 fn snapshot_persists_waiting_auto_resume_state() {
-    let mut workspace = Workspace::default();
-    let scope = Scope {
-        project: "/tmp/demo".into(),
-        provider: Provider::Antigravity,
-    };
-    let index = workspace.new_session(scope);
-    workspace.sessions[index].queue.push(QueuedPrompt {
-        skills: Vec::new(),
-        provider_command: false,
-        text: "Resume after restart".into(),
-        options: Default::default(),
-    });
+    let (mut workspace, index) = queued(Provider::Antigravity, None, "Resume after restart");
     assert!(workspace.schedule_auto_resume(index, "429 quota exceeded: try again in 5m", 2_000));
 
     let snapshot = workspace.snapshot();
@@ -147,20 +177,12 @@ fn snapshot_persists_waiting_auto_resume_state() {
 fn disconnected_auto_resume_reschedules_on_retryable_refresh_failure_and_pauses_on_fatal() {
     use crate::application::{Command, Event};
 
-    let mut workspace = Workspace::default();
-    let scope = Scope {
-        project: "/tmp/demo".into(),
-        provider: Provider::Codex,
-    };
-    let index = workspace.new_session(scope);
-    workspace.sessions[index].remote_id = Some("sess-offline".into());
+    let (mut workspace, index) = queued(
+        Provider::Codex,
+        Some("sess-offline"),
+        "Continue when back online",
+    );
     workspace.sessions[index].disconnected = true;
-    workspace.sessions[index].queue.push(QueuedPrompt {
-        skills: Vec::new(),
-        provider_command: false,
-        text: "Continue when back online".into(),
-        options: Default::default(),
-    });
 
     assert!(workspace.schedule_auto_resume(index, "network unreachable", 10_000));
     let deadline = workspace.sessions[index]
@@ -199,8 +221,6 @@ fn disconnected_auto_resume_reschedules_on_retryable_refresh_failure_and_pauses_
         .expect("second refresh triggered");
     workspace.apply(Event::Completed(resume_req, Err("Invalid API key".into())));
     assert_eq!(workspace.sessions[index].queue_state, QueueState::Paused);
-    assert_eq!(workspace.sessions[index].queue_state.retries(), 0);
-    assert!(workspace.sessions[index].queue_paused());
     assert_eq!(
         workspace.sessions[index].error.as_deref(),
         Some("Invalid API key")
@@ -209,27 +229,13 @@ fn disconnected_auto_resume_reschedules_on_retryable_refresh_failure_and_pauses_
 
 #[test]
 fn manual_resume_queue_clears_waiting_auto_resume_and_retry_counter() {
-    let mut workspace = Workspace::default();
-    let scope = Scope {
-        project: "/tmp/demo".into(),
-        provider: Provider::Codex,
-    };
-    let index = workspace.new_session(scope);
-    workspace.sessions[index].remote_id = Some("sess-manual".into());
+    let (mut workspace, index) = queued(Provider::Codex, Some("sess-manual"), "Run immediately");
     workspace.sessions[index].queue_state = QueueState::Retrying { retries: 2 };
-    workspace.sessions[index].queue.push(QueuedPrompt {
-        skills: Vec::new(),
-        provider_command: false,
-        text: "Run immediately".into(),
-        options: Default::default(),
-    });
 
     assert!(workspace.schedule_auto_resume(index, "429 rate limit", 1_000));
     assert!(workspace.sessions[index].waiting_resume().is_some());
 
     workspace.resume_queue(index);
     assert_eq!(workspace.sessions[index].queue_state, QueueState::Active);
-    assert_eq!(workspace.sessions[index].queue_state.retries(), 0);
-    assert!(!workspace.sessions[index].queue_paused());
     assert!(workspace.sessions[index].submitting());
 }

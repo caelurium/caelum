@@ -1,4 +1,4 @@
-use std::path::Path;
+use std::{borrow::Cow, path::Path};
 
 use caelum_protocol::LineChanges;
 use serde_json::{json, Map, Value};
@@ -71,6 +71,16 @@ pub(crate) fn merge_raw_tool(target: &mut Value, update: &Value) {
 
 /// Normalize an accumulated ACP tool payload into Caelum's canonical `Entry` fields.
 pub(crate) fn normalize_tool(
+    raw: Value,
+    project_path: Option<&Path>,
+    parent: Option<&str>,
+) -> NormalizedTool {
+    let mut tool = normalize_fields(&raw, project_path, parent);
+    tool.metadata["acp"] = raw;
+    tool
+}
+
+fn normalize_fields(
     raw: &Value,
     project_path: Option<&Path>,
     parent: Option<&str>,
@@ -89,7 +99,6 @@ pub(crate) fn normalize_tool(
         .is_some_and(|items| items.iter().any(|item| item["type"] == "diff"));
 
     let mut metadata = Map::new();
-    metadata.insert("acp".into(), raw.clone());
 
     if raw_name == "invoke_subagent" {
         // agy normally sends both args and rawInput. Updates can contain
@@ -167,9 +176,9 @@ pub(crate) fn normalize_tool(
         return NormalizedTool {
             name: "webfetch".into(),
             status,
-            input: match args {
+            input: match args.as_ref() {
                 Value::Null => title.to_owned(),
-                Value::String(text) => text,
+                Value::String(text) => text.clone(),
                 value => value.to_string(),
             },
             output,
@@ -341,13 +350,7 @@ pub(crate) fn session_line_changes(items: &[Value]) -> Option<LineChanges> {
             continue;
         };
         any = true;
-        for line in patch.lines() {
-            if line.starts_with('+') && !line.starts_with("+++") {
-                total.additions += 1;
-            } else if line.starts_with('-') && !line.starts_with("---") {
-                total.deletions += 1;
-            }
-        }
+        crate::application::presentation::count_patch(patch, &mut total);
     }
     any.then_some(total)
 }
@@ -377,17 +380,15 @@ fn is_edit_tool(raw_name: &str, kind: &str, has_diff_content: bool) -> bool {
         )
 }
 
-fn parse_args(raw: &Value) -> Value {
+fn parse_args(raw: &Value) -> Cow<'_, Value> {
     let val = if !raw["rawInput"].is_null() {
         &raw["rawInput"]
     } else {
         &raw["args"]
     };
-    if let Some(s) = val.as_str() {
-        serde_json::from_str::<Value>(s).unwrap_or_else(|_| Value::String(s.to_owned()))
-    } else {
-        val.clone()
-    }
+    val.as_str()
+        .and_then(|s| serde_json::from_str(s).ok())
+        .map_or(Cow::Borrowed(val), Cow::Owned)
 }
 
 fn args_str(args: &Value, keys: &[&str]) -> Option<String> {
@@ -536,14 +537,15 @@ fn extract_output(raw: &Value, kind: OutputKind) -> (String, String, Option<i64>
     let cleaned = strip_timestamps(&text);
     let final_output = match kind {
         OutputKind::Execute => {
-            let (out, parsed_exit) = parse_execute_output(&cleaned);
+            let (out, parsed_exit) = parse_execute_output(cleaned);
             if exit_code.is_none() {
                 exit_code = parsed_exit;
             }
-            out
+            out.to_owned()
         }
-        OutputKind::Read => clean_read_output(&cleaned),
-        OutputKind::Edit | OutputKind::Other => cleaned,
+        OutputKind::Read => clean_read_output(cleaned),
+        OutputKind::Edit | OutputKind::Other if cleaned.len() == text.len() => text,
+        OutputKind::Edit | OutputKind::Other => cleaned.to_owned(),
     };
 
     if error == final_output {
@@ -553,7 +555,7 @@ fn extract_output(raw: &Value, kind: OutputKind) -> (String, String, Option<i64>
     (final_output, error, exit_code)
 }
 
-fn strip_timestamps(text: &str) -> String {
+fn strip_timestamps(text: &str) -> &str {
     let mut rest = text;
     loop {
         if let Some(after) = rest.strip_prefix("Created At:") {
@@ -564,10 +566,10 @@ fn strip_timestamps(text: &str) -> String {
             break;
         }
     }
-    rest.to_owned()
+    rest
 }
 
-fn parse_execute_output(text: &str) -> (String, Option<i64>) {
+fn parse_execute_output(text: &str) -> (&str, Option<i64>) {
     let mut exit_code = None;
     let mut rest = text;
     if let Some(after_prefix) = rest.strip_prefix("Command exited with code ") {
@@ -580,7 +582,7 @@ fn parse_execute_output(text: &str) -> (String, Option<i64>) {
             .trim_end_matches(['.', '\r', ' '])
             .parse::<i64>()
         {
-            return (String::new(), Some(code));
+            return ("", Some(code));
         }
     }
     if let Some(after_header) = rest.strip_prefix("Command output:\n") {
@@ -588,7 +590,7 @@ fn parse_execute_output(text: &str) -> (String, Option<i64>) {
     } else if rest.trim() == "Command output:" {
         rest = "";
     }
-    (rest.to_owned(), exit_code)
+    (rest, exit_code)
 }
 
 fn clean_read_output(text: &str) -> String {
@@ -613,5 +615,30 @@ fn clean_read_output(text: &str) -> String {
             .join("\n")
     } else {
         rest.to_owned()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn counts_header_like_content_across_hunks_and_files() {
+        let patch = concat!(
+            "--- a/file\n+++ b/file\n@@ -1,2 +1,2 @@\n context\n--- old\n+++ new\n",
+            "@@ -8 +8 @@\n---flag\n+++counter\n",
+            "--- a/other\n+++ b/other\n@@ -0,0 +1 @@\n+added\n",
+        );
+        let raw = "*** Begin Patch\n*** Update File: raw\n@@\n--- old\n+++ new\n*** End Patch\n";
+        let native = "*** Update File: x\n@@\n--- old\n+++ new\n";
+        let scoped = "--- a/x\n+++ b/x\n--- old\n+++ new\n";
+        let items = [patch, raw, native, scoped].map(|patch| {
+            json!({
+                "type": "tool", "name": "edit", "status": "completed",
+                "input": json!({"patch": patch}).to_string(),
+            })
+        });
+        let changes = session_line_changes(&items).unwrap();
+        assert_eq!((changes.additions, changes.deletions), (6, 5));
     }
 }

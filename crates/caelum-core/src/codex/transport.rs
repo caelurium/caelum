@@ -1,13 +1,14 @@
 use std::{
-    collections::{HashMap, VecDeque},
+    collections::HashMap,
     io,
     path::Path,
-    sync::{atomic::Ordering, mpsc, Mutex},
+    sync::{atomic::Ordering, mpsc, MutexGuard},
     thread,
 };
 
 use caelum_protocol::CodexEvent;
 use serde_json::{json, Value};
+use tokio_tungstenite::tungstenite::Utf8Bytes;
 
 use super::requests::{handle_server_request, request_question};
 use super::{
@@ -15,43 +16,15 @@ use super::{
     ReaderContext, PROVIDER_NAME, REQUEST_TIMEOUT,
 };
 
+#[derive(Default)]
+pub(super) struct TurnOwnership {
+    pending: Option<String>,
+    threads: HashMap<String, String>,
+}
+
 impl CodexConnection {
-    pub(super) fn queue_turn(&self, thread_id: &str) {
-        self.pending_turns
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
-            .push_back(thread_id.to_owned());
-    }
-
-    pub(super) fn complete_turn_start(&self, thread_id: &str, result: &Value) -> Option<String> {
-        let turn_id = result
-            .get("turn")
-            .and_then(|turn| turn.get("id"))
-            .and_then(Value::as_str);
-        let mut pending = self.pending_turns.lock().unwrap_or_else(|p| p.into_inner());
-        if let Some(index) = pending
-            .iter()
-            .position(|pending_id| pending_id == thread_id)
-        {
-            pending.remove(index);
-        }
-        if let Some(turn_id) = turn_id {
-            self.turn_threads
-                .lock()
-                .unwrap_or_else(|p| p.into_inner())
-                .insert(turn_id.to_owned(), thread_id.to_owned());
-        }
-        turn_id.map(str::to_owned)
-    }
-
-    pub(super) fn remove_pending_turn(&self, thread_id: &str) {
-        let mut pending = self.pending_turns.lock().unwrap_or_else(|p| p.into_inner());
-        if let Some(index) = pending
-            .iter()
-            .position(|pending_id| pending_id == thread_id)
-        {
-            pending.remove(index);
-        }
+    fn turns(&self) -> MutexGuard<'_, TurnOwnership> {
+        self.turns.lock().unwrap_or_else(|p| p.into_inner())
     }
 
     pub(super) fn remember_thread(&self, thread_id: &str) {
@@ -78,7 +51,14 @@ impl CodexConnection {
         params: Value,
         timeout: std::time::Duration,
     ) -> Result<Value, CodexError> {
-        if !self.alive.load(Ordering::Acquire) {
+        // Only one RPC may own an unscoped start on this socket. Running
+        // turns and unrelated requests continue independently.
+        let starts_turn = matches!(
+            method,
+            "turn/start" | "review/start" | "thread/compact/start"
+        );
+        let _start = starts_turn.then(|| self.turn_start.lock().unwrap_or_else(|p| p.into_inner()));
+        if !self.alive.load(Ordering::Acquire) || *self.writer.stop.borrow() {
             return Err(CodexError::ConnectionClosed);
         }
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
@@ -91,6 +71,7 @@ impl CodexConnection {
                 id_key.clone(),
                 super::PendingRequest {
                     reply: sender,
+                    starts_turn,
                     observe_thread: if method == "thread/resume"
                         || (method == "thread/turns/list" && params["cursor"].is_null())
                     {
@@ -100,28 +81,37 @@ impl CodexConnection {
                     },
                 },
             );
-        if let Err(error) = write_message(
-            &self.writer,
-            &json!({ "method": method, "id": id, "params": params }),
-        ) {
-            self.pending
-                .lock()
-                .unwrap_or_else(|p| p.into_inner())
-                .remove(&id_key);
-            return Err(CodexError::Transport(error));
+        if starts_turn {
+            self.turns().pending = params["threadId"].as_str().map(str::to_owned);
         }
-
-        match receiver.recv_timeout(timeout) {
-            Ok(result) => result,
-            Err(mpsc::RecvTimeoutError::Timeout) => {
-                self.pending
-                    .lock()
-                    .unwrap_or_else(|p| p.into_inner())
-                    .remove(&id_key);
-                Err(CodexError::RequestTimedOut(method.to_owned()))
+        let message = json!({ "method": method, "id": id, "params": params });
+        let write = enqueue_message(&self.writer, &message);
+        let enqueued = write.is_ok();
+        let error = match write.and_then(confirm_write) {
+            Err(error) => CodexError::Transport(error),
+            Ok(()) => match receiver.recv_timeout(timeout) {
+                Ok(result) => return result,
+                Err(mpsc::RecvTimeoutError::Timeout) => {
+                    CodexError::RequestTimedOut(method.to_owned())
+                }
+                Err(mpsc::RecvTimeoutError::Disconnected) => CodexError::ConnectionClosed,
+            },
+        };
+        self.pending
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .remove(&id_key);
+        if starts_turn {
+            if enqueued {
+                // A delayed start could otherwise be attributed to the next
+                // caller. Stop writes before unlocking; normal disconnect
+                // recovery rejoins running turns on the same server.
+                self.writer.stop.send_replace(true);
+            } else {
+                self.turns().pending = None;
             }
-            Err(mpsc::RecvTimeoutError::Disconnected) => Err(CodexError::ConnectionClosed),
         }
+        Err(error)
     }
 
     fn receive_response(
@@ -149,6 +139,16 @@ impl CodexConnection {
         } else {
             Err("Codex app-server response contained neither result nor error".into())
         };
+        if request.starts_turn {
+            // Resolve in wire order before the next notification. A start
+            // already consumed by the reader may even have completed by now.
+            let mut turns = self.turns();
+            if let (Some(owner), Ok(result)) = (turns.pending.take(), &response) {
+                if let Some(id) = result["turn"]["id"].as_str() {
+                    turns.threads.insert(id.to_owned(), owner);
+                }
+            }
+        }
         if !project.is_remote() {
             if let (Some(id), Ok(result)) = (request.observe_thread, &response) {
                 self.observe_thread(project, subscribers, &id, result);
@@ -184,9 +184,8 @@ impl CodexConnection {
         let turn = &result["data"][0];
         if turn["status"] == "inProgress" && self.owns_thread(id) {
             if let Some(turn_id) = turn["id"].as_str() {
-                self.turn_threads
-                    .lock()
-                    .unwrap_or_else(|p| p.into_inner())
+                self.turns()
+                    .threads
                     .insert(turn_id.to_owned(), id.to_owned());
             }
         }
@@ -240,14 +239,14 @@ impl CodexConnection {
     }
 }
 
-pub(super) type Messages = Box<dyn Iterator<Item = io::Result<String>> + Send>;
+pub(super) type Messages = tokio::sync::mpsc::Receiver<io::Result<Utf8Bytes>>;
 pub(super) struct Writer {
     pub tx: tokio::sync::mpsc::Sender<super::websocket::Outgoing>,
     pub stop: tokio::sync::watch::Sender<bool>,
     pub live: std::sync::Arc<std::sync::atomic::AtomicBool>,
 }
 
-pub(super) fn spawn_reader(reader: Messages, context: ReaderContext) -> thread::JoinHandle<()> {
+pub(super) fn spawn_reader(mut reader: Messages, context: ReaderContext) -> thread::JoinHandle<()> {
     thread::spawn(move || {
         let ReaderContext {
             connection,
@@ -260,7 +259,7 @@ pub(super) fn spawn_reader(reader: Messages, context: ReaderContext) -> thread::
         let writer = &connection.writer;
         let alive = &connection.alive;
         let mut transport_error = None;
-        for message in reader {
+        while let Some(message) = reader.blocking_recv() {
             if !alive.load(Ordering::Acquire) {
                 break;
             }
@@ -379,12 +378,7 @@ pub(super) fn spawn_reader(reader: Messages, context: ReaderContext) -> thread::
                         }
                     }
                 }
-                associate_turn_event(
-                    method,
-                    &mut params,
-                    &connection.pending_turns,
-                    &connection.turn_threads,
-                );
+                associate_turn_event(method, &mut params, &connection);
                 if matches!(
                     method,
                     "turn/completed" | "thread/closed" | "thread/archived"
@@ -427,19 +421,14 @@ pub(super) fn spawn_reader(reader: Messages, context: ReaderContext) -> thread::
     })
 }
 
-fn associate_turn_event(
-    method: &str,
-    params: &mut Value,
-    pending_turns: &Mutex<VecDeque<String>>,
-    turn_threads: &Mutex<HashMap<String, String>>,
-) {
+fn associate_turn_event(method: &str, params: &mut Value, connection: &CodexConnection) {
     // A rejoining client gets item replay without the original turn/started.
     if method == "item/started" {
         if let (Some(turn), Some(thread)) = (params["turnId"].as_str(), params["threadId"].as_str())
         {
-            turn_threads
-                .lock()
-                .unwrap_or_else(|p| p.into_inner())
+            connection
+                .turns()
+                .threads
                 .insert(turn.to_owned(), thread.to_owned());
         }
     }
@@ -459,40 +448,21 @@ fn associate_turn_event(
         .and_then(Value::as_str)
         .map(str::to_owned);
 
-    let associated_thread_id = event_thread_id.or_else(|| {
-        let turn_id = turn_id.as_deref()?;
-        if let Some(thread_id) = turn_threads
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
-            .get(turn_id)
-            .cloned()
-        {
-            return Some(thread_id);
+    let Some(turn_id) = turn_id else { return };
+    let mut turns = connection.turns();
+    let mut owner = event_thread_id.or_else(|| turns.threads.get(&turn_id).cloned());
+    if method == "turn/started" {
+        if owner.is_none() || (owner == turns.pending && !turns.threads.contains_key(&turn_id)) {
+            owner = turns.pending.take();
         }
-        if method == "turn/started" {
-            return pending_turns
-                .lock()
-                .unwrap_or_else(|p| p.into_inner())
-                .pop_front();
+        if let Some(id) = &owner {
+            turns.threads.insert(turn_id, id.clone());
         }
-        None
-    });
-
-    if let (Some(turn_id), Some(thread_id)) = (turn_id.as_deref(), associated_thread_id.as_deref())
-    {
-        turn_threads
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
-            .insert(turn_id.to_owned(), thread_id.to_owned());
-        params.insert("threadId".into(), Value::String(thread_id.to_owned()));
+    } else {
+        turns.threads.remove(&turn_id);
     }
-    if method == "turn/completed" {
-        if let Some(turn_id) = turn_id {
-            turn_threads
-                .lock()
-                .unwrap_or_else(|p| p.into_inner())
-                .remove(&turn_id);
-        }
+    if let Some(id) = owner {
+        params.insert("threadId".into(), Value::String(id));
     }
 }
 
@@ -511,6 +481,13 @@ fn codex_event(
 }
 
 pub(super) fn write_message(writer: &Writer, message: &Value) -> Result<(), String> {
+    confirm_write(enqueue_message(writer, message)?)
+}
+
+fn enqueue_message(
+    writer: &Writer,
+    message: &Value,
+) -> Result<mpsc::Receiver<Result<(), String>>, String> {
     if !writer.live.load(Ordering::Acquire) || *writer.stop.borrow() {
         return Err("Codex WebSocket closed.".into());
     }
@@ -519,6 +496,10 @@ pub(super) fn write_message(writer: &Writer, message: &Value) -> Result<(), Stri
         .tx
         .try_send((message.to_string(), delivered))
         .map_err(|_| "Codex WebSocket is busy or closed.")?;
+    Ok(response)
+}
+
+fn confirm_write(response: mpsc::Receiver<Result<(), String>>) -> Result<(), String> {
     match response.recv_timeout(REQUEST_TIMEOUT) {
         Ok(result) => result,
         Err(mpsc::RecvTimeoutError::Timeout) => Err("Codex WebSocket write timed out.".into()),

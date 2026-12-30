@@ -104,14 +104,18 @@ fn tree_file(root: &Path, tree_oid: &str, path: &str) -> Result<Option<FileState
     }
     let oid =
         std::str::from_utf8(oid).map_err(|_| "Checkpoint object ID is not UTF-8.".to_owned())?;
+    read_blob(root, mode, oid, "read checkpoint file").map(Some)
+}
+
+fn read_blob(root: &Path, mode: &[u8], oid: &str, action: &str) -> Result<FileState, String> {
     let blob = run_git(root, &["cat-file", "blob", oid], None)?;
     if !blob.status.success() {
-        return Err(stderr_or("read checkpoint file", &blob));
+        return Err(stderr_or(action, &blob));
     }
-    Ok(Some(FileState {
+    Ok(FileState {
         content: blob.stdout,
         executable: mode == b"100755",
-    }))
+    })
 }
 
 fn worktree_file(root: &Path, path: &str) -> Result<Option<FileState>, String> {
@@ -152,16 +156,21 @@ pub fn check_turn_patch_format(patch: &str) -> Result<(), &'static str> {
     if patch.trim().is_empty() {
         return Err("the turn has no recorded patch for this file");
     }
-    if patch.contains("GIT binary patch")
-        || patch.contains("Binary files ")
-        || patch.contains("rename from ")
-        || patch.contains("rename to ")
-        || patch.contains("copy from ")
-        || patch.contains("copy to ")
-        || patch.contains("old mode ")
-        || patch.contains("new mode ")
-        || patch.contains("similarity index ")
-    {
+    // Metadata starts in column zero. Check every file in a merged record;
+    // hunk content always carries a change or context prefix.
+    if patch.lines().any(|line| {
+        line.starts_with("GIT binary patch")
+            || line.starts_with("Binary files ")
+            || line.starts_with("rename from ")
+            || line.starts_with("rename to ")
+            || line.starts_with("copy from ")
+            || line.starts_with("copy to ")
+            || line.starts_with("old mode ")
+            || line.starts_with("new mode ")
+            || line.starts_with("similarity index ")
+            || line.starts_with("dissimilarity index ")
+            || line.starts_with("*** Move to: ")
+    }) {
         return Err("binary or renamed records cannot be verified");
     }
     Ok(())
@@ -174,11 +183,11 @@ fn expected_after_image(
     patch: &str,
 ) -> Result<Option<FileState>, String> {
     check_turn_patch_format(patch)?;
-    if patch.contains("*** Update File: ")
-        || patch.contains("*** Add File: ")
-        || patch.contains("*** Delete File: ")
-        || patch.contains("*** Move to: ")
-    {
+    if patch.lines().any(|line| {
+        line.starts_with("*** Update File: ")
+            || line.starts_with("*** Add File: ")
+            || line.starts_with("*** Delete File: ")
+    }) {
         return begin_patch_after_image(root, tree_oid, path, patch);
     }
     if patch.lines().any(|line| line.starts_with("@@")) {
@@ -268,14 +277,7 @@ fn git_patch_after_image(
     }
     let oid = std::str::from_utf8(oid)
         .map_err(|_| "Patched checkpoint object ID is not UTF-8.".to_owned())?;
-    let blob = run_git(root, &["cat-file", "blob", oid], None)?;
-    if !blob.status.success() {
-        return Err(stderr_or("read patched checkpoint file", &blob));
-    }
-    Ok(Some(FileState {
-        content: blob.stdout,
-        executable: mode == b"100755",
-    }))
+    read_blob(root, mode, oid, "read patched checkpoint file").map(Some)
 }
 
 fn begin_patch_after_image(
@@ -322,10 +324,6 @@ fn begin_patch_after_image(
             kind = Some(Kind::Delete);
             recorded_path = next.trim().to_owned();
             continue;
-        }
-        if let Some(next) = line.strip_prefix("*** Move to: ") {
-            let _ = next;
-            return Err("renamed records cannot be verified".into());
         }
         if line.starts_with("*** End of File") {
             if let Some(current) = hunk.as_mut() {
@@ -422,23 +420,29 @@ fn fragment_after_image(
 ) -> Result<Option<FileState>, String> {
     let mut old = Vec::new();
     let mut new = Vec::new();
-    for line in patch.lines() {
-        if line.starts_with("diff --git ")
-            || line.starts_with("index ")
-            || line.starts_with("--- ")
-            || line.starts_with("+++ ")
+    let mut lines = patch.lines().peekable();
+    // merge_file separates records with an unsigned blank line. Blank lines
+    // belonging to an edit still have a '+' or '-' prefix.
+    while lines.peek().is_some() {
+        lines.next_if(|line| line.starts_with("diff --git "));
+        lines.next_if(|line| line.starts_with("index "));
+        let mut body = lines.clone();
+        if body.next_if(|line| line.starts_with("--- ")).is_some()
+            && body.next_if(|line| line.starts_with("+++ ")).is_some()
         {
-            continue;
+            lines = body;
         }
-        if line.starts_with('\\') {
-            return Err("no-newline records are ambiguous".into());
-        }
-        if let Some(line) = line.strip_prefix('-') {
-            old.push(line.into());
-        } else if let Some(line) = line.strip_prefix('+') {
-            new.push(line.into());
-        } else if !line.trim().is_empty() {
-            return Err("unsupported record shape".into());
+        for line in lines.by_ref().take_while(|line| !line.is_empty()) {
+            if line.starts_with('\\') {
+                return Err("no-newline records are ambiguous".into());
+            }
+            if let Some(line) = line.strip_prefix('-') {
+                old.push(line.into());
+            } else if let Some(line) = line.strip_prefix('+') {
+                new.push(line.into());
+            } else if !line.trim().is_empty() {
+                return Err("unsupported record shape".into());
+            }
         }
     }
     if old.is_empty() && new.is_empty() {

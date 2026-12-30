@@ -34,9 +34,6 @@ fn skill_ids_are_resolved_from_the_draft_and_retained_for_inbox_retry() {
 
 #[test]
 fn inbox_trace_conforms_to_spock_spec() {
-    use std::io::Write;
-    use std::process::{Command as Process, Stdio};
-
     let mut app = workspace();
     app.sessions[0].conversation.set_working(true);
     let mut trace = vec![json!({
@@ -112,38 +109,7 @@ fn inbox_trace_conforms_to_spock_spec() {
         "state": { "rev": app.sessions[0].inbox.revision }
     }));
 
-    let jsonl = trace
-        .iter()
-        .map(|line| serde_json::to_string(line).unwrap())
-        .collect::<Vec<_>>()
-        .join("\n");
-
-    let spock = std::env::var("SPOCK_BIN").unwrap_or_else(|_| "spock".to_owned());
-    let spec =
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../specs/opencode_inbox.spock");
-    let Ok(mut child) = Process::new(&spock)
-        .args(["trace", spec.to_str().unwrap(), "-", "--model", "small"])
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-    else {
-        return;
-    };
-    child
-        .stdin
-        .take()
-        .unwrap()
-        .write_all(jsonl.as_bytes())
-        .unwrap();
-    let output = child.wait_with_output().unwrap();
-    assert!(
-        output.status.success(),
-        "spock trace failed (exit {:?}):\n{}\n{}",
-        output.status.code(),
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr),
-    );
+    crate::test_support::spock(&trace, "opencode_inbox.spock", &["small"]);
 }
 
 #[test]

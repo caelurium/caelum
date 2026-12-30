@@ -779,19 +779,6 @@ fn project_picker_management_shares_one_highlight_and_restores_the_chooser() {
 }
 
 #[test]
-fn home_general_picker_marks_the_actual_general_destination() {
-    let mut rt = design_runtime("home", (800.0, 620.0));
-    rt.update(|s, _| live_mut(s).app.home.draft.project = None);
-    click(&mut rt, "home-destination-trigger");
-    let general = element(&rt, "launch-general");
-    let check = element(&rt, "picker-selection");
-    assert!(
-        general.item_selected && check.path.starts_with(&general.path) && check.opacity > 0.5,
-        "General shows its actual selected check: {check:?}"
-    );
-}
-
-#[test]
 fn project_picker_management_fits_the_compact_picker_and_keeps_tab_focus() {
     let mut rt = design_runtime("sidebar-worktrees-projects", (800.0, 620.0));
     click(&mut rt, "open-launcher");
@@ -836,13 +823,19 @@ fn project_picker_management_fits_the_compact_picker_and_keeps_tab_focus() {
 #[test]
 fn home_destination_uses_the_same_picker_without_provider_chrome() {
     let mut rt = design_runtime("home", (800.0, 620.0));
+    rt.update(|s, _| live_mut(s).app.home.draft.project = None);
     click(&mut rt, "home-destination-trigger");
     assert_eq!(
         live(&rt.state).panels.overlay(),
         Some(crate::panels::Screen::Palette)
     );
     assert!(rt.find("project-picker").is_some());
-    assert!(rt.find("launch-general").is_some());
+    let general = element(&rt, "launch-general");
+    let check = element(&rt, "picker-selection");
+    assert!(
+        general.item_selected && check.path.starts_with(&general.path) && check.opacity > 0.5,
+        "General shows its actual selected check: {check:?}"
+    );
     assert!(
         rt.find("launch-provider-opencode").is_none(),
         "the project switcher is not the provider-specific launcher"
@@ -869,7 +862,6 @@ fn command_palette_opens_filters_executes_and_closes() {
     );
     assert!(element(&rt, "palette-search").focused);
 
-    // Pressing Cmd+K again toggles the palette closed.
     key(
         &mut rt,
         Key::Command('k'),
@@ -880,7 +872,6 @@ fn command_palette_opens_filters_executes_and_closes() {
     );
     assert_eq!(rt.state.live.as_ref().unwrap().panels.overlay(), None);
 
-    // Open again, filter for "Settings", and execute with Enter.
     key(
         &mut rt,
         Key::Command('k'),
@@ -896,7 +887,6 @@ fn command_palette_opens_filters_executes_and_closes() {
         Some(Screen::Settings)
     );
 
-    // Escape closes Settings; Cmd+K opens palette again and Escape closes it.
     key(&mut rt, Key::Escape, Mods::default());
     assert_eq!(rt.state.live.as_ref().unwrap().panels.overlay(), None);
     key(

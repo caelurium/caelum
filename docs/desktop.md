@@ -378,7 +378,7 @@ checks. These indicators follow reduced-motion preferences.
 ## Drafts, queues and requests
 
 Enter and the primary button send when idle or queue behind earlier work;
-Shift+Enter inserts a newline. The editor grows naturally from 56 points as the
+Shift+Enter inserts a newline. The editor grows naturally from 48 points as the
 draft gets longer, up to a window-aware limit of 420 points, then scrolls
 independently above the settings and actions. Shortening the draft reclaims space
 for the conversation. Caret, selection and undo history stay in the native editor;
@@ -516,9 +516,10 @@ searchable model picker for the current session. `/variants` or bare `/effort`
 opens the selected model’s effort choices; `/effort xhigh` selects an effort
 directly, and `/effort default` restores the model default. Codex, OpenCode and
 Antigravity support `/stats` and `/btw question` (`/ask` is an alias).
-`/usage` shows subscription allowances for OpenCode and Antigravity.
-`/sessions` searches the current project's Codex or OpenCode history, including archived
-sessions; choose a result to load that conversation.
+`/usage` shows account limits for Codex, OpenCode and Antigravity.
+`/sessions` searches the current project's history for the active provider
+(Codex, OpenCode or Antigravity), including archived sessions. Choose a result
+to load that conversation.
 In an idle Codex session, `/compact` compacts the conversation and `/review`
 reviews uncommitted changes or follows the instructions after the command.
 

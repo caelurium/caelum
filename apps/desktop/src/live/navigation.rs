@@ -86,20 +86,31 @@ impl Live {
         self.start_draft(project, provider, displayed);
     }
 
+    pub(super) fn prepare_draft(&mut self, project: Option<&str>, provider: Provider) -> bool {
+        // Restore needs an empty session list to install the saved session indices.
+        if !self.app.restored() {
+            return false;
+        }
+        self.schedule();
+        if let Some(project) = project
+            && !crate::remote::native::supports(project, provider)
+        {
+            crate::palette::destinations::open(self);
+            return false;
+        }
+        self.reveal_new_session();
+        true
+    }
+
     pub(super) fn start_draft(
         &mut self,
         project: Option<String>,
         provider: Provider,
         displayed: Option<usize>,
     ) {
-        self.schedule();
-        if let Some(project) = project.as_deref()
-            && !crate::remote::native::supports(project, provider)
-        {
-            crate::palette::destinations::open(self);
+        if !self.prepare_draft(project.as_deref(), provider) {
             return;
         }
-        self.reveal_new_session();
         let index = match project {
             Some(ref project) if let Some(id) = caelum_core::remote::native::lane(project) => {
                 let Some(index) = crate::remote::native::open_for_thread(

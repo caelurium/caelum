@@ -67,7 +67,7 @@ pub fn view(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {
         .child(header)
         .child(tools)
         .child(ui::divider(k));
-    if let Some(error) = &a.error {
+    if let Some(error) = a.banner() {
         content = content.child(
             row()
                 .w_full()
@@ -88,7 +88,7 @@ pub fn view(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {
                 .child(
                     controls::action(
                         Button::new("Dismiss")
-                            .on_press(|s: &mut Workspace| live_mut(s).automations.error = None),
+                            .on_press(|s: &mut Workspace| live_mut(s).automations.dismiss_error()),
                         k,
                     )
                     .key("automation-dismiss"),

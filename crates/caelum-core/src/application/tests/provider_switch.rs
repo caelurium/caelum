@@ -138,13 +138,7 @@ fn restart_restores_old_transcript_from_its_original_provider_without_another_ro
     assert!(original.switch_provider(i, Provider::Antigravity));
     let snapshot =
         serde_json::from_slice(&serde_json::to_vec(&original.snapshot()).unwrap()).unwrap();
-    let mut restored = Workspace::default();
-    restored.enable_store("unused-restore-test.json".into());
-    let load = request(&mut restored, |c| matches!(c, Command::Load(_)));
-    restored.apply(Event::Completed(
-        load,
-        Ok(Reply::Snapshot(Some(Box::new(snapshot)))),
-    ));
+    let mut restored = restore(snapshot);
     let mut effects = restored.commands();
     if let Some((save, _)) = effects.iter().find(|(_, c)| matches!(c, Command::Save(..))) {
         restored.apply(Event::Completed(*save, Ok(Reply::Done)));

@@ -7,9 +7,8 @@ use std::{
 use serde_json::{json, Value};
 
 use super::{
-    failed, failed_checkout, prepare_checkout_for_run, repository_root,
-    sanitize_provider_environment, stderr_tail, stdout, Captured, Outcome, Policy,
-    PREFLIGHT_TIMEOUT, PROVIDER_TIMEOUT,
+    failed_checkout, prepare_checkout_for_run, repository_root, sanitize_provider_environment,
+    stderr_tail, stdout, Captured, Outcome, Policy, PREFLIGHT_TIMEOUT, PROVIDER_TIMEOUT,
 };
 
 const PRINT_TIMEOUT: &str = "19m";
@@ -41,37 +40,37 @@ pub(super) fn execute(
 ) -> Outcome {
     let executable = match executable() {
         Ok(executable) => executable,
-        Err(error) => return failed(error),
+        Err(error) => return Outcome::failed(error),
     };
     if let Err(error) = check_cli(&executable) {
-        return failed(error);
+        return Outcome::failed(error);
     }
     if let Err(error) = check_version(&executable) {
-        return failed(error);
+        return Outcome::failed(error);
     }
     match global_customization() {
         Ok(Some(path)) => {
-            return failed(format!(
+            return Outcome::failed(format!(
                 "Antigravity automation refuses to load executable global customization `{}`. Remove it or use another provider.",
                 path.display()
             ))
         }
         Ok(None) => {}
-        Err(error) => return failed(error),
+        Err(error) => return Outcome::failed(error),
     }
     let primary = match repository_root(project) {
         Ok(primary) => primary,
-        Err(error) => return failed(error),
+        Err(error) => return Outcome::failed(error),
     };
     match dangerous_customization(project, &primary) {
         Ok(Some(path)) => {
-            return failed(format!(
+            return Outcome::failed(format!(
                 "Antigravity automation refuses to load executable workspace customization `{}`. Remove it or use another provider.",
                 path.display()
             ))
         }
         Ok(None) => {}
-        Err(error) => return failed(error),
+        Err(error) => return Outcome::failed(error),
     }
     let prepared =
         match prepare_checkout_for_run(project, run_id, base_oid, repository, pull_request) {
@@ -100,22 +99,7 @@ pub(super) fn execute(
         &executable,
         Some(prepared.primary.as_path()),
     );
-    let result = if matches!(policy, Policy::ReadOnly) {
-        match super::verify_checkout_unchanged(&prepared.root, &prepared.git_file) {
-            Ok(()) => result,
-            Err(error) => Err(error),
-        }
-    } else {
-        match super::verify_git_metadata(&prepared.root, &prepared.git_file) {
-            Ok(()) => result,
-            Err(error) => Err(error),
-        }
-    };
-    Outcome {
-        result,
-        checkout: Some(prepared.checkout),
-        session_id,
-    }
+    prepared.finish(policy, result, session_id)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -199,15 +183,7 @@ pub(super) fn check_cli(executable: &Path) -> Result<(), String> {
             stderr_tail(&captured)
         ));
     }
-    let help = format!(
-        "{}\n{}",
-        String::from_utf8_lossy(&captured.stdout),
-        String::from_utf8_lossy(&captured.stderr)
-    );
-    let missing = REQUIRED_FLAGS
-        .into_iter()
-        .filter(|flag| !help.contains(flag))
-        .collect::<Vec<_>>();
+    let missing = missing_flags(&captured.stdout, &captured.stderr);
     if missing.is_empty() {
         Ok(())
     } else {
@@ -216,6 +192,18 @@ pub(super) fn check_cli(executable: &Path) -> Result<(), String> {
             missing.join(", ")
         ))
     }
+}
+
+pub(in crate::automations) fn missing_flags(stdout: &[u8], stderr: &[u8]) -> Vec<&'static str> {
+    let help = format!(
+        "{}\n{}",
+        String::from_utf8_lossy(stdout),
+        String::from_utf8_lossy(stderr)
+    );
+    REQUIRED_FLAGS
+        .into_iter()
+        .filter(|flag| !help.contains(flag))
+        .collect()
 }
 
 const MINIMUM_VERSION: semver::Version = semver::Version::new(1, 5, 24);
@@ -231,18 +219,7 @@ pub(super) fn check_version(executable: &Path) -> Result<(), String> {
             stderr_tail(&captured)
         ));
     }
-    let text = stdout(&captured)?;
-    let version = text
-        .split_whitespace()
-        .find_map(|token| {
-            let token = token.trim_start_matches('v');
-            token
-                .chars()
-                .next()
-                .is_some_and(|character| character.is_ascii_digit())
-                .then(|| semver::Version::parse(token).ok())
-                .flatten()
-        })
+    let version = super::parse_version(stdout(&captured)?)
         .ok_or_else(|| "Antigravity did not report a version".to_owned())?;
     if version >= MINIMUM_VERSION {
         Ok(())
@@ -309,7 +286,11 @@ fn customization_present(value: &Value) -> bool {
     }
 }
 
-pub(super) fn settings(policy: Policy, checkout: &Path, primary: Option<&Path>) -> Value {
+pub(in crate::automations) fn build_settings(
+    policy: Policy,
+    checkout: &Path,
+    extra_denies: impl FnOnce(&mut Vec<String>),
+) -> Value {
     let mut deny = vec![
         "command(*)".to_owned(),
         "mcp(*)".to_owned(),
@@ -358,36 +339,7 @@ pub(super) fn settings(policy: Policy, checkout: &Path, primary: Option<&Path>) 
             deny.push(format!("{action}({path})"));
         }
     }
-    if let Some(primary) = primary.filter(|primary| !checkout.starts_with(primary)) {
-        let primary = primary.to_string_lossy();
-        for action in ["delete_file", "edit_file", "read_file", "write_file"] {
-            deny.push(format!("{action}({primary})"));
-        }
-    }
-    if let Some(home) = env::var_os("HOME").map(PathBuf::from) {
-        for path in [
-            home.join(".ssh"),
-            home.join(".aws"),
-            home.join(".gnupg"),
-            home.join(".config"),
-            home.join(".gemini"),
-            home.join(".git-credentials"),
-            home.join(".netrc"),
-            home.join(".local/share/opencode"),
-            home.join(".local/state/opencode"),
-            home.join(".local/share/keyrings"),
-            home.join("Library/Keychains"),
-            home.join(".caelum/workspace-v1.json"),
-            home.join(".caelum/branches.sqlite3"),
-        ] {
-            if checkout.starts_with(&path) {
-                continue;
-            }
-            for action in ["delete_file", "edit_file", "read_file", "write_file"] {
-                deny.push(format!("{action}({})", path.display()));
-            }
-        }
-    }
+    extra_denies(&mut deny);
     json!({
         "agentMode": agent_mode,
         "toolPermission": tool_permission,
@@ -397,6 +349,41 @@ pub(super) fn settings(policy: Policy, checkout: &Path, primary: Option<&Path>) 
             "allow": allow,
             "ask": [],
             "deny": deny
+        }
+    })
+}
+
+pub(super) fn settings(policy: Policy, checkout: &Path, primary: Option<&Path>) -> Value {
+    build_settings(policy, checkout, |deny| {
+        if let Some(primary) = primary.filter(|primary| !checkout.starts_with(primary)) {
+            let primary = primary.to_string_lossy();
+            for action in ["delete_file", "edit_file", "read_file", "write_file"] {
+                deny.push(format!("{action}({primary})"));
+            }
+        }
+        if let Some(home) = env::var_os("HOME").map(PathBuf::from) {
+            for path in [
+                home.join(".ssh"),
+                home.join(".aws"),
+                home.join(".gnupg"),
+                home.join(".config"),
+                home.join(".gemini"),
+                home.join(".git-credentials"),
+                home.join(".netrc"),
+                home.join(".local/share/opencode"),
+                home.join(".local/state/opencode"),
+                home.join(".local/share/keyrings"),
+                home.join("Library/Keychains"),
+                home.join(".caelum/workspace-v1.json"),
+                home.join(".caelum/branches.sqlite3"),
+            ] {
+                if checkout.starts_with(&path) {
+                    continue;
+                }
+                for action in ["delete_file", "edit_file", "read_file", "write_file"] {
+                    deny.push(format!("{action}({})", path.display()));
+                }
+            }
         }
     })
 }

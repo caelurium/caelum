@@ -65,16 +65,23 @@ impl Store {
     }
 
     pub(crate) fn forget_checkouts(&mut self, removed: &[String]) -> Result<(), String> {
-        let tx = self.connection.transaction().map_err(|e| e.to_string())?;
-        for id in removed {
-            tx.execute(
-                "UPDATE automation_runs SET checkout = NULL WHERE id = ?1",
-                [id],
-            )
-            .map_err(|e| e.to_string())?;
-            tx.execute("DELETE FROM automation_checkouts WHERE run_id = ?1", [id])
-                .map_err(|e| e.to_string())?;
+        if removed.is_empty() {
+            return Ok(());
         }
+        let ids = serde_json::to_string(removed).map_err(|e| e.to_string())?;
+        let tx = self.connection.transaction().map_err(|e| e.to_string())?;
+        tx.execute(
+            "UPDATE automation_runs SET checkout = NULL
+             WHERE id IN (SELECT value FROM json_each(?1))",
+            [&ids],
+        )
+        .map_err(|e| e.to_string())?;
+        tx.execute(
+            "DELETE FROM automation_checkouts
+             WHERE run_id IN (SELECT value FROM json_each(?1))",
+            [&ids],
+        )
+        .map_err(|e| e.to_string())?;
         tx.commit().map_err(|e| e.to_string())
     }
 

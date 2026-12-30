@@ -53,7 +53,7 @@ impl Conversation {
                 info["signal"] = json!(signal);
                 info["time"]["completed"] = json!(completed);
             }
-            if let Some(entry) = entry(&info, &Value::String(output.into())) {
+            if let Some(entry) = entry_with_output(&info, output.into()) {
                 self.put(entry);
             }
         }
@@ -62,21 +62,22 @@ impl Conversation {
 
     pub(in crate::application) fn recover_shell_results(&mut self, messages: &[Value]) {
         for message in messages {
+            // A recovery page can include large logs from unrelated jobs.
+            // Check the handle before unpacking the envelope or copying output.
+            let unresolved = |id: &str| {
+                self.shell_result(id)
+                    .is_some_and(|entry| entry_outcome(entry) == Outcome::Unknown)
+            };
             let result = match message["type"].as_str() {
-                Some("synthetic") => synthetic(message),
-                Some("shell") => history(message),
+                Some("synthetic") if synthetic_id(message).is_some_and(unresolved) => {
+                    synthetic(message)
+                }
+                Some("shell") if history_id(message).is_some_and(unresolved) => history(message),
                 _ => None,
             };
             if let Some(result) = result.filter(Entry::complete) {
-                if result
-                    .id
-                    .strip_prefix("opencode-shell-")
-                    .and_then(|id| self.shell_result(id))
-                    .is_some_and(|existing| entry_outcome(existing) == Outcome::Unknown)
-                {
-                    self.put(result);
-                    self.touch_rows();
-                }
+                self.put(result);
+                self.touch_rows();
             }
         }
     }
@@ -126,20 +127,26 @@ pub(super) fn synthetic(data: &Value) -> Option<Entry> {
             body.strip_suffix('\n').unwrap_or(body)
         })
         .unwrap_or(text);
-    entry(
+    entry_with_output(
         &json!({
             "id": id, "command": command, "status": state,
             "exit": data["metadata"]["exit"], "metadata": data["metadata"],
             "time": {"completed": data["_created"].as_u64().or(data["time"]["created"].as_u64())}
         }),
-        &Value::String(output.into()),
+        output.into(),
     )
+}
+
+fn history_id(message: &Value) -> Option<&str> {
+    message["shellID"]
+        .as_str()
+        .or_else(|| message["id"].as_str())
 }
 
 pub(super) fn history(message: &Value) -> Option<Entry> {
     entry(
         &json!({
-            "id": message["shellID"].as_str().or(message["id"].as_str()),
+            "id": history_id(message)?,
             "command": message["command"], "status": message["status"],
             "exit": message["exit"], "signal": message["signal"], "metadata": message["metadata"],
             "time": {"started": message["time"]["created"], "completed": message["time"]["completed"]}
@@ -149,6 +156,15 @@ pub(super) fn history(message: &Value) -> Option<Entry> {
 }
 
 pub(super) fn entry(shell: &Value, output: &Value) -> Option<Entry> {
+    let output = if output.is_object() {
+        &output["output"]
+    } else {
+        output
+    };
+    entry_with_output(shell, display(output))
+}
+
+fn entry_with_output(shell: &Value, output: String) -> Option<Entry> {
     let id = shell["id"].as_str()?;
     let mut entry = Entry::new(
         format!("opencode-shell-{id}"),
@@ -179,11 +195,7 @@ pub(super) fn entry(shell: &Value, output: &Value) -> Option<Entry> {
         entry.metadata["ended"] = ended.into();
     }
     entry.input = display(&shell["command"]);
-    entry.output = display(if output.is_object() {
-        &output["output"]
-    } else {
-        output
-    });
+    entry.output = output;
     let meta = &entry.metadata;
     let exit = meta["exit"].as_i64();
     let status = match shell["status"].as_str() {

@@ -189,8 +189,9 @@ impl Preferences {
         {
             settings.theme_family = family.into();
         }
-        if let Some(accent @ ("theme" | "violet" | "blue" | "teal" | "green" | "amber" | "rose")) =
-            value["accentColor"].as_str()
+        if let Some(accent) = value["accentColor"]
+            .as_str()
+            .filter(|accent| appearance::ACCENTS.contains(accent))
         {
             settings.accent_color = accent.into();
         }
@@ -220,10 +221,11 @@ impl Preferences {
             .unwrap_or_default()
             .into();
         if let Some(days) = value["worktreeIdleDays"].as_u64() {
-            settings.worktree_idle_days = (days as u32).clamp(
-                super::workspace::worktree_lifecycle::MIN_WORKTREE_IDLE_DAYS,
-                super::workspace::worktree_lifecycle::MAX_WORKTREE_IDLE_DAYS,
-            );
+            use super::workspace::worktree_lifecycle::{
+                MAX_WORKTREE_IDLE_DAYS, MIN_WORKTREE_IDLE_DAYS,
+            };
+            settings.worktree_idle_days =
+                days.clamp(MIN_WORKTREE_IDLE_DAYS.into(), MAX_WORKTREE_IDLE_DAYS.into()) as u32;
         }
         settings.weekly_worktree_cleanup =
             value["weeklyWorktreeCleanup"].as_bool().unwrap_or(false);

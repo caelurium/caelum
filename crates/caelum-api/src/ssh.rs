@@ -144,20 +144,14 @@ impl Endpoint {
             }
         }
         let selector = args["machine"].as_str().unwrap().to_owned();
-        if selector.starts_with("boat:") {
-            return self
-                .workspace(
-                    |r: &Reply| r.0 == 201,
-                    move |app| crate::boat::dispatch(app, name, &selector, args),
-                )
-                .await;
-        }
-        let root = args["worktree"].as_str();
-        let discover = root.is_none();
-        let (machine, mut roots) = self
+        let discover = args.get("worktree").is_none();
+        let target = self
             .workspace(
-                |_| false,
+                |r| matches!(r, Ok((201, _))),
                 move |app| {
+                    if crate::boat::is_host(app, &selector) {
+                        return crate::boat::dispatch(app, name, &selector, args).map(Ok);
+                    }
                     let machine = Machine::resolve(app, &selector)?;
                     let roots = app
                         .remote
@@ -171,10 +165,15 @@ impl Endpoint {
                                 .unwrap_or_else(|| c.source.repository.clone())
                         })
                         .collect::<std::collections::BTreeSet<_>>();
-                    Ok((machine, roots))
+                    Ok(Err((machine, roots, args)))
                 },
             )
             .await?;
+        let (machine, mut roots, args) = match target {
+            Ok(reply) => return Ok(reply),
+            Err(remote) => remote,
+        };
+        let root = args["worktree"].as_str();
         if name == "worktrees_create" {
             let tree = add_ssh_worktree(
                 &machine.endpoint,
@@ -199,10 +198,22 @@ impl Endpoint {
                 )
                 .await;
         }
-        let projects = if name == "ssh_sessions_create" {
-            self.ssh_projects(&machine, &args).await?
+        let (provider, projects) = if name == "ssh_sessions_create" {
+            let provider = match args["provider"].as_str() {
+                Some("opencode") => Provider::OpenCode,
+                Some("codex") => Provider::Codex,
+                _ => return Err(error(400, "Choose opencode or codex on this SSH machine.")),
+            };
+            if args.get("effort").is_some() && args.get("variant").is_some() {
+                return Err(error(400, "Use either effort or variant, not both."));
+            }
+            let projects = self.ssh_projects(&machine, provider, &args).await?;
+            if let Some(members) = &projects {
+                provider.validate_access(members).map_err(conflict)?;
+            }
+            (Some(provider), projects)
         } else {
-            None
+            (None, None)
         };
         roots.extend(root.map(str::to_owned));
         if let Some(members) = &projects {
@@ -211,12 +222,12 @@ impl Endpoint {
         let mut trees = inspect_ssh_worktrees(&machine.endpoint, roots, discover)
             .await
             .map_err(conflict)?;
-        if name == "ssh_worktrees_list" {
+        let Some(provider) = provider else {
             return Ok((
                 200,
                 Value::Array(trees.into_iter().map(|t| machine.row(t)).collect()),
             ));
-        }
+        };
         let primary = trees
             .iter()
             .position(|t| Some(t.path.as_str()) == root)
@@ -224,17 +235,8 @@ impl Endpoint {
         let tree = primary.map(|i|trees.remove(i)).filter(|t| t.available)
             .ok_or_else(|| error(409, "Not an available SSH Git checkout. Use its absolute top-level path from worktrees_list."))?;
         check_branch(args["expected_branch"].as_str(), tree.branch.as_deref())?;
-        let provider = match args["provider"].as_str() {
-            Some("opencode") => Provider::OpenCode,
-            Some("codex") => Provider::Codex,
-            _ => return Err(error(400, "Choose opencode or codex on this SSH machine.")),
-        };
         if let Some(members) = &projects {
-            provider.validate_access(members).map_err(conflict)?;
             projects::check_members(members, &trees)?;
-        }
-        if args.get("effort").is_some() && args.get("variant").is_some() {
-            return Err(error(400, "Use either effort or variant, not both."));
         }
         let target = machine.clone();
         let root = tree.path.clone();

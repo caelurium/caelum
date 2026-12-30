@@ -151,3 +151,13 @@ fn context_action_and_slash_completion_both_dispatch_native_compaction() {
         assert!(!commands.iter().any(|(_, c)| matches!(c, Command::Send(..))));
     }
 }
+
+#[test]
+fn native_model_description_lists_the_provider_once_alongside_the_brand() {
+    let mut rt = design_runtime("composer-codex", (800., 620.));
+    click(&mut rt, "model-trigger");
+    assert!(rt.elements().iter().any(|e| {
+        e.label.as_deref() == Some("GPT-6.3 Astra")
+            && e.description.as_deref() == Some("Codex · OpenAI · Thinking")
+    }));
+}

@@ -569,10 +569,6 @@ pub static PEACEFUL: Icon = Icon {
     body: r#"<path d="M13.4 2.3C10.7 4.2 7.3 3.1 4.7 5.5a4.3 4.3 0 0 0-.5 5.9c1.7 1.9 5 1.8 7-.3 2.2-2.3 2.6-5.9 2.2-8.8ZM2.3 13.7c1.6-3.1 4-5.3 7-6.6" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"/>"#,
 };
 
-pub fn provider_name(provider: caelum_core::application::Provider) -> &'static str {
-    provider.name()
-}
-
 static ANTIGRAVITY_PROVIDER: Icon = Icon {
     name: "provider-antigravity",
     view: 24.0,

@@ -71,8 +71,8 @@ impl Tabs {
         &self,
         s: &Workspace,
         k: &Kit,
-        items: &'a [RowItem],
-    ) -> (El, Option<&'a RowItem>) {
+        items: &'a [RowItem<'a>],
+    ) -> (El, Option<&'a RowItem<'a>>) {
         // Resolve by launch: status changes can reorder live tasks.
         let mut selected = None;
         // Fit short runs before scrolling, leaving the list and close targets

@@ -13,11 +13,56 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  recent-capture:
+    if: github.event_name == 'schedule'
+    runs-on: ubuntu-24.04
+    permissions:
+      actions: read
+    outputs:
+      run: ${{ steps.lookup.outputs.run }}
+    steps:
+      - name: find-recent-capture
+        id: lookup
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          api="repos/$GITHUB_REPOSITORY/actions"
+          previous=$(gh api "$api/workflows/previews.yml/runs?event=schedule&head_sha=$GITHUB_SHA&status=success&per_page=1" \
+            --jq '.workflow_runs[0].id // empty')
+          if [[ -z "$previous" ]]; then exit 0; fi
+          # A skipped night has no artifact, so it cannot suppress another capture.
+          if gh api "$api/runs/$previous/artifacts?name=native-design-previews" |
+            jq -e 'any(.artifacts[]; .expired == false and (.created_at | fromdateiso8601) > now - 36*3600)' >/dev/null; then
+            echo "run=$previous" >> "$GITHUB_OUTPUT"
+            echo "[Recent catalogue for this commit]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$previous)" >> "$GITHUB_STEP_SUMMARY"
+          fi
+
   previews:
+    needs: recent-capture
+    if: ${{ !cancelled() && !needs.recent-capture.outputs.run }}
     runs-on: macos-15
+    name: build-previews
+    permissions:
+      actions: read
+      contents: read
+    outputs:
+      shard: ${{ steps.queue.outputs.shard }}
+      build_seconds: ${{ steps.build.outputs.seconds }}
     env:
       MACOSX_DEPLOYMENT_TARGET: '13.0'
     steps:
+      - name: check-runner-delay
+        id: queue
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # If this Mac took a minute to get, keep it rather than queueing
+          # for four more. A failed lookup also uses the single-runner path.
+          if gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" \
+            --jq 'now - (.run_started_at | fromdateiso8601) < 60' | grep -qx true; then
+            echo "shard=true" >> "$GITHUB_OUTPUT"
+          fi
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@master
         with:
@@ -26,11 +71,72 @@ jobs:
         with:
           shared-key: native-desktop
           save-if: 'false'
-      - run: python3 apps/desktop/preview/capture.py
+      - name: capture-in-place
+        id: single
+        if: steps.queue.outputs.shard != 'true'
+        run: python3 apps/desktop/preview/capture.py
       - uses: actions/upload-artifact@v7
-        if: ${{ !cancelled() }}
-        with:
+        if: ${{ !cancelled() && steps.single.outcome != 'skipped' }}
+        with: &catalogue
           name: native-design-previews
           path: apps/desktop/preview-results/
           retention-days: 7
           if-no-files-found: error
+      - id: build
+        if: steps.queue.outputs.shard == 'true'
+        run: |
+          cargo build --locked -p caelum-desktop --target-dir target
+          echo "seconds=$SECONDS" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v7
+        if: steps.queue.outputs.shard == 'true'
+        with:
+          name: preview-binary
+          path: target/debug/caelum-desktop
+          retention-days: 1
+          compression-level: 1
+          if-no-files-found: error
+
+  capture:
+    needs: previews
+    # A manual dispatch skips the nightly lookup but still needs its shards.
+    if: ${{ !cancelled() && needs.previews.result == 'success' && needs.previews.outputs.shard == 'true' }}
+    runs-on: macos-15
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: preview-binary
+          path: target/debug
+      - run: |
+          chmod +x target/debug/caelum-desktop
+          python3 apps/desktop/preview/capture.py --binary target/debug/caelum-desktop \
+            --shard ${{ matrix.shard }} ${{ strategy.job-total }}
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: preview-shard-${{ matrix.shard }}
+          path: apps/desktop/preview-results/
+          retention-days: 1
+          if-no-files-found: error
+
+  collect:
+    needs: [previews, capture]
+    if: ${{ !cancelled() && needs.capture.result != 'skipped' }}
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: preview-shard-*
+          path: apps/desktop/preview-results
+          merge-multiple: true
+      - run: python3 apps/desktop/preview/collect.py
+        env:
+          BUILD_SECONDS: ${{ needs.previews.outputs.build_seconds }}
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with: *catalogue

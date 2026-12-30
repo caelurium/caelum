@@ -17,16 +17,12 @@ tree=$(git write-tree)
 printf '%s\0' "$branch" "$head" "$index" "$tree" "$status"
 git --no-pager diff --no-color --no-ext-diff --no-textconv "$head" "$tree" -- ."#;
 
-fn oid(s: &str) -> bool {
-    matches!(s.len(), 40 | 64) && s.bytes().all(|b| b.is_ascii_hexdigit())
-}
-
 impl Revision {
     fn valid(&self) -> bool {
         valid_branch(&self.branch)
             && [&self.head, &self.index, &self.tree]
                 .into_iter()
-                .all(|s| oid(s))
+                .all(|s| crate::remote::checkout::valid_tip(s))
     }
     fn guard(&self) -> String {
         format!(

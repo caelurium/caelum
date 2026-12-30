@@ -10,8 +10,8 @@ use crate::{
     },
 };
 use std::{
-    collections::VecDeque,
     env, fs,
+    os::unix::fs::PermissionsExt,
     path::PathBuf,
     sync::mpsc,
     time::{Duration, Instant},
@@ -78,15 +78,7 @@ fn attach_with(
         },
     )
     .unwrap();
-    Desktop {
-        binding,
-        client,
-        wake: events,
-        notices: VecDeque::new(),
-        approvals: vec![],
-        id: 0,
-        tunnels: pids,
-    }
+    Desktop::new(binding, client, events, pids)
 }
 
 fn attach(destination: &str, root: &str, port: Option<u16>) -> Desktop {
@@ -429,6 +421,57 @@ esac
         "{:?}",
         choices.models
     );
+    assert!(matches!(
+        desktop.request(Command::Task(Task::Image {
+            project: scope.project.clone(),
+            source: format!("opencode-media:{}", "a".repeat(64)),
+        })),
+        Reply::Task(TaskReply::Image(data)) if data.starts_with("data:image/gif;base64,")
+    ));
+    // A symlink loop makes both SFTP read and stat fail without a missing-file status.
+    let config_dir = home.join("runner-config");
+    fs::create_dir(&config_dir).unwrap();
+    let config = config_dir.join("opencode.json");
+    let preset = |enabled| Command::SetOrchestratorPreset {
+        scope: scope.clone(),
+        enabled,
+    };
+    std::os::unix::fs::symlink("opencode.json", &config).unwrap();
+    let error = desktop.try_request(preset(true)).unwrap_err();
+    fs::remove_file(&config).unwrap();
+    assert!(
+        error.contains("Could not read") && error.contains("opencode.json"),
+        "{error}"
+    );
+    let set_preset = |desktop: &mut Desktop, enabled| {
+        let Reply::Choices(choices) = desktop.request(preset(enabled)) else {
+            panic!("expected agent choices after reloading the remote config");
+        };
+        assert!(choices.agents.iter().any(|a| a.id == "build"));
+        assert_eq!(
+            choices.agents.iter().any(|a| a.id == "orchestrator"),
+            enabled
+        );
+        assert_eq!(
+            choices.subagents.iter().any(|a| a.id == "orchestrator"),
+            enabled
+        );
+    };
+    set_preset(&mut desktop, true);
+    let mode = || fs::metadata(&config).unwrap().permissions().mode() & 0o777;
+    assert_eq!(mode(), 0o600);
+    let read_config =
+        || serde_json::from_slice::<serde_json::Value>(&fs::read(&config).unwrap()).unwrap();
+    let created = read_config();
+    assert!(created["agents"]["orchestrator"].is_object());
+    fs::set_permissions(&config, fs::Permissions::from_mode(0o640)).unwrap();
+    set_preset(&mut desktop, false);
+    let shortened = read_config();
+    assert!(shortened.get("agents").is_none());
+    assert_eq!(shortened["$schema"], created["$schema"]);
+    assert_eq!(mode(), 0o640);
+    fs::remove_file(&config).unwrap();
+    fs::remove_dir(config_dir).unwrap();
     let key = scope.external_session("ses_external").unwrap();
     let attach = |desktop: &mut Desktop| {
         let Reply::Attached {

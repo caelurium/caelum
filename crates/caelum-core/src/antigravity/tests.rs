@@ -33,13 +33,17 @@ impl Fixture {
         }
     }
 
-    fn provider(&self) -> AntigravityProvider {
-        let provider = AntigravityProvider::with_executable(
+    fn unpersisted_provider(&self) -> AntigravityProvider {
+        AntigravityProvider::with_executable(
             Some(self.server.clone()),
             Arc::default(),
             ApprovalBroker::default(),
             QuestionBroker::default(),
-        );
+        )
+    }
+
+    fn provider(&self) -> AntigravityProvider {
+        let provider = self.unpersisted_provider();
         provider
             .open_metadata(self.root.join("sessions.json"))
             .unwrap();
@@ -346,14 +350,7 @@ fn archives_restores_renames_and_deletes_sessions_with_persistence() {
 #[test]
 fn background_task_keeps_session_working_until_reactive_followup_completes() {
     let fixture = Fixture::new();
-    let processes = Arc::new(ProcessRegistry::default());
-    let approvals = ApprovalBroker::default();
-    let provider = AntigravityProvider::with_executable(
-        Some(fixture.server.clone()),
-        processes,
-        approvals,
-        QuestionBroker::default(),
-    );
+    let provider = fixture.unpersisted_provider();
     let events = provider.subscribe();
 
     let started = provider
@@ -707,13 +704,7 @@ fn spawns_shared_acp_with_process_per_session_in_neutral_directory() {
     fs::create_dir_all(&project_a).unwrap();
     fs::create_dir_all(&project_b).unwrap();
 
-    let processes = Arc::new(ProcessRegistry::default());
-    let provider = AntigravityProvider::with_executable(
-        Some(fixture.server.clone()),
-        processes,
-        ApprovalBroker::default(),
-        QuestionBroker::default(),
-    );
+    let provider = fixture.unpersisted_provider();
 
     assert!(provider
         .list_sessions(&project_a)

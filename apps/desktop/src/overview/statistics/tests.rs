@@ -15,6 +15,64 @@ fn contains(rt: &Runtime<Workspace>, key: &str, text: &str) -> bool {
         .any(|e| !e.exiting && e.path.starts_with(&path) && e.text.as_deref() == Some(text))
 }
 
+struct LimitsProbe {
+    workspace: Workspace,
+    polls: Vec<u64>,
+}
+
+fn limits_poll(probe: &mut LimitsProbe, _: f64, tx: &mut rune::Tx) -> bool {
+    let now = tx.unix_ms() as u64;
+    probe.polls.push(now);
+    super::tick(live_mut(&mut probe.workspace), now, tx)
+}
+
+#[test]
+fn limits_minute_wake_coalesces_repeated_polls() {
+    use std::time::{Duration, UNIX_EPOCH};
+
+    let base_ms = 1_800_000_000_000_u64;
+    let mut state = Workspace::live(None);
+    {
+        let l = live_mut(&mut state);
+        l.panels.set_overlay(Some(Screen::Stats));
+        l.commands.stats.mode = super::Mode::Limits;
+        l.commands.stats.clock = base_ms;
+        l.commands.stats.anchor = base_ms;
+    }
+    let probe = LimitsProbe {
+        workspace: state,
+        polls: Vec::new(),
+    };
+    let mut rt = Runtime::new(
+        probe,
+        |_, _| rune::col(),
+        (800., 620.),
+        rune::Env::default(),
+    );
+    rt.set_wall_time(UNIX_EPOCH + Duration::from_millis(base_ms));
+    rt.poll = Some(limits_poll);
+    rt.frame(0.0);
+    for _ in 0..1_200 {
+        rt.frame(1.0 / 120.0);
+    }
+    let active_polls = rt.state.polls.len();
+    for _ in 0..3 {
+        let Some(wait) = rt.next_wake() else {
+            break;
+        };
+        if rt.clock() + wait.as_secs_f64() > 130.0 {
+            break;
+        }
+        rt.frame(wait.as_secs_f64());
+    }
+    let polls = &rt.state.polls[active_polls..];
+    assert_eq!(polls, &[base_ms + 60_000, base_ms + 120_000][..]);
+    assert_eq!(
+        live(&rt.state.workspace).commands.stats.clock,
+        base_ms + 120_000
+    );
+}
+
 fn report(s: &mut Workspace) -> &mut OpenCodeStats {
     let l = live_mut(s);
     let owner = l.commands.stats.target.as_ref().unwrap();

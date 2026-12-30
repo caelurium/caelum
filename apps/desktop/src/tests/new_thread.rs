@@ -274,6 +274,51 @@ fn general_new_thread_parks_the_displayed_nonempty_draft() {
 }
 
 #[test]
+fn new_thread_actions_wait_for_the_saved_workspace_before_leaving_home() {
+    use caelum_core::application::{Command, Event, Reply, Workspace as Application};
+    let mut saved = Application::default();
+    let i = saved.new_session(Scope {
+        provider: Provider::Codex,
+        project: "/project".into(),
+    });
+    saved.sessions[i].draft = "Saved draft".into();
+
+    let mut state = crate::home::workspace(None);
+    let app = &mut live_mut(&mut state).app;
+    app.enable_store("/unused-in-new-thread-test".into());
+    let (load, _) = app
+        .commands()
+        .into_iter()
+        .find(|(_, command)| matches!(command, Command::Load(_)))
+        .expect("startup load");
+    let mut rt = mount(state, (800., 620.), 1., 0.2);
+    fill(&mut rt, "home-draft", "Typing during launch");
+    cmd_key(&mut rt, 'n');
+    rt.update(|s, _| crate::live::new_general_session(s));
+    assert!(crate::home::is_home(&rt.state));
+    assert!(live(&rt.state).app.sessions.is_empty());
+
+    rt.update(|s, _| {
+        live_mut(s).apply(Event::Completed(
+            load,
+            Ok(Reply::Snapshot(Some(Box::new(saved.snapshot())))),
+        ));
+    });
+    let l = live_mut(&mut rt.state);
+    assert_eq!(l.drafts[i].text, "Saved draft");
+    assert_eq!(l.home.editor.text, "Typing during launch");
+    assert!(l.app.commands().iter().any(|(_, c)| matches!(c,
+        Command::Save(_, snapshot) if snapshot.sessions[i].local_id == saved.sessions[i].local_id
+            && snapshot.home.text == "Typing during launch"
+    )));
+    cmd_key(&mut rt, 'n');
+    let l = live(&rt.state);
+    assert_eq!(l.app.sessions.len(), 2);
+    assert_eq!(l.app.sessions[i].local_id, saved.sessions[i].local_id);
+    assert!(l.app.sessions[l.app.selected.unwrap()].unbound);
+}
+
+#[test]
 fn home_new_thread_does_not_reuse_a_hidden_general_draft() {
     let mut rt = live_runtime_size((800.0, 620.0));
     rt.update(|s, _| crate::live::new_general_session(s));

@@ -279,6 +279,7 @@ fn checkout_storage_reviews_only_eligible_bytes_and_keeps_orphan_reasons() {
     for needle in [
         "2 checkouts · 59.0 MiB",
         "Remove 1 · 42.0 MiB",
+        "Legacy audit",
         "Orphan",
         "Kept: Contains changes",
         "/older/checkout",

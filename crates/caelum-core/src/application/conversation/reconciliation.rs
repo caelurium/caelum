@@ -1,6 +1,8 @@
 //! Merge provider history snapshots with the conversation's live stream.
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 
+use serde_json::Value;
+
 use super::super::{AttachmentKind, Provider};
 use super::{entry::AcpPrefix, Conversation, Entry, EntryKind};
 
@@ -512,7 +514,7 @@ fn snapshot_entry(mut entry: Entry) -> Entry {
     entry
 }
 
-fn overlay_metadata(target: &mut serde_json::Value, source: &serde_json::Value) {
+fn merge_metadata(target: &mut Value, source: &Value, overwrite: bool) {
     let Some(source) = source.as_object() else {
         return;
     };
@@ -521,26 +523,15 @@ fn overlay_metadata(target: &mut serde_json::Value, source: &serde_json::Value) 
     }
     let target = target.as_object_mut().expect("metadata was made an object");
     for (key, value) in source {
-        target.insert(key.clone(), value.clone());
-    }
-}
-
-fn merge_missing_metadata(target: &mut serde_json::Value, fallback: &serde_json::Value) {
-    let Some(fallback) = fallback.as_object() else {
-        return;
-    };
-    if !target.is_object() {
-        *target = serde_json::json!({});
-    }
-    let target = target.as_object_mut().expect("metadata was made an object");
-    for (key, value) in fallback {
-        target.entry(key.clone()).or_insert_with(|| value.clone());
+        if overwrite || !target.contains_key(key) {
+            target.insert(key.clone(), value.clone());
+        }
     }
 }
 
 fn merge_entry(mut snapshot: Entry, mut current: Entry) -> Entry {
     if super::subagents::codex::is_task(&current) && super::subagents::codex::is_task(&snapshot) {
-        super::subagents::codex::merge(&mut current, &snapshot);
+        super::subagents::codex::merge(&mut current, &mut snapshot);
         return current;
     }
     snapshot.started_at = snapshot.started_at.or(current.started_at);
@@ -582,9 +573,9 @@ fn merge_entry(mut snapshot: Entry, mut current: Entry) -> Entry {
             || snapshot.metadata["acp"].is_object()
             || (snapshot.background() && !current.complete())
         {
-            merge_missing_metadata(&mut snapshot.metadata, &current.metadata);
+            merge_metadata(&mut snapshot.metadata, &current.metadata, false);
         } else {
-            overlay_metadata(&mut snapshot.metadata, &current.metadata);
+            merge_metadata(&mut snapshot.metadata, &current.metadata, true);
         }
         if is_acp_user(&current) && current.text != current.history {
             // ACP omits submitted images. Reuse the enriched text on unchanged
@@ -631,7 +622,7 @@ fn merge_entry(mut snapshot: Entry, mut current: Entry) -> Entry {
         return snapshot_entry(snapshot);
     }
     if current.complete() || codex_tool {
-        merge_missing_metadata(&mut current.metadata, &snapshot.metadata);
+        merge_metadata(&mut current.metadata, &snapshot.metadata, false);
     }
     if current.complete() {
         current.started_at = current.started_at.or(snapshot.started_at);

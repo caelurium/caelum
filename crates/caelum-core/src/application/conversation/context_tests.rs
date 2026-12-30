@@ -306,6 +306,20 @@ fn thresholds_normalize_and_classify_levels() {
 }
 
 #[test]
+fn fresh_session_summary_limits_utf8_bytes_including_the_ellipsis() {
+    let mut conv = Conversation::default();
+    conv.entries.push(Entry::new(
+        "c1".into(),
+        EntryKind::Compaction,
+        "🌍".repeat(1_400),
+        true,
+    ));
+    let summary = conv.fresh_session_summary();
+    assert!((3_997..=4_000).contains(&summary.len()));
+    assert!(summary.ends_with('…'));
+}
+
+#[test]
 fn fresh_session_summary_captures_compaction_and_recent_turns() {
     let mut conv = Conversation::default();
     conv.entries.push(Entry::new(

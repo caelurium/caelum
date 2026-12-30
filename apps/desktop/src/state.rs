@@ -336,6 +336,11 @@ pub(crate) mod wake {
     pub const AUTOMATION_CLEANUP: WakeKey = WakeKey::new(3);
     pub const VM_AUTO_STOP: WakeKey = WakeKey::new(4);
     pub const SUBAGENT_AGE: WakeKey = WakeKey::new(5);
+    pub const REVIEW_REFRESH: WakeKey = WakeKey::new(6);
+    pub const HOST_STATS: WakeKey = WakeKey::new(7);
+    pub const AUTO_RESUME: WakeKey = WakeKey::new(8);
+    pub const ARCHIVE_NOTICE: WakeKey = WakeKey::new(9);
+    pub const STATS_LIMITS: WakeKey = WakeKey::new(11);
 
     pub fn next_second(tx: &mut Tx) {
         tx.wake_at_key(TICK, tx.clock().trunc() + 1.);
@@ -386,9 +391,17 @@ pub fn poll(s: &mut Workspace, now: f64, tx: &mut Tx) -> bool {
         if !live.app.window_background {
             changed |= live.subagents.tick(tick, tx);
         }
-        if live.app.preferences.group_tool_calls
-            && !live.app.preferences.peaceful_mode
-            && live.visible_work()
+        let runner_visible = !live.app.window_background
+            && live.panels.overlay() == Some(crate::panels::Screen::Runner)
+            && live
+                .runner
+                .project()
+                .and_then(|p| live.app.runner.running_id(p))
+                .is_some();
+        if runner_visible
+            || (live.app.preferences.group_tool_calls
+                && !live.app.preferences.peaceful_mode
+                && live.visible_work())
         {
             changed |= tick;
             wake::next_second(tx);

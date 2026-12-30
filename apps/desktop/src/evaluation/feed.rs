@@ -311,7 +311,7 @@ pub(super) fn scene(state: &mut Workspace, name: &str) -> bool {
         let chat = &mut l.app.sessions[i];
         chat.unbound = true;
         chat.title = "Workshop notes".into();
-        chat.last_activity = Some(NOW - 30_000);
+        chat.last_activity = Some(NOW);
     }
     if name == "session-feed-chats" {
         for (title, provider, hours, pinned) in [

@@ -18,7 +18,7 @@ use tokio_tungstenite::{
     tungstenite::{
         client::IntoClientRequest,
         protocol::{frame::coding::CloseCode, WebSocketConfig},
-        Message,
+        Message, Utf8Bytes,
     },
     MaybeTlsStream, WebSocketStream,
 };
@@ -84,7 +84,7 @@ fn connect(
         })?;
     let (tx, mut rx) = mpsc::channel::<Outgoing>(128);
     let (stop, mut closing) = watch::channel(false);
-    let (input_tx, mut input) = mpsc::channel::<std::io::Result<String>>(128);
+    let (input_tx, input) = mpsc::channel(128);
     let writer = Writer {
         tx,
         stop,
@@ -105,17 +105,14 @@ fn connect(
             let _ = ws.close(None).await;
         }
     });
-    Ok((
-        writer,
-        Box::new(std::iter::from_fn(move || input.blocking_recv())),
-    ))
+    Ok((writer, input))
 }
 
 async fn pump(
     ws: &mut WebSocketStream<MaybeTlsStream<tokio::net::TcpStream>>,
     live: &AtomicBool,
     outgoing: &mut mpsc::Receiver<Outgoing>,
-    incoming: &mpsc::Sender<std::io::Result<String>>,
+    incoming: &mpsc::Sender<std::io::Result<Utf8Bytes>>,
 ) -> Option<String> {
     loop {
         tokio::select! {
@@ -133,7 +130,7 @@ async fn pump(
                 let _ = delivered.send(Ok(()));
             }
             msg = ws.next() => match msg {
-                Some(Ok(Message::Text(s))) => incoming.send(Ok(s.to_string())).await.ok()?,
+                Some(Ok(Message::Text(text))) => incoming.send(Ok(text)).await.ok()?,
                 Some(Ok(Message::Ping(_))) => if ws.flush().await.is_err() {
                     return Some("Codex WebSocket closed while replying to ping.".into());
                 },

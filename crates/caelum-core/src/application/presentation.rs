@@ -1,6 +1,6 @@
 //! Renderer-independent labels, outcomes and summaries for both live and restored work.
 use super::{Entry, EntryKind};
-use caelum_protocol::{GitHubPullRequestDetails, GitHubStatusCheck};
+use caelum_protocol::{GitHubPullRequestDetails, GitHubStatusCheck, LineChanges};
 use serde_json::Value;
 
 mod activity;
@@ -19,7 +19,7 @@ mod turn_context;
 mod turn_summary;
 
 pub use activity::{activity, Activity, ActivityKind};
-pub use entry::{entry_duration, entry_outcome};
+pub use entry::{entry_duration, entry_outcome, entry_timing};
 pub(in crate::application) use excerpt::message_head;
 pub use excerpt::{excerpt, latest_assistant_message, latest_message};
 pub use overlap::{EditOverlap, EditOverlaps};
@@ -27,6 +27,8 @@ pub use progress::TurnPreview;
 pub use tool_hint::{command_action, is_web_fetch, running_step, tool_action, Fetch};
 pub(crate) use tool_hint::{fetch_url, tool_detail, tool_diagnostic};
 pub use turn_context::{completed_at, relative, steering, turn_prompt, turn_start};
+pub(crate) use turn_summary::count_patch;
+use turn_summary::patch_text;
 pub use turn_summary::{
     managed_turn_files, turn_files, turn_summary, TurnCheck, TurnFile, TurnSummary,
 };
@@ -337,6 +339,17 @@ pub(super) fn tool_label(entry: &Entry) -> &str {
 
 impl Tool {
     pub fn from_entry(entry: &Entry, now: u64) -> Self {
+        Self::render(entry, now, None)
+    }
+
+    /// Count the original changes before old/new fragments lose their context.
+    pub fn from_entry_with_changes(entry: &Entry, now: u64) -> (Self, LineChanges) {
+        let mut changes = LineChanges::default();
+        let tool = Self::render(entry, now, Some(&mut changes));
+        (tool, changes)
+    }
+
+    fn render(entry: &Entry, now: u64, changes: Option<&mut LineChanges>) -> Self {
         let name = tool_label(entry).to_owned();
         let action = entry.name == "commandExecution" && name != "Run";
         let mut input = if action {
@@ -364,15 +377,9 @@ impl Tool {
         }
         paths.sort();
         paths.dedup();
-        let elapsed = entry_duration(entry).or_else(|| {
-            entry
-                .started_at
-                .filter(|_| !entry.complete())
-                .map(|start| now.saturating_sub(start))
-        });
-        let timing = elapsed.map(duration).unwrap_or_default();
+        let timing = entry_timing(entry, now);
         let patch = if name == "Patch" {
-            patch_text(&input)
+            patch_text(&input, changes)
         } else {
             String::new()
         };
@@ -518,40 +525,6 @@ fn collect_paths(input: &Value, out: &mut Vec<String>) {
         }
         _ => {}
     }
-}
-
-fn patch_text(input: &Value) -> String {
-    if let Some(text) = input.as_str() {
-        return text.into();
-    }
-    for key in ["patch", "patchText"] {
-        if let Some(text) = input[key].as_str() {
-            return text.into();
-        }
-    }
-    if let Some(diff) = input["diff"].as_str().filter(|s| !s.trim().is_empty()) {
-        return turn_summary::scoped_patch(input["path"].as_str(), diff);
-    }
-    if let Some(old) = input["oldString"].as_str().or(input["old_string"].as_str()) {
-        let new = input["newString"]
-            .as_str()
-            .or(input["new_string"].as_str())
-            .unwrap_or_default();
-        return old
-            .lines()
-            .map(|l| format!("-{l}\n"))
-            .chain(new.lines().map(|l| format!("+{l}\n")))
-            .collect();
-    }
-    if let Some(values) = input.as_array().or(input["changes"].as_array()) {
-        return values
-            .iter()
-            .map(patch_text)
-            .filter(|p| !p.is_empty())
-            .collect::<Vec<_>>()
-            .join("\n");
-    }
-    String::new()
 }
 
 pub struct Check<'a> {

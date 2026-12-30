@@ -318,6 +318,53 @@ fn pending_requests_are_replayed_to_fresh_callbacks_after_shutdown() {
 }
 
 #[test]
+fn timed_out_start_retires_the_socket_before_a_waiting_start_and_rejoins_other_turns() {
+    let fixture = Fixture::new();
+    let provider = fixture.provider();
+    let path = &fixture.project;
+    provider
+        .send_prompt(path, "thread-existing", "persistent")
+        .unwrap();
+    let first = provider.start_session(path).unwrap().thread.id;
+    let connection = provider.connection(&Project::open(path).unwrap()).unwrap();
+    let events = provider.subscribe();
+    std::thread::scope(|scope| {
+        let stalled = scope.spawn(|| {
+            connection.request_timeout(
+                "turn/start",
+                json!({"threadId": first, "input": [{"text":"never-reply"}]}),
+                Duration::from_millis(250),
+            )
+        });
+        next(&events, "test/waiting");
+        let waiting = connection.request(
+            "turn/start",
+            json!({
+                "threadId":"second", "input":[{"text":"must not send"}]
+            }),
+        );
+        assert!(matches!(
+            stalled.join().unwrap(),
+            Err(CodexError::RequestTimedOut(_))
+        ));
+        assert!(matches!(waiting, Err(CodexError::ConnectionClosed)));
+    });
+    next(&events, "codex/processExited");
+    let sent: Value =
+        serde_json::from_slice(&fs::read(path.join("turn-request.json")).unwrap()).unwrap();
+    assert_eq!(sent["threadId"], first);
+    provider.list_sessions(path).unwrap();
+    assert_eq!(
+        next(&events, "item/started").params["threadId"],
+        "thread-existing"
+    );
+    provider
+        .steer_prompt(path, "thread-existing", "persistent", "continue", &[])
+        .unwrap();
+    assert_eq!(fixture.launches().len(), 1);
+}
+
+#[test]
 fn stale_pid_and_failed_protocol_handshake_are_replaced() {
     let fixture = Fixture::new();
     let provider = fixture.provider();

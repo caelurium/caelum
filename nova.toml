@@ -1,5 +1,10 @@
 [cache]
 sccache = true
+cargo_seed = true
+
+[[artifacts]]
+command = ["nix", "develop", "-c", "make", "check-preview"]
+paths = ["target/debug/caelum-desktop"]
 
 [[artifacts]]
 command = ["make", "cli"]

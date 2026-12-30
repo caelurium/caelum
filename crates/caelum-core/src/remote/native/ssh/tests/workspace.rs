@@ -13,21 +13,32 @@ use std::{
     io::{Read, Write},
     path::{Path, PathBuf},
     process::{Child, ExitStatus, Stdio},
-    sync::mpsc,
+    sync::mpsc::{self, Receiver},
     time::{Duration, Instant},
 };
 
 struct Desktop {
     binding: Binding,
     client: Client,
-    wake: mpsc::Receiver<()>,
+    wake: Receiver<()>,
     notices: VecDeque<Notice>,
     approvals: Vec<ApprovalPrompt>,
     id: u64,
-    tunnels: mpsc::Receiver<u32>,
+    tunnels: Receiver<u32>,
 }
 
 impl Desktop {
+    fn new(binding: Binding, client: Client, wake: Receiver<()>, tunnels: Receiver<u32>) -> Self {
+        Self {
+            binding,
+            client,
+            wake,
+            notices: VecDeque::new(),
+            approvals: vec![],
+            id: 0,
+            tunnels,
+        }
+    }
     fn submit(&self, id: u64, cmd: Command) -> Result<(), String> {
         self.client.submit(id, self.binding.outgoing(cmd)?)
     }
@@ -150,15 +161,7 @@ fn attach() -> (Desktop, PathBuf) {
         },
     )
     .unwrap();
-    let mut desktop = Desktop {
-        binding,
-        client,
-        wake: events,
-        notices: VecDeque::new(),
-        approvals: vec![],
-        id: 0,
-        tunnels: pids,
-    };
+    let mut desktop = Desktop::new(binding, client, events, pids);
     desktop.until(|n| matches!(n, Notice::Status(Status::Disconnected(_))).then_some(()));
     desktop.client.reconnect();
     desktop.connected();
@@ -326,7 +329,6 @@ fn native_terminal_over_openssh() {
         "live terminal exited after master close in {:?}",
         started.elapsed()
     );
-    let _ = live_stdin.write_all(b"exit\n");
 
     for _ in 0..40 {
         if !Path::new(&socket).exists() {

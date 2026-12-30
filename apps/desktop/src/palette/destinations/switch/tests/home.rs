@@ -39,21 +39,27 @@ fn home_local_and_general_only_retarget_the_unsent_draft() {
     assert!(l.home.editor.focused);
 }
 
-#[test]
-fn home_vm_goes_through_the_normal_home_draft_handoff() {
+fn home_draft() -> Workspace {
     let mut s = Workspace::live(None);
     let l = live_mut(&mut s);
     project(&mut l.app, "/root", "Root");
     l.panels.screen = Screen::Home;
     l.app.home.draft.project = Some("/root".into());
     l.app.home.draft.text = "Home draft".into();
+    l.home.editor.replace_text("Home draft");
+    s
+}
+
+#[test]
+fn home_vm_goes_through_the_normal_home_draft_handoff() {
+    let mut s = home_draft();
+    let l = live_mut(&mut s);
     l.app.home.draft.attachments.push(Attachment::new(
         "/root/notes.txt".into(),
         "notes".into(),
         None,
         false,
     ));
-    l.home.editor.replace_text("Home draft");
     l.app.remote.inventory = Some(Inventory {
         account_label: None,
         account: "example".into(),
@@ -246,13 +252,8 @@ fn targeted_home_handoff_failed_source_keeps_target_and_retries() {
 
 #[test]
 fn targeted_home_handoff_keeps_the_chosen_machine_and_reports_its_own_blockers() {
-    let mut s = Workspace::live(None);
+    let mut s = home_draft();
     let l = live_mut(&mut s);
-    project(&mut l.app, "/root", "Root");
-    l.panels.screen = Screen::Home;
-    l.app.home.draft.project = Some("/root".into());
-    l.app.home.draft.text = "Home draft".into();
-    l.home.editor.replace_text("Home draft");
     let a = named_machine("example", "vm-a", "dev-a");
     let b = named_machine("example", "vm-b", "dev-b");
     l.app.remote.inventory = Some(Inventory {
@@ -336,13 +337,8 @@ fn targeted_home_handoff_keeps_the_chosen_machine_and_reports_its_own_blockers()
 
 #[test]
 fn vm_blocker_does_not_offer_another_machine_as_a_fallback() {
-    let mut s = Workspace::live(None);
+    let mut s = home_draft();
     let l = live_mut(&mut s);
-    project(&mut l.app, "/root", "Root");
-    l.panels.screen = Screen::Home;
-    l.app.home.draft.project = Some("/root".into());
-    l.app.home.draft.text = "Home draft".into();
-    l.home.editor.replace_text("Home draft");
     l.app.remote.inventory = Some(Inventory {
         account_label: None,
         account: "someone-else".into(),
@@ -370,13 +366,8 @@ fn vm_blocker_does_not_offer_another_machine_as_a_fallback() {
 
 #[test]
 fn vm_turn_state_blocks_a_home_handoff_without_touching_the_draft() {
-    let mut s = Workspace::live(None);
+    let mut s = home_draft();
     let l = live_mut(&mut s);
-    project(&mut l.app, "/root", "Root");
-    l.panels.screen = Screen::Home;
-    l.app.home.draft.project = Some("/root".into());
-    l.app.home.draft.text = "Home draft".into();
-    l.home.editor.replace_text("Home draft");
     l.app
         .remote
         .saved

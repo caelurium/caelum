@@ -4,6 +4,8 @@ use serde::{Deserialize, Serialize};
 
 use super::Options;
 
+const TEXT_LIMIT: usize = 64 * 1024;
+
 pub(super) fn command_files(prompt: &str) -> Vec<caelum_protocol::OpenCodeCommandFile> {
     use base64::{engine::general_purpose::STANDARD, Engine};
     split_context(prompt)
@@ -60,10 +62,7 @@ impl Attachment {
         range: Option<(usize, usize)>,
         truncated: bool,
     ) -> Self {
-        let mut end = content.len().min(64 * 1024);
-        while !content.is_char_boundary(end) {
-            end -= 1;
-        }
+        let end = content.floor_char_boundary(TEXT_LIMIT);
         let truncated = truncated || end < content.len();
         content.truncate(end);
         Self {
@@ -128,12 +127,36 @@ impl Attachment {
         Some((mime.into(), STANDARD.decode(data).ok()?))
     }
     pub fn pull_request(details: &caelum_protocol::GitHubPullRequestDetails) -> Self {
-        let mut attachment = Self::new(
-            details.pull_request.url.clone(),
-            serde_json::to_string(details).expect("PR details"),
-            None,
-            false,
-        );
+        let mut content = serde_json::to_string(details).expect("PR details");
+        let truncated = content.len() > TEXT_LIMIT;
+        if truncated {
+            // Bound the fields before encoding so even escaped bodies leave valid JSON.
+            let mut snapshot = details.clone();
+            let body = std::mem::take(&mut snapshot.body);
+            if serde_json::to_string(&snapshot).expect("PR metadata").len() > TEXT_LIMIT {
+                snapshot.status_check_rollup = None;
+                snapshot.pull_request.summary = None;
+                snapshot.labels.clear();
+            }
+            snapshot.body = body;
+            loop {
+                content = serde_json::to_string(&snapshot).expect("PR snapshot");
+                if content.len() <= TEXT_LIMIT {
+                    break;
+                }
+                let body = &mut snapshot.body;
+                if body.is_empty() {
+                    let pr = &details.pull_request;
+                    let title = &pr.title[..pr.title.floor_char_boundary(TEXT_LIMIT / 8)];
+                    content = serde_json::json!({"number": pr.number, "title": title}).to_string();
+                    break;
+                }
+                let excess = content.len() - TEXT_LIMIT;
+                let end = body.len().saturating_sub(excess).max(body.len() / 2);
+                body.truncate(body.floor_char_boundary(end));
+            }
+        }
+        let mut attachment = Self::new(details.pull_request.url.clone(), content, None, truncated);
         attachment.kind = AttachmentKind::PullRequest;
         attachment
     }
@@ -324,7 +347,7 @@ pub fn split_context(prompt: &str) -> (&str, Vec<Attachment>) {
         if (1..=16).contains(&items.len())
             && items
                 .iter()
-                .all(|a| a.kind == kind && a.content.len() <= 64 * 1024)
+                .all(|a| a.kind == kind && a.content.len() <= TEXT_LIMIT)
         {
             let (text, mut files) = split_context(text);
             files.extend(items);
@@ -352,7 +375,7 @@ pub fn split_context(prompt: &str) -> (&str, Vec<Attachment>) {
         || files.len() > 16
         || files.iter().any(|f| {
             f.path.is_empty()
-                || f.content.len() > 64 * 1024
+                || f.content.len() > TEXT_LIMIT
                 || f.start_line
                     .zip(f.end_line)
                     .is_some_and(|(start, end)| start == 0 || end < start)

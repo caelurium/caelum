@@ -250,9 +250,9 @@ to manage projects and worktrees. The pointer and arrow keys share a
 [single row highlight](previews/rune-light-project-switcher-menu-small.png).
 
 In the composer, **+** opens attachments, prompt templates and workspace actions.
-The agent selector beside it shows the current provider and, when available,
-its agent. Click it to switch providers or choose Build, Plan, Orchestrator or
-a custom agent. ⇧Tab cycles through the current provider’s agents. The combined
+To switch providers, open the model picker, select a provider tab and choose
+a model. When multiple agents are available, use **Agent** or **Mode** to
+choose one. ⇧Tab cycles through the current provider’s agents. The combined
 model and effort control includes the context meter and sits beside the square
 Send/Queue and Stop actions. These controls move together to a second row when
 space is tight.
@@ -294,8 +294,8 @@ Mixed results name each connection. When all results share a connection, its
 name appears once. ↑/↓ skips unavailable models. Enter chooses the highlighted
 model and Escape returns to the editor. **Save as default** applies the current
 model, effort and agent to new sessions. Permissions are set separately.
-The effort control opens a slider with the model’s advertised levels. Click a stop,
-drag the thumb or use the arrow keys to change the next message’s effort.
+Under **Reasoning**, select one of the model’s available effort levels for
+the next message. Use the arrow keys to move focus between options.
 Inline patch previews open by
 default and size to their visible file headers, code and unchanged-line gaps. Short
 patches have no expansion footer; longer patches start at a 204-point viewport and

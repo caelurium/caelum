@@ -77,6 +77,27 @@ fn repeated_prompt_text_cannot_restore_another_codex_turns_checkpoint() {
     ));
     app.cancel_rewind_confirmation();
     app.sessions[0].checkpoints[0].turn_id = Some("two".into());
+    for paths in [vec![], vec!["source.rs".to_owned()]] {
+        app.fork_at(&before);
+        let (read, _) = app.commands().pop().unwrap();
+        let clean = paths.is_empty();
+        app.apply(Event::Completed(
+            read,
+            Ok(Reply::ReviewedCheckpointFiles {
+                paths,
+                working_tree: String::new(),
+            }),
+        ));
+        let preview = app.fork_picker().unwrap().file_preview().unwrap();
+        if clean {
+            assert!(
+                matches!(preview, FilePreview::Available { paths, working_tree: None } if paths.is_empty())
+            );
+        } else {
+            assert!(matches!(preview, FilePreview::Unavailable(_)));
+        }
+        app.cancel_rewind_confirmation();
+    }
     app.fork_at(&before);
     let (read, command) = app.commands().pop().unwrap();
     assert!(matches!(command, Command::CheckpointFiles(_,tree,_) if tree == "saved-tree"));

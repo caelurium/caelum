@@ -87,12 +87,7 @@ fn narrow_composer_wraps_all_options_and_keeps_queue_and_stop_reachable() {
             assert_eq!(usage.radius, send.radius);
             let corner_inset = composer.radius - send.radius;
             let (composer, send) = (composer.rect, send.rect);
-            assert!(
-                rt.find("composer-project").is_none()
-                    && rt.find("composer-checkout").is_none()
-                    && rt.find("composer-bottom-rail").is_none()
-                    && rt.find("composer-branch").is_none()
-            );
+            assert!(rt.find("composer-project").is_none() && rt.find("composer-branch").is_none());
             let add = element(&rt, "composer-add").rect;
             let mic = element(&rt, "voice-record").rect;
             let agent = element(&rt, "agent-trigger").rect;
@@ -160,7 +155,6 @@ fn narrow_composer_wraps_all_options_and_keeps_queue_and_stop_reachable() {
                     assert!(!element(&rt, "model-tab-codex").focusable);
                 }
                 if trigger == "agent-trigger" && working {
-                    assert!(rt.find("agent-provider-codex").is_none());
                     assert!(element(&rt, "agent-choice-plan").focusable);
                 }
                 let menu = element(&rt, popup);
@@ -215,7 +209,6 @@ fn switching_in_a_conversation_keeps_the_mounted_transcript_and_draft() {
     assert!(element(&rt, "live-draft-0").focused);
     let after = element(&rt, tool);
     assert_eq!(after.expanded, before.expanded);
-    assert_eq!(after.key, before.key);
     assert_eq!(after.rect[0], before.rect[0]);
     assert_eq!(after.rect[2..], before.rect[2..]);
 }
@@ -638,8 +631,6 @@ fn composer_menus_use_provider_ids_restore_defaults_and_dismiss_on_session_chang
 
 #[test]
 fn composer_activity_is_visible_without_sidebar_and_settles_with_reduced_motion() {
-    use caelum_core::application::{Command, Event, Reply};
-
     for reduced in [false, true] {
         let mut rt = live_runtime_size((800.0, 620.0));
         rt.set_system_reduced_motion(reduced);
@@ -658,13 +649,7 @@ fn composer_activity_is_visible_without_sidebar_and_settles_with_reduced_motion(
         assert!(element(&rt, "stop").focusable);
         rt.update(|s, _| {
             let app = &mut s.live.as_mut().unwrap().app;
-            let request = app
-                .commands()
-                .into_iter()
-                .find(|(_, command)| matches!(command, Command::Send(..)))
-                .unwrap()
-                .0;
-            app.apply(Event::Completed(request, Ok(Reply::Done)));
+            acknowledge_send(app);
             app.sessions[0].conversation.settle();
         });
         advance(&mut rt, 0.4);

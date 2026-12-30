@@ -58,10 +58,6 @@ impl State {
     }
 }
 
-pub(crate) fn sync(editors: &mut State, preferences: &Preferences) {
-    State::sync(editors, preferences);
-}
-
 fn apply_fonts(s: &mut Workspace) {
     let l = live_mut(s);
     l.panels.appearance.apply(&mut l.app.preferences);

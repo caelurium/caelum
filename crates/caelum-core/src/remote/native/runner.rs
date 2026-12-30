@@ -1,6 +1,8 @@
 use super::{ssh, Access, NativeTarget};
 use crate::remote::{boat::Boat, checkout::valid_root};
+use russh_sftp::protocol::{FileAttributes, OpenFlags};
 use std::time::Duration;
+use tokio::io::AsyncWriteExt;
 
 mod release;
 mod service;
@@ -50,13 +52,23 @@ impl Access {
                 Ok(bytes) => String::from_utf8(bytes)
                     .map(Some)
                     .map_err(|e| format!("Invalid UTF-8 in {path}: {e}")),
-                Err(_) if !files.try_exists(path).await.unwrap_or(false) => Ok(None),
-                Err(error) => Err(format!("Could not read {path}: {error}")),
+                Err(error) => match files.try_exists(path).await {
+                    Ok(false) => Ok(None),
+                    Ok(true) => Err(format!("Could not read {path}: {error}")),
+                    Err(stat) => Err(format!(
+                        "Could not read {path}: {error}. Could not verify whether it exists: {stat}"
+                    )),
+                },
             }
         })
     }
 
-    pub(crate) fn write_opencode_config(&self, path: &str, content: &str) -> Result<(), String> {
+    pub(crate) fn write_opencode_config(
+        &self,
+        path: &str,
+        previous: Option<&str>,
+        content: &str,
+    ) -> Result<(), String> {
         if !valid_root(path) {
             return Err("Invalid VM OpenCode config path.".into());
         }
@@ -65,12 +77,33 @@ impl Access {
             .and_then(|p| p.to_str())
             .ok_or("Invalid VM OpenCode config directory.")?;
         self.io.block_on(async {
-            self.exec("mkdir", &["-p", "--", parent]).await?.text()?;
+            let mut flags = OpenFlags::WRITE;
+            let mut attrs = FileAttributes::empty();
+            if previous.is_none() {
+                self.exec("mkdir", &["-p", "--", parent]).await?.text()?;
+                // Never overwrite a file that appeared after the missing-file check.
+                flags |= OpenFlags::CREATE | OpenFlags::EXCLUDE;
+                attrs.permissions = Some(0o600);
+            }
             let (_channel, files) = self.sftp().await?;
-            files
-                .write(path, content.as_bytes())
-                .await
-                .map_err(|error| format!("Could not write {path}: {error}"))
+            async {
+                let mut file = files
+                    .open_with_flags_and_attributes(path, flags, attrs)
+                    .await?;
+                file.write_all(content.as_bytes()).await?;
+                // Preserve the existing mode and only trim after the server confirms the writes.
+                if previous.is_some_and(|old| old.len() > content.len()) {
+                    file.flush().await?;
+                    file.set_metadata(FileAttributes {
+                        size: Some(content.len() as u64),
+                        ..Default::default()
+                    })
+                    .await?;
+                }
+                file.close().await
+            }
+            .await
+            .map_err(|error| format!("Could not write {path}: {error}"))
         })
     }
 }
@@ -119,10 +152,6 @@ async fn prepare(access: &Access) -> Result<(), String> {
     .await
 }
 
-fn service_start_args<'a>(state_env: &'a str, binary: &'a str) -> [&'a str; 4] {
-    [state_env, binary, "service", "start"]
-}
-
 async fn prepare_at(access: &Access, home: &str, state: &str) -> Result<(), String> {
     let registration = format!("{state}/opencode/service.json");
     let directory = format!("{home}/.local/lib/caelum/opencode/{VERSION}");
@@ -140,7 +169,7 @@ async fn prepare_at(access: &Access, home: &str, state: &str) -> Result<(), Stri
     }
     let binary = release::ensure(access, &directory).await?;
     let state_env = format!("XDG_STATE_HOME={state}");
-    let args = service_start_args(&state_env, &binary);
+    let args = [state_env.as_str(), binary.as_str(), "service", "start"];
     if access.exec("env", &args).await?.code != 0 {
         return Err(
             "OpenCode did not start a verified service. Check service status on the VM.".into(),
@@ -152,19 +181,6 @@ async fn prepare_at(access: &Access, home: &str, state: &str) -> Result<(), Stri
         );
     }
     Ok(())
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn runner_startup_never_carries_laptop_openai_credentials() {
-        assert_eq!(
-            service_start_args("XDG_STATE_HOME=/state", "/bin/opencode"),
-            ["XDG_STATE_HOME=/state", "/bin/opencode", "service", "start"]
-        );
-    }
 }
 
 #[cfg(test)]

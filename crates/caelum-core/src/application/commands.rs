@@ -181,34 +181,20 @@ mod tests {
     use super::*;
 
     #[test]
-    fn models_command_opens_the_picker_for_both_providers() {
-        for provider in [Provider::Codex, Provider::OpenCode] {
-            assert_eq!(
-                LocalCommand::parse("/models", provider),
-                Ok(Some((LocalCommand::Models, "")))
-            );
-            assert!(LocalCommand::parse("/models fast", provider).is_err());
-        }
-    }
-
-    #[test]
-    fn sessions_command_browses_both_provider_histories_without_arguments() {
-        for provider in [Provider::Codex, Provider::OpenCode] {
-            assert_eq!(
-                LocalCommand::parse("/sessions", provider),
-                Ok(Some((LocalCommand::Sessions, "")))
-            );
-            assert!(LocalCommand::parse("/sessions archived", provider).is_err());
-        }
-    }
-
-    #[test]
-    fn variants_and_effort_commands_are_available_for_both_providers() {
-        for provider in [Provider::Codex, Provider::OpenCode] {
-            assert_eq!(
-                LocalCommand::parse("/variants", provider),
-                Ok(Some((LocalCommand::Variants, "")))
-            );
+    fn local_commands_parse_arguments_consistently_across_providers() {
+        for provider in Provider::ALL {
+            for (input, command) in [
+                ("/models", LocalCommand::Models),
+                ("/sessions", LocalCommand::Sessions),
+                ("/variants", LocalCommand::Variants),
+                ("/usage", LocalCommand::Usage),
+            ] {
+                assert_eq!(
+                    LocalCommand::parse(input, provider),
+                    Ok(Some((command, "")))
+                );
+                assert!(LocalCommand::parse(&format!("{input} extra"), provider).is_err());
+            }
             assert_eq!(
                 LocalCommand::parse("/effort", provider),
                 Ok(Some((LocalCommand::Effort, "")))
@@ -217,19 +203,6 @@ mod tests {
                 LocalCommand::parse("/effort xhigh", provider),
                 Ok(Some((LocalCommand::Effort, "xhigh")))
             );
-            assert!(LocalCommand::parse("/variants xhigh", provider).is_err());
-        }
-    }
-
-    #[test]
-    fn usage_command_is_available_for_all_providers_without_arguments() {
-        for provider in Provider::ALL {
-            assert!(LocalCommand::Usage.available(provider));
-            assert_eq!(
-                LocalCommand::parse("/usage", provider),
-                Ok(Some((LocalCommand::Usage, "")))
-            );
-            assert!(LocalCommand::parse("/usage extra", provider).is_err());
         }
     }
 }

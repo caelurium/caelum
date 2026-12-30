@@ -1,31 +1,12 @@
 use super::super::checkout::local_cwd;
 use super::*;
 use crate::split::{ActivePane, SecondaryPane};
-use std::path::Path;
-
-fn checkout(name: &str) -> std::path::PathBuf {
-    let path = std::env::temp_dir().join(format!(
-        "caelum-terminal-guard-{}-{name}",
-        std::process::id()
-    ));
-    std::fs::create_dir_all(&path).unwrap();
-    path
-}
-
-fn app(project: &Path) -> Application {
-    let mut app = Application::default();
-    app.projects.push(caelum_protocol::ProjectInfo {
-        name: "fixture".into(),
-        path: project.to_string_lossy().into_owned(),
-    });
-    app
-}
 
 #[test]
 fn a_stale_console_cannot_run_in_the_previous_conversations_checkout() {
     let mut state = crate::evaluation::design();
-    let previous = checkout("previous");
-    let previous = previous.to_str().unwrap();
+    let directory = tempfile::tempdir().unwrap();
+    let previous = directory.path().to_str().unwrap();
     let l = live_mut(&mut state);
     l.app.projects.push(caelum_protocol::ProjectInfo {
         name: "Previous checkout".into(),
@@ -43,47 +24,30 @@ fn a_stale_console_cannot_run_in_the_previous_conversations_checkout() {
     live_mut(&mut state).panels.screen = Screen::Conversation;
     new_terminal(&mut state, previous.into(), &mut Tx::default());
     assert_eq!(live(&state).panels.terminals.tabs_for(previous).count(), 0);
-    std::fs::remove_dir(previous).unwrap();
 }
 
 #[test]
 fn local_commands_never_run_at_a_vm_project_key() {
     let app = Application::default();
-    assert!(local_cwd(&app, Some("boat://checkout/machine/project")).is_err());
+    let error = local_cwd(&app, Some("boat://checkout/machine/project")).unwrap_err();
+    assert!(error.contains("VM"), "{error}");
 }
 
 #[test]
-fn local_commands_require_an_open_checkout() {
-    let app = Application::default();
-    assert!(local_cwd(&app, Some("/tmp/caelum-not-open")).is_err());
+fn local_commands_recheck_that_the_checkout_is_open_and_still_on_disk() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().to_str().unwrap().to_owned();
+    let mut app = Application::default();
     assert!(local_cwd(&app, None).is_err());
-}
+    assert!(local_cwd(&app, Some(&path)).is_err());
 
-#[test]
-fn local_commands_reject_a_checkout_that_disappeared() {
-    let path = checkout("disappeared");
-    let app = app(&path);
-    std::fs::remove_dir_all(&path).unwrap();
-    assert!(local_cwd(&app, Some(path.to_str().unwrap())).is_err());
-}
-
-#[test]
-fn local_commands_accept_an_open_checkout_on_disk() {
-    let path = checkout("open");
-    let app = app(&path);
-    assert_eq!(
-        local_cwd(&app, Some(path.to_str().unwrap())).unwrap(),
-        path.to_string_lossy()
-    );
-}
-
-#[test]
-fn handler_rechecks_before_each_run() {
-    let path = checkout("recheck");
-    let app = app(&path);
-    assert!(local_cwd(&app, Some(path.to_str().unwrap())).is_ok());
-    // The active checkout can change between drawing the prompt and Enter.
-    assert!(local_cwd(&app, Some("boat://checkout/machine/project")).is_err());
+    app.projects.push(caelum_protocol::ProjectInfo {
+        name: "fixture".into(),
+        path: path.clone(),
+    });
+    assert_eq!(local_cwd(&app, Some(&path)).unwrap(), path);
+    directory.close().unwrap();
+    assert!(local_cwd(&app, Some(&path)).is_err());
 }
 
 #[test]
@@ -116,7 +80,6 @@ fn remote_screen_without_a_selection_never_falls_back_to_a_local_checkout() {
     l.app.remote.saved.selected = None;
     l.panels.screen = Screen::Conversation;
     assert_eq!(terminal_owner(l), None);
-    assert!(availability(l, None).is_err());
 }
 
 #[test]
@@ -154,7 +117,7 @@ fn home_general_has_no_terminal_owner() {
     l.app.home.draft.project = None;
     l.panels.screen = Screen::Home;
     assert_eq!(terminal_owner(l), None);
-    assert!(availability(l, None).is_err());
+    assert!(availability(l, terminal_owner(l).as_deref()).is_err());
 }
 
 #[test]
@@ -217,7 +180,6 @@ fn a_general_session_never_borrows_the_previous_project_checkout() {
     l.app.select(index);
     l.panels.screen = Screen::Conversation;
     assert_eq!(terminal_owner(l), None);
-    assert!(availability(l, None).is_err());
 }
 
 #[test]

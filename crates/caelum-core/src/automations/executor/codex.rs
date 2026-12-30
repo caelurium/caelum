@@ -65,14 +65,7 @@ pub(super) fn run(
         &mut server,
         1,
         "initialize",
-        json!({
-            "capabilities": { "experimentalApi": true },
-            "clientInfo": {
-                "name": "caelum",
-                "title": "Caelum",
-                "version": env!("CARGO_PKG_VERSION")
-            }
-        }),
+        crate::codex::initialize_params(),
         startup,
     ) {
         Ok(result) => result,

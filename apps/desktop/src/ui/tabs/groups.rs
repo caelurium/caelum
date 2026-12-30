@@ -26,15 +26,8 @@ pub(super) fn strip_kit(k: &rune_kit::Kit, single: bool, translucent: bool) -> r
 }
 #[derive(Default)]
 pub(super) struct Groups {
-    projects: HashMap<String, Project>,
+    projects: HashMap<String, ProjectSlot>,
     order: Vec<String>,
-}
-
-struct Project {
-    start: usize,
-    len: usize,
-    active: bool,
-    pinned: bool,
 }
 
 impl Groups {
@@ -57,11 +50,10 @@ impl Groups {
             };
             let project = projects.entry(path).or_insert_with(|| {
                 order.push(path.to_owned());
-                Project {
+                ProjectSlot {
                     start: index,
                     len: 0,
                     active: selected == Some(path),
-                    pinned: pins.iter().any(|p| p == path),
                 }
             });
             project.len += 1;
@@ -161,13 +153,7 @@ impl Groups {
     }
 
     pub fn project_slot(&self, path: &str) -> Option<ProjectSlot> {
-        let p = self.projects.get(path)?;
-        Some(ProjectSlot {
-            start: p.start,
-            len: p.len,
-            active: p.active,
-            pinned: p.pinned,
-        })
+        self.projects.get(path).copied()
     }
 }
 
@@ -176,8 +162,6 @@ pub(super) struct ProjectSlot {
     pub start: usize,
     pub len: usize,
     pub active: bool,
-    #[allow(dead_code)]
-    pub pinned: bool,
 }
 
 #[derive(Clone, Copy)]

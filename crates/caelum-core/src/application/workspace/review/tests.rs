@@ -298,6 +298,32 @@ fn fix_failing_check_reuses_idle_checkout_and_preserves_parent_draft() {
 }
 
 #[test]
+fn ci_fix_draft_protects_an_idle_checkout_during_prune_without_logs() {
+    let mut app = workspace();
+    let path = "/worktrees/feature";
+    session(&mut app, path, Provider::Codex, "feature");
+    app.managed_worktrees.insert(path.into());
+    app.prune_merged_worktrees(
+        "/repository",
+        vec![caelum_protocol::WorktreeLifecycle {
+            path: path.into(),
+            branch: Some("feature".into()),
+            head_oid: "a".repeat(40),
+            pr_number: Some(42),
+            flags: vec![caelum_protocol::WorktreeLifecycleFlag::Merged],
+        }],
+    );
+    let guard = app.worktree_lifecycle.guard.clone();
+    assert!(guard.is_reserved(path) && !guard.busy(path));
+    let child = app
+        .fix_failing_check("/repository".into(), URL.into(), "Clippy".into(), None)
+        .unwrap();
+    assert!(!app.sessions[child].draft.is_empty());
+    assert!(app.sessions[child].attachments.is_empty());
+    assert!(guard.busy(path));
+}
+
+#[test]
 fn fix_failing_check_creates_isolated_worktree_only_when_turn_is_running() {
     let mut app = workspace();
     let parent = session(&mut app, "/worktrees/feature", Provider::Codex, "feature");
@@ -306,6 +332,26 @@ fn fix_failing_check_creates_isolated_worktree_only_when_turn_is_running() {
 
     let immediate = app.fix_failing_check("/repository".into(), URL.into(), "Clippy".into(), None);
     assert_eq!(immediate, None);
+    assert!(app.ci_fix_pending(URL, "Clippy"));
+
+    let failed = app
+        .commands()
+        .into_iter()
+        .find_map(|(id, command)| {
+            matches!(
+                command,
+                crate::application::Command::Task(Task::CreateWorktree { .. })
+            )
+            .then_some(id)
+        })
+        .expect("initial worktree creation");
+    app.apply(crate::application::Event::Completed(
+        failed,
+        Err("git worktree add failed".into()),
+    ));
+    assert!(!app.ci_fix_pending(URL, "Clippy"));
+    let retry = app.fix_failing_check("/repository".into(), URL.into(), "Clippy".into(), None);
+    assert_eq!(retry, None);
     assert!(app.ci_fix_pending(URL, "Clippy"));
 
     let commands = app.commands();

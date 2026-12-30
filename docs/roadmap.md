@@ -33,10 +33,8 @@ Follow the pull requests for [voice notes](https://github.com/caelurium/caelum/p
 ## Proposals
 
 - Find and resume work: [conversation search](https://github.com/caelurium/caelum/issues/194),
-  [summaries](https://github.com/caelurium/caelum/issues/685),
-  [pinned projects](https://github.com/caelurium/caelum/issues/688) and
+  [summaries](https://github.com/caelurium/caelum/issues/685) and
   [saved layouts](https://github.com/caelurium/caelum/issues/687).
 - Review and verify: [local diff comments](https://github.com/caelurium/caelum/issues/383),
-  [overlapping edits](https://github.com/caelurium/caelum/issues/689),
   [verification loops](https://github.com/caelurium/caelum/issues/384) and
   [run comparisons](https://github.com/caelurium/caelum/issues/614).

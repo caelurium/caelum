@@ -34,10 +34,10 @@ native notifications require the app bundle.
 Install/authenticate Codex or OpenCode for live sessions and `gh` for GitHub.
 ⌘O opens projects; `caelum /path` also reaches a running or hidden app. The sidebar's
 project **×** closes its checkout group and retains sessions, drafts and running work.
-Compact Projects and rich Sessions sections stay visible and scroll independently.
-The session feed spans all open projects, with a project filter and a saved
-Appearance → Sidebar scope setting. Closing
-the window keeps work running; ⌘Q shuts down owned providers and saves editors.
+Switch between **Chats** for conversations without a project and **Projects**
+for sessions grouped by checkout. Each list remembers its scroll position.
+**Appearance → Sidebar sessions** controls which projects appear.
+Closing the window keeps work running; ⌘Q shuts down owned providers and saves editors.
 
 Fresh launches open **Home**, also available from the sidebar or Caelum logo.
 Home shows spinning coloured ASCII black-hole artwork with individual character
@@ -46,8 +46,9 @@ The animation respects Reduce Motion and stops requesting frames away from Home.
 Its colour map comes from the original artwork; see [the assets](assets/home/README.md)
 for regeneration.
 Its draft and attachments are saved independently of conversations. Choose a
-project or worktree in the sidebar or launcher. The selector beside **+** changes
-the provider or agent; the model and effort sit beside **Send**. Sending starts a
+project or worktree in the sidebar or launcher. To switch providers, open the
+model picker beside **Send**, select a provider tab and choose a model.
+Use **Agent** or **Mode** when several agents are available. Sending starts a
 fresh session. Explicit project links still open their destination. Use `--design-fixture --scene home`
 (or `home-empty`, `home-draft`, `home-projects`) to preview the Home layouts.
 
@@ -65,7 +66,8 @@ with `python3 apps/desktop/preview/capture.py`; see [design](../../docs/design/R
 and [performance](../../docs/performance/README.md) for headless interaction replay
 and native frame-measurement commands. Pinned Rune's `--native` mode does not
 dispatch `--script` events; check OS interaction in the running application.
-The 360 light/dark, normal/compact captures include populated, empty, loading,
+Each scene and interaction runs in light and dark themes at normal and compact
+sizes. The captures include populated, empty, loading,
 error, hover, focus and disabled states. Use `--scene models` (or `worktrees`,
 `shells`, `review-loading`, `composer-options`, `files-tabs`, `tools-collapsed`,
 `merge-ready`, `merge-blocked`, `shells-collapsed`, `mermaid`, `mermaid-architecture`, `mermaid-sequence`,
@@ -98,8 +100,8 @@ CAELUM_RUNE_SMOKE_PROJECT=/path/to/caelum \
 CAELUM_RUNE_SMOKE_PR=https://github.com/caelurium/caelum/pull/95 \
 cargo test --locked -p caelum-desktop real_workspace_services_smoke -- --ignored --nocapture
 
-# Starts, reads, stops and cleans up an isolated background command, without inference.
-cargo test --locked -p caelum-core real_background_shell_lifecycle_smoke -- --ignored --nocapture
+# Isolated OpenCode v2 restart and background shell checks; no model calls.
+nix develop -c bash scripts/dev/smoke_opencode.sh
 ```
 
 Use `codex` for the other provider. These explicit test environment variables

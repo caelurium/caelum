@@ -28,7 +28,11 @@ jobs:
     runs-on: ubuntu-24.04
     outputs:
       docs: ${{ steps.filter.outputs.docs }}
-      package: ${{ steps.filter.outputs.package }}
+      desktop_only: ${{ steps.filter.outputs.desktop_only }}
+      native_desktop: ${{ steps.filter.outputs.native_desktop }}
+      macos_package: ${{ steps.filter.outputs.macos_package }}
+      linux_package: ${{ steps.filter.outputs.linux_package }}
+      package_arm64: ${{ steps.filter.outputs.package_arm64 }}
       dev_bundle: ${{ steps.filter.outputs.dev_bundle }}
       previews: ${{ steps.filter.outputs.previews }}
     steps:
@@ -41,9 +45,6 @@ jobs:
         id: filter
         if: github.event_name == 'pull_request'
         run: python3 scripts/dev/ci_scope.py
-      - name: Use full verification for packages
-        if: github.event_name != 'pull_request'
-        run: echo "PR filtering disabled"
 
   rust-structure:
     name: rust-structure
@@ -52,10 +53,11 @@ jobs:
       - uses: actions/checkout@v7
         with:
           ref: ${{ inputs.revision || github.sha }}
-          fetch-depth: 0
+          fetch-depth: 2
       - uses: caelurium/rust-structure@v1
         with:
-          base-ref: ${{ github.event.pull_request.base.sha || 'HEAD^' }}
+          # Stacked PRs merge onto the previous synthetic merge, not its branch tip.
+          base-ref: HEAD^1
           config: .github/rust-structure.json
       - run: python3 scripts/structure/checks.py
       - run: python3 -m unittest discover -s scripts/structure -p 'test_*.py'
@@ -76,7 +78,7 @@ jobs:
   rust-clippy:
     name: rust-lint
     needs: changes
-    if: needs.changes.outputs.docs != 'true'
+    if: needs.changes.outputs.docs != 'true' && needs.changes.outputs.desktop_only != 'true'
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
@@ -86,11 +88,22 @@ jobs:
         with:
           toolchain: '1.99.1'
           components: clippy
+      # Keep one Linux copy of the Git dependencies, including Rune, rather
+      # than evicting package builds with six copies of the same sources.
+      - &cargo-git
+        uses: actions/cache/restore@v5
+        id: cargo-git
+        with:
+          path: ~/.cargo/git
+          key: linux-cargo-git-${{ hashFiles('apps/desktop/Cargo.toml', 'crates/caelum-core/Cargo.toml') }}
+          restore-keys: linux-cargo-git-
       - uses: Swatinem/rust-cache@v2
         with:
           shared-key: rust-clippy
+          # PRs can restore the old combined caches until main seeds the split.
+          cache-directories: &exclude-git ${{ (steps.cargo-git.outputs.cache-matched-key || github.ref == 'refs/heads/main') && '!~/.cargo/git' || '' }}
           save-if: ${{ github.ref == 'refs/heads/main' }}
-      - run: cargo clippy --locked --timings -p caelum-core -p caelum-protocol -p caelum-cli --all-targets -- -D warnings
+      - run: cargo clippy --locked --timings --workspace --exclude caelum-desktop --all-targets -- -D warnings
       - name: Upload Cargo build timings
         uses: actions/upload-artifact@v7
         if: ${{ !cancelled() }}
@@ -116,7 +129,7 @@ jobs:
   rust-test:
     name: rust-tests
     needs: changes
-    if: needs.changes.outputs.docs != 'true'
+    if: needs.changes.outputs.docs != 'true' && needs.changes.outputs.desktop_only != 'true'
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
@@ -125,20 +138,40 @@ jobs:
       - uses: dtolnay/rust-toolchain@master
         with:
           toolchain: '1.99.1'
+      - *cargo-git
       - uses: Swatinem/rust-cache@v2
         with:
           shared-key: rust-test
+          cache-directories: *exclude-git
           save-if: ${{ github.ref == 'refs/heads/main' }}
-      - name: Install Spock for trace validation tests
+      - &ci-profile
+        name: configure-ci-profile
+        # Recovery can check out an older tag without the CI profile.
+        if: hashFiles('.cargo/ci.toml') != ''
+        run: cat .cargo/ci.toml >> .cargo/config.toml
+      - name: install-spock-for-traces
+        run: bash scripts/dev/install_spock.sh "${{ runner.temp }}/spock-bin"
+      - name: test-rust-and-prepare-ssh
+        env:
+          SPOCK_BIN: ${{ runner.temp }}/spock-bin/spock
         run: |
-          bash scripts/dev/install_spock.sh "${{ runner.temp }}/spock-bin"
-          echo "${{ runner.temp }}/spock-bin" >> "$GITHUB_PATH"
-      - run: cargo test --locked --timings -p caelum-core -p caelum-protocol -p caelum-cli -- --test-threads=4
+          # Only the loopback fixture needs AsyncSSH. Join both before starting it.
+          (
+            sudo apt-get update -qq
+            sudo apt-get install -y --no-install-recommends python3-asyncssh
+          ) &
+          installer=$!
+          status=0
+          cargo test --locked --timings --workspace --exclude caelum-desktop -- --test-threads=4 || status=$?
+          wait "$installer"
+          exit "$status"
       - name: Exercise the native workspace and fake Codex over OpenSSH
-        run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends python3-asyncssh
-          /usr/bin/python3 scripts/dev/smoke_native_workspace.py
+        run: /usr/bin/python3 scripts/dev/smoke_native_workspace.py
+      - uses: actions/cache/save@v5
+        if: github.ref == 'refs/heads/main' && steps.cargo-git.outputs.cache-primary-key && steps.cargo-git.outputs.cache-hit != 'true'
+        with:
+          path: ~/.cargo/git
+          key: ${{ steps.cargo-git.outputs.cache-primary-key }}
       - name: Upload Cargo build timings
         uses: actions/upload-artifact@v7
         if: ${{ !cancelled() }}
@@ -150,21 +183,32 @@ jobs:
   native-desktop:
     name: native-desktop-tests
     needs: changes
-    if: needs.changes.outputs.docs != 'true'
+    if: needs.changes.outputs.native_desktop != 'false'
     runs-on: macos-15
     steps:
       - uses: actions/checkout@v7
         with:
           ref: ${{ inputs.revision || github.sha }}
+          fetch-depth: 2
       - uses: dtolnay/rust-toolchain@master
         with:
           toolchain: '1.99.1'
           components: clippy
+      # Only main saves this cache. A fallback restore prunes week-old
+      # dependencies even when Cargo could reuse them. Key the restore on
+      # the merge's base, then let Cargo validate the actual PR graph.
+      - name: select-native-cache-base
+        if: github.event_name == 'pull_request'
+        run: git switch --detach HEAD^1
       - uses: Swatinem/rust-cache@v2
         with:
           shared-key: native-desktop
           save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: restore-pr-merge
+        if: github.event_name == 'pull_request'
+        run: git switch --detach "$GITHUB_SHA"
       - run: cargo clippy --locked --timings -p caelum-desktop --all-targets -- -D warnings
+      - *ci-profile
       - run: cargo test --locked --timings -p caelum-desktop -- --test-threads=4
       - run: python3 scripts/dev/macos_app.py --build-only
         if: (github.event_name == 'workflow_dispatch' && !inputs.revision) || needs.changes.outputs.dev_bundle == 'true'
@@ -195,7 +239,7 @@ jobs:
   macos-app:
     name: desktop-bundle-build
     needs: changes
-    if: github.event_name != 'pull_request' || needs.changes.outputs.package == 'true'
+    if: github.event_name != 'pull_request' || needs.changes.outputs.macos_package == 'true'
     runs-on: macos-15
     steps:
       - uses: actions/checkout@v7
@@ -208,6 +252,10 @@ jobs:
         with:
           shared-key: aarch64-apple-darwin-build
           save-if: ${{ github.ref == 'refs/heads/main' }}
+      - *ci-profile
+      - name: configure-pr-package
+        if: github.event_name == 'pull_request'
+        run: bash scripts/release/configure_pr_package.sh aarch64-apple-darwin
       - name: Build and verify native app, DMG and CLI archive
         env:
           TARGET: aarch64-apple-darwin
@@ -245,7 +293,8 @@ jobs:
     with:
       revision: ${{ inputs.revision || github.sha }}
       release_tag: ${{ inputs.release_tag || '' }}
-      package: ${{ github.event_name != 'pull_request' || needs.changes.outputs.package == 'true' }}
+      package: ${{ github.event_name != 'pull_request' || needs.changes.outputs.linux_package == 'true' }}
+      package_arm64: ${{ github.event_name != 'pull_request' || needs.changes.outputs.package_arm64 != 'false' }}
   release-package:
     name: release-package
     needs: changes

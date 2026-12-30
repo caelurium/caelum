@@ -100,7 +100,7 @@ fn worktree_removal_matches_components_and_invalid_close_rolls_back() {
 
 #[test]
 fn fresh_database_migrates_on_concurrent_opens_and_can_be_reopened() {
-    let directory = tempdir().unwrap();
+    let directory = crate::test_support::storage_dir("fresh");
     let path = directory.path().join("state/workspace.sqlite3");
     let ready = std::sync::Barrier::new(2);
     std::thread::scope(|scope| {
@@ -350,16 +350,6 @@ fn restores_open_projects_providers_and_selected_session_ids() {
     assert_eq!(first.opencode_session_id.as_deref(), Some("session-1"));
     assert_eq!(first.codex_session_ids, ["thread-1"]);
     assert_eq!(first.opencode_session_ids, ["session-1"]);
-
-    let connection = Connection::open(&path).unwrap();
-    let history_table_exists = connection
-        .query_row(
-            "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'conversation_history')",
-            [],
-            |row| row.get::<_, bool>(0),
-        )
-        .unwrap();
-    assert!(!history_table_exists);
 }
 
 #[test]

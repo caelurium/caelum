@@ -7,13 +7,14 @@ use crate::{
     ui,
 };
 use caelum_core::application::{
-    Entry, EntryKind, Session,
-    presentation::{Outcome, Tool, completed_at, now},
+    Entry, Session,
+    presentation::{Outcome, Tool, completed_at, entry_outcome, entry_timing, now},
     subagents,
 };
 use rune::{El, ScrollSpec, Tx, col, row, text};
 use rune_kit::{ButtonVariant, Kit, ScrollBar};
 use std::{
+    borrow::Cow,
     cell::{Cell, RefCell},
     collections::{HashMap, HashSet},
 };
@@ -95,7 +96,7 @@ pub fn open(s: &mut Workspace, index: usize) {
     crate::panels::open_detail(l, Screen::Subagents);
 }
 
-pub(super) struct RowItem {
+pub(super) struct RowItem<'a> {
     pub owner_index: usize,
     pub depth: usize,
     pub order: usize,
@@ -109,12 +110,12 @@ pub(super) struct RowItem {
     pub outcome: Outcome,
     pub timing: String,
     pub error: String,
-    pub output: String,
+    pub output: Cow<'a, str>,
     pub needs_input: bool,
     at: Option<u64>,
 }
 
-impl RowItem {
+impl RowItem<'_> {
     pub(super) fn can_stop(&self) -> bool {
         self.outcome == Outcome::Running && self.session_id.is_some()
     }
@@ -133,8 +134,9 @@ impl RowItem {
 
 /// Follow-ups can join a live child. Give it one row and one Stop action,
 /// retaining separate results for finished calls in the transcript and drawer.
-pub(super) fn order_tasks(items: &mut Vec<RowItem>) {
-    items.sort_by_key(RowItem::sort_rank);
+fn order_tasks(items: &mut Vec<RowItem>) {
+    // `order` is unique within a set of siblings.
+    items.sort_unstable_by_key(RowItem::sort_rank);
     let mut active = HashSet::new();
     items.retain(|item| {
         (!item.needs_input && item.outcome != Outcome::Running)
@@ -145,44 +147,102 @@ pub(super) fn order_tasks(items: &mut Vec<RowItem>) {
     });
 }
 
-pub(super) fn collect_items(s: &Workspace, root_index: usize, current_now: u64) -> Vec<RowItem> {
-    let mut visited = HashSet::new();
+fn loaded_sessions(
+    app: &caelum_core::application::Workspace,
+    root: usize,
+) -> impl DoubleEndedIterator<Item = (&str, usize)> {
+    app.sessions
+        .iter()
+        .enumerate()
+        .filter_map(move |(i, child)| {
+            let id = child.remote_id.as_deref()?;
+            (child.scope == app.sessions[root].scope && !child.forgotten() && !child.archived())
+                .then_some((id, i))
+        })
+}
+
+/// Resolve all launches in the same scope against one index. In reverse order
+/// the first match wins, just like Workspace::subagent_session.
+pub(super) struct Rows<'a> {
+    s: &'a Workspace,
+    loaded: HashMap<&'a str, usize>,
+    now: u64,
+}
+
+impl<'a> Rows<'a> {
+    pub(super) fn new(s: &'a Workspace, root: usize, now: u64) -> Self {
+        Self {
+            s,
+            loaded: loaded_sessions(&live(s).app, root).rev().collect(),
+            now,
+        }
+    }
+
+    pub(super) fn siblings(
+        &self,
+        owner: usize,
+        depth: usize,
+        entries: &'a [Entry],
+    ) -> Vec<RowItem<'a>> {
+        let mut items: Vec<_> = entries
+            .iter()
+            .enumerate()
+            .filter_map(|(order, entry)| {
+                row_item(self.s, owner, depth, order, entry, self.now, |id| {
+                    self.loaded.get(id).copied()
+                })
+            })
+            .collect();
+        order_tasks(&mut items);
+        items
+    }
+
+    fn collect_tree(
+        &self,
+        owner: usize,
+        depth: usize,
+        visited: &mut HashSet<usize>,
+        out: &mut Vec<RowItem<'a>>,
+    ) {
+        if !visited.insert(owner) {
+            return;
+        }
+        let entries = &live(self.s).app.sessions[owner].conversation.entries;
+        for item in self.siblings(owner, depth, entries) {
+            let child = item.child_index;
+            out.push(item);
+            if let Some(child) = child {
+                self.collect_tree(child, depth + 1, visited, out);
+            }
+        }
+    }
+}
+
+pub(super) fn collect_items(s: &Workspace, root: usize, now: u64) -> Vec<RowItem<'_>> {
     let mut out = Vec::new();
-    collect_tree(s, root_index, 0, current_now, &mut visited, &mut out);
+    if live(s).app.sessions.get(root).is_some() {
+        Rows::new(s, root, now).collect_tree(root, 0, &mut HashSet::new(), &mut out);
+    }
     out
 }
 
-fn collect_tree(
-    s: &Workspace,
-    owner_index: usize,
-    depth: usize,
-    current_now: u64,
-    visited: &mut HashSet<usize>,
-    out: &mut Vec<RowItem>,
-) {
-    if !visited.insert(owner_index) {
-        return;
+#[test]
+fn a_reused_child_id_resolves_to_the_first_session_in_the_parent_scope() {
+    let mut s = crate::evaluation::design();
+    super::scene(&mut s, "running");
+    let app = &mut live_mut(&mut s).app;
+    let scope = app.sessions[0].scope.clone();
+    let mut other = scope.clone();
+    other.project = "/elsewhere".into();
+    let unrelated = app.new_background_session(other);
+    let first = app.new_background_session(scope.clone());
+    let later = app.new_background_session(scope);
+    for i in [unrelated, first, later] {
+        app.sessions[i].remote_id = Some("ses_explore".into());
     }
-    let l = live(s);
-    let Some(session) = l.app.sessions.get(owner_index) else {
-        return;
-    };
-    let mut siblings: Vec<RowItem> = session
-        .conversation
-        .entries
-        .iter()
-        .filter(|e| e.kind() == EntryKind::Tool && e.name == "subagent")
-        .enumerate()
-        .filter_map(|(order, entry)| build_item(s, owner_index, depth, order, entry, current_now))
-        .collect();
-    order_tasks(&mut siblings);
-    for item in siblings {
-        let child_idx = item.child_index;
-        out.push(item);
-        if let Some(child_idx) = child_idx {
-            collect_tree(s, child_idx, depth + 1, current_now, visited, out);
-        }
-    }
+    let rows = collect_items(&s, 0, 0);
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].child_index, Some(first));
 }
 
 fn resumed_after_launch(child: &Session, launch: &Entry) -> bool {
@@ -207,17 +267,9 @@ pub(crate) fn active_counts(s: &Workspace, root: usize) -> Option<(usize, usize)
     }
     // Index loaded sessions once per tree rather than scanning them for each
     // historical launch. Taking a child out also bounds cyclic references.
-    let mut loaded = HashMap::new();
-    for (index, child) in app.sessions.iter().enumerate() {
-        if index != root
-            && child.scope == app.sessions[root].scope
-            && !child.forgotten()
-            && !child.archived()
-            && let Some(id) = child.remote_id.as_deref()
-        {
-            loaded.insert(id, index);
-        }
-    }
+    let mut loaded: HashMap<_, _> = loaded_sessions(app, root)
+        .filter(|&(_, index)| index != root)
+        .collect();
     let (mut waiting, mut running) = (0, 0);
     let mut pending = vec![root];
     while let Some(index) = pending.pop() {
@@ -250,26 +302,35 @@ fn needs_input(
     id: Option<&str>,
     child: Option<usize>,
 ) -> bool {
-    id.is_some_and(|id| app.subagent_needs_input(index, id))
-        && (!entry.complete()
-            || child.is_some_and(|i| resumed_after_launch(&app.sessions[i], entry)))
+    (!entry.complete() || child.is_some_and(|i| resumed_after_launch(&app.sessions[i], entry)))
+        && id.is_some_and(|id| app.subagent_needs_input(index, id))
 }
 
-pub(super) fn build_item(
+pub(super) fn build_item<'a>(
     s: &Workspace,
     index: usize,
     depth: usize,
     order: usize,
-    entry: &Entry,
+    entry: &'a Entry,
     current_now: u64,
-) -> Option<RowItem> {
+) -> Option<RowItem<'a>> {
+    row_item(s, index, depth, order, entry, current_now, |id| {
+        live(s).app.subagent_session(index, id)
+    })
+}
+
+fn row_item<'a>(
+    s: &Workspace,
+    index: usize,
+    depth: usize,
+    order: usize,
+    entry: &'a Entry,
+    current_now: u64,
+    resolve: impl FnOnce(&str) -> Option<usize>,
+) -> Option<RowItem<'a>> {
     let l = live(s);
     let task = subagents::Subagent::from_entry(entry)?;
-    let tool = Tool::from_entry(entry, current_now);
-    let child_index = task
-        .session_id
-        .as_deref()
-        .and_then(|id| l.app.subagent_session(index, id));
+    let child_index = task.session_id.as_deref().and_then(resolve);
     let owner = &l.app.sessions[index];
     let needs_input = owner
         .previous_scope(entry)
@@ -301,6 +362,19 @@ pub(super) fn build_item(
                 .model
                 .clone()
         });
+    // Only failed calls need Tool's diagnostic filtering. Avoid pretty-printing
+    // the launch input and copying the entire report for every other row.
+    let outcome = entry_outcome(entry);
+    let (timing, error, output) = if outcome == Outcome::Failure {
+        let tool = Tool::from_entry(entry, current_now);
+        (tool.timing, tool.error, Cow::Owned(tool.output))
+    } else {
+        (
+            entry_timing(entry, current_now),
+            entry.error.clone(),
+            Cow::Borrowed(entry.output.as_str()),
+        )
+    };
     Some(RowItem {
         owner_index: index,
         depth,
@@ -312,10 +386,10 @@ pub(super) fn build_item(
         model,
         session_id: task.session_id,
         child_index,
-        outcome: tool.outcome,
-        timing: tool.timing,
-        error: tool.error,
-        output: tool.output,
+        outcome,
+        timing,
+        error,
+        output,
         needs_input,
         at: completed_at(entry)
             .or_else(|| entry.metadata["subagentObservedAt"].as_u64())
@@ -437,11 +511,14 @@ fn list(s: &Workspace, k: &Kit, index: usize, items: &[RowItem], current_now: u6
         .scroll(ScrollSpec {
             stick_bottom: false,
         });
+    state
+        .visible_children
+        .borrow_mut()
+        .extend(items.iter().filter_map(|item| item.child_index));
     for (i, item) in items.iter().enumerate() {
         if i > 0 {
             rows = rows.child(ui::divider(k));
         }
-        state.visible_children.borrow_mut().extend(item.child_index);
         state.show_timer(current_now, item.outcome, &item.timing);
         rows = rows.child(render_row(s, k, item, current_now));
     }

@@ -470,6 +470,61 @@ fn review_comment_pages_stop_at_the_watermark_and_fail_on_limits() {
 }
 
 #[test]
+fn review_comment_since_filter_uses_strictly_earlier_utc_second_and_boundaries() {
+    for (since_ms, expected) in [
+        (ms(WATERMARK) + 999, Some("2026-12-04T19:59:59Z")),
+        (ms(WATERMARK) + 1_000, Some("2026-12-04T20:00:00Z")),
+        (999, None),
+        (1_000, Some("1970-01-01T00:00:00Z")),
+        (2_000, Some("1970-01-01T00:00:01Z")),
+        (253_402_300_800_999, Some("9999-12-31T23:59:59Z")),
+        (253_402_300_801_000, None),
+        (-1, None),
+        (i64::MIN, None),
+        (i64::MAX, None),
+    ] {
+        let fixture = Fixture::new();
+        fixture.respond("comments", &json!([]));
+        fixture.query(&Trigger::ReviewComment, since_ms).unwrap();
+        let args = fixture.args();
+        match expected {
+            Some(since) => assert!(
+                args.contains(&format!("&since={since}")),
+                "{since_ms}: {args}"
+            ),
+            None => assert!(!args.contains("since="), "{since_ms}: {args}"),
+        }
+    }
+}
+
+#[test]
+fn review_comment_pages_apply_since_and_stop_at_old_edits() {
+    let fixture = Fixture::new();
+    let comments: Vec<_> = (0..PAGE_SIZE)
+        .map(|index| review_comment(index as u64 + 1, 7, json!(HEAD_A), T1))
+        .collect();
+    fixture.respond("comments", &json!(comments));
+    fixture.respond(
+        "comments-2",
+        &json!([review_comment(999, 7, json!(HEAD_A), OLD)]),
+    );
+    let events = fixture
+        .query(&Trigger::ReviewComment, ms(WATERMARK))
+        .unwrap();
+    assert_eq!(events.len(), PAGE_SIZE);
+    let args = fixture.args();
+    let endpoints: Vec<_> = args
+        .lines()
+        .filter(|line| line.contains("pulls/comments"))
+        .collect();
+    assert_eq!(endpoints.len(), 2);
+    assert!(endpoints
+        .iter()
+        .all(|endpoint| { endpoint.contains("&since=2026-12-04T19:59:59Z") }));
+    assert!(endpoints[1].ends_with("&page=2&since=2026-12-04T19:59:59Z"));
+}
+
+#[test]
 fn unordered_review_comment_pages_fail_instead_of_dropping_events() {
     let fixture = Fixture::new();
     fixture.respond(

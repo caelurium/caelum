@@ -31,3 +31,16 @@ pub fn entry_duration(entry: &Entry) -> Option<u64> {
             .map(|(start, end)| end.saturating_sub(start))
     })
 }
+
+/// Display a live timer only while the provider has not completed the call.
+pub fn entry_timing(entry: &Entry, now: u64) -> String {
+    entry_duration(entry)
+        .or_else(|| {
+            entry
+                .started_at
+                .filter(|_| !entry.complete())
+                .map(|start| now.saturating_sub(start))
+        })
+        .map(super::duration)
+        .unwrap_or_default()
+}
