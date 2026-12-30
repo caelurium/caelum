@@ -83,6 +83,8 @@ fn tools() -> Value {
             create,json!(["worktree","provider"])),
         ("sessions_send","Submit a literal prompt to an existing session. Busy sessions queue the work.",
             json!({"id":id,"prompt":prompt}),json!(["id","prompt"])),
+        ("sessions_archive","Archive an idle session by ID. Set archived to false to restore it. Returns the updated session summary.",
+            json!({"id":id,"archived":{"type":"boolean","default":true}}),json!(["id"])),
         ("machines_list","List saved SSH machines and registered Boat VMs with their IDs",json!({}),json!([])),
         ("worktrees_list","List open local checkouts, or with machine discover SSH repositories and linked worktrees or list registered Boat checkouts. Supply worktree with machine to inspect one absolute remote path.",caelum_api::ssh_schema("ssh_worktrees_list")["properties"].take(),json!([])),
         ("worktrees_create","Create a fresh linked worktree and branch from base on the saved SSH machine. Returns its absolute path.",add["properties"].clone(),add["required"].clone()),
@@ -257,6 +259,14 @@ fn call(client: &Client, path: &Path, name: &str, args: &Value) -> Result<Value,
         "sessions_send" => client
             .post(format!("{}/prompt", session()?))
             .json(&json!({"prompt":args["prompt"]})),
+        "sessions_archive" => {
+            let mut body = args.as_object().ok_or("Invalid archive arguments")?.clone();
+            body.remove("id");
+            client
+                .post(format!("{}/archive", session()?))
+                .json(&body)
+                .timeout(Duration::from_secs(100))
+        }
         _ => return Err("Unknown Caelum tool".into()),
     };
     let response = request.bearer_auth(token).send()?;

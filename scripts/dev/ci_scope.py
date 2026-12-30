@@ -59,7 +59,7 @@ SCENES = {
     "live/sidebar": ("sidebar-chats", "session-feed-current", "session-feed-drag", "session-feed-many"),
     "live/composer": ("composer-attachments", "composer-split", "composer-queued"),
     "live/navigation": ("sidebar-chats", "sidebar-projects", "project-switcher"),
-    "live/transcript": ("work-fold", "tool-running", "message-actions"),
+    "live/transcript": ("work-fold", "tool-running", "message-actions", "math", "vercel-math"),
     "models": ("models", "models-settings"),
     "overview": ("overview-sidebar", "overview-pr-list", "overview-long"),
     "palette": ("command-palette", "command-search", "project-switcher"),
@@ -70,6 +70,7 @@ SCENES = {
     "terminal": ("terminal",),
     "theme": ("compact", "crowded", "inspector", "review"),
     "ui": ("thread-tabs", "thread-switcher", "window-chrome", "sidebar-chats"),
+    "ui/markdown": ("math", "vercel-math"),
     "updates": ("update-downloading", "update-failed", "update-success"),
 }
 

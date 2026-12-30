@@ -1,5 +1,5 @@
 use super::*;
-use caelum_core::application::{Command, Event, Provider, Reply as CoreReply, Scope};
+use caelum_core::application::{Command, Event, FeedSession, Provider, Reply as CoreReply, Scope};
 use reqwest::blocking::Client;
 use std::os::unix::fs::PermissionsExt;
 
@@ -194,6 +194,200 @@ fn authenticated_requests_reach_the_live_workspace_and_stop_with_it() {
     assert!(app.sessions[index].submitting());
     drop(server);
     assert!(!path.exists());
+}
+
+fn archive(app: &mut Workspace, id: Uuid, body: &[u8]) -> Reply {
+    let uri = format!("/api/sessions/{id}/archive").parse().unwrap();
+    match routes::Request::parse(&hyper::Method::POST, &uri, body) {
+        Ok(request) => request.apply(app),
+        Err(reply) => reply,
+    }
+}
+
+#[test]
+fn archiving_moves_the_session_between_sidebars_and_survives_restore() {
+    let mut app = Workspace::default();
+    app.projects
+        .push(serde_json::from_value(json!({"name":"repo","path":"/repo"})).unwrap());
+    let scope = Scope {
+        project: "/repo".into(),
+        provider: Provider::Codex,
+    };
+    let other = app.new_session(scope.clone());
+    let i = app.new_session(scope);
+    let id = app.sessions[i].local_id;
+    app.sessions[i].draft = "Keep this draft".into();
+    let original = routes::Request::Get(id).apply(&mut app);
+    let (code, archived) = archive(&mut app, id, b"");
+    assert_eq!(code, 200);
+    assert_eq!(archived["status"], "archived");
+    assert_eq!(archived["id"], id.to_string());
+    assert_eq!(archive(&mut app, id, b"{}"), (200, archived.clone()));
+    assert_eq!(routes::Request::List.apply(&mut app).1[i], archived);
+    assert_eq!(app.selected, Some(other));
+    assert_eq!(app.last_archived(), Some(i));
+    assert_eq!(
+        app.sidebar_sessions(None, "", false),
+        [FeedSession::Local(other)]
+    );
+    assert_eq!(
+        app.sidebar_sessions(None, "", true),
+        [FeedSession::Local(i)]
+    );
+    assert_eq!(
+        routes::Request::Prompt(id, "busy".into()).apply(&mut app).0,
+        409
+    );
+
+    let mut restored = Workspace::default();
+    restored.enable_store("unused-archive-test.json".into());
+    let (load, _) = restored.commands().pop().unwrap();
+    restored.apply(Event::Completed(
+        load,
+        Ok(CoreReply::Snapshot(Some(Box::new(app.snapshot())))),
+    ));
+    assert_eq!(
+        routes::Request::Get(id).apply(&mut restored),
+        (200, archived)
+    );
+    assert_eq!(restored.sessions[i].draft, "Keep this draft");
+    for _ in 0..2 {
+        assert_eq!(
+            archive(&mut restored, id, br#"{"archived":false}"#),
+            original
+        );
+    }
+    assert_eq!(restored.selected, Some(other));
+    assert!(!restored.snapshot().sessions[i].archived);
+    assert_eq!(restored.sidebar_sessions(None, "", false).len(), 2);
+    assert!(restored.sidebar_sessions(None, "", true).is_empty());
+    assert_eq!(archive(&mut restored, id, br#"{"archived":true}"#).0, 200);
+    assert_eq!(restored.last_archived(), Some(i));
+    restored.undo_archive();
+    assert_eq!(routes::Request::Get(id).apply(&mut restored), original);
+}
+
+#[test]
+fn invalid_or_blocked_archive_requests_leave_the_session_alone() {
+    let mut app = Workspace::default();
+    let i = app.new_session(Scope {
+        project: "/repo".into(),
+        provider: Provider::Codex,
+    });
+    let id = app.sessions[i].local_id;
+    for body in [
+        "{",
+        "null",
+        "[]",
+        "true",
+        r#"{"archived":null}"#,
+        r#"{"archived":"false"}"#,
+        r#"{"archive":false}"#,
+    ] {
+        assert_eq!(archive(&mut app, id, body.as_bytes()).0, 400, "{body}");
+    }
+    assert_eq!(archive(&mut app, Uuid::new_v4(), b"").0, 404);
+    app.sessions[i].conversation.set_working(true);
+    assert_eq!(archive(&mut app, id, b"{}").0, 409);
+    app.send_background(i, "queued".into()).unwrap();
+    app.sessions[i].conversation.set_working(false);
+    assert_eq!(archive(&mut app, id, b"").0, 409);
+    assert_eq!(app.sessions[i].queue.len(), 1);
+    assert!(!app.sessions[i].archived());
+    assert_eq!(app.selected, Some(i));
+    assert_eq!(app.last_archived(), None);
+    app.sessions[i].queue.clear();
+    assert_eq!(archive(&mut app, id, b"{}").0, 200);
+    assert!(app.delete_archived_session(i));
+    assert_eq!(archive(&mut app, id, br#"{"archived":false}"#).0, 404);
+}
+
+#[test]
+fn http_archive_waits_for_provider_success_and_reports_failures() {
+    let mut app = Workspace::default();
+    let i = app.new_background_session(Scope {
+        project: "/repo".into(),
+        provider: Provider::OpenCode,
+    });
+    app.sessions[i].remote_id = Some("ses_example".into());
+    let id = app.sessions[i].local_id;
+    let path = std::env::temp_dir().join(id.to_string());
+    let (tx, rx) = std::sync::mpsc::channel();
+    let mut server = Server::start(path.clone(), move || tx.send(()).unwrap()).unwrap();
+    let record: Value = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
+    let client = Client::builder()
+        .no_proxy()
+        .timeout(Duration::from_secs(5))
+        .build()
+        .unwrap();
+    let url = format!(
+        "http://127.0.0.1:{}/api/sessions/{id}/archive",
+        record["port"]
+    );
+    for (archived, success) in [(true, true), (false, false), (false, true)] {
+        let mut request = client
+            .post(&url)
+            .bearer_auth(record["token"].as_str().unwrap());
+        if !archived {
+            request = request.json(&json!({"archived":false}));
+        }
+        let worker = thread::spawn(move || request.send().unwrap());
+        rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert!(server.poll(&mut app, false));
+        assert!(app.sessions[i].archiving());
+        assert_eq!(app.snapshot().sessions[i].archived, !archived);
+        assert_eq!(archive(&mut app, id, b"{}").0, 409);
+        let commands = app.commands();
+        assert_eq!(commands.len(), 1);
+        let (request, command) = &commands[0];
+        assert!(
+            matches!(command, Command::Archive(key, value) if key.id == "ses_example" && *value == archived)
+        );
+        if success {
+            app.apply(Event::Completed(*request, Ok(CoreReply::Done)));
+            rx.recv_timeout(Duration::from_secs(5)).unwrap();
+            server.poll(&mut app, true);
+            let response = worker.join().unwrap();
+            assert_eq!(response.status(), 200);
+            assert_eq!(
+                response.json::<Value>().unwrap(),
+                routes::summary(&app, &app.sessions[i])
+            );
+            assert_eq!(app.sessions[i].archived(), archived);
+        } else {
+            app.apply(Event::Completed(*request, Err("Provider refused".into())));
+            let response = worker.join().unwrap();
+            assert_eq!(response.status(), 409);
+            assert_eq!(
+                response.json::<Value>().unwrap()["error"],
+                "Provider refused"
+            );
+            assert!(app.sessions[i].archived());
+        }
+        assert!(!app.sessions[i].archiving());
+        assert_eq!(app.selected, None);
+    }
+}
+
+#[test]
+fn openapi_describes_the_optional_archive_body_and_conflicts() {
+    let spec = routes::spec();
+    let op = &spec["paths"]["/api/sessions/{id}/archive"]["post"];
+    assert_eq!(op["operationId"], "sessions_archive");
+    assert_eq!(op["parameters"][0]["name"], "id");
+    assert_eq!(op["parameters"][0]["required"], true);
+    let body = &op["requestBody"];
+    assert_eq!(body["required"], false);
+    let schema = &body["content"]["application/json"]["schema"];
+    assert_eq!(schema["properties"]["archived"]["type"], "boolean");
+    assert_eq!(schema["properties"]["archived"]["default"], true);
+    for status in ["200", "404", "409"] {
+        assert!(op["responses"][status].is_object());
+    }
+    assert_eq!(
+        spec["paths"]["/api/sessions/{id}/prompt"]["post"]["requestBody"]["required"],
+        true
+    );
 }
 
 #[test]

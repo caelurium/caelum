@@ -607,6 +607,7 @@ scenes += ("home", "home-empty", "home-draft", "home-projects")
 scenes += ("approval-rules", "approval-floating", "prompt-templates")
 scenes += ("update-downloading", "update-verifying", "update-preparing", "update-cancelling", "update-failed", "update-success")
 scenes += ("mermaid", "mermaid-architecture", "mermaid-sequence", "mermaid-fallback", "markdown-preview")
+scenes += ("math", "vercel-math")
 scenes += ("diagram-inspector",)
 scenes += ("density-comfortable", "density-compact", "density-relaxed")
 
@@ -621,6 +622,10 @@ class Expect(NamedTuple):
 
 
 MERMAID = (("figure", "Mermaid"), ("img", "Mermaid diagram"))
+MATH = (
+    ("img", r"e^{i\theta} = \cos\theta + i\sin\theta"),
+    ("img", r"R(\pi) = \begin{pmatrix}-1 & 0 \\ 0 & -1\end{pmatrix}"),
+)
 CHAT_TABS = (("tab", "Workshop notes for the next release"), ("tab", "Weekly release notes"))
 FALLBACK_SOURCE = "flowchart LR\n  A -->"
 FILE_IMAGE = "black-hole-ascii-dark-background.png"
@@ -907,6 +912,8 @@ EXPECTATIONS = {
     "mermaid-sequence": Expect(MERMAID),
     "mermaid-fallback": Expect(source=FALLBACK_SOURCE),
     "markdown-preview": Expect(MERMAID),
+    "math": Expect(MATH),
+    "vercel-math": Expect(MATH),
     "work-fold": Expect((("button", "1 thought · 1 read · 2 tool calls"),), texts=("1m 13s",)),
     "work-fold-codex": Expect((("button", "12 reads · 4 tool calls"),), texts=("Running cargo test",), collapsed="live-work-fold-codex-list"),
     "work-fold-codex-expanded": Expect((("button", "Search retry"), ("button", "MCP docs/lookup"))),

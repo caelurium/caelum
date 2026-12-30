@@ -57,6 +57,18 @@ On timeout, check history before resending: a prompt may already have been accep
 The SSE stream sends an initial `change` and coalesced invalidations
 for runtime events and API mutations. Refresh the relevant resource on change.
 
+## Archiving sessions
+
+`POST /api/sessions/{id}/archive` archives an idle session. Omit the body or
+send `{}` or `{"archived":true}`. Send `{"archived":false}` to restore it.
+The MCP equivalents are `sessions_archive({id})` and
+`sessions_archive({id, archived: false})`.
+
+The response is the updated session summary (200), including `status: "archived"`
+after archiving. Repeating the same request is safe. Unknown or forgotten IDs
+return 404. A busy session, pending input, queued work or a provider refusal
+returns 409.
+
 ## Multiple projects in one session
 
 Choose a primary project, then open **Add (+) → Add projects** in the composer

@@ -48,7 +48,8 @@ desktop session's `PATH`, which can differ from an interactive shell's `PATH`.
 ## Desktop behaviour
 
 - Ctrl replaces Command in shortcuts. Ctrl+, opens Settings; Ctrl+O opens a
-  project; Ctrl+W closes the window; Ctrl+Q quits.
+  project; Ctrl+W closes the active split or tab, or the window when neither
+  is active; Ctrl+Q quits.
 - Closing the last window quits, stops owned providers and saves drafts.
 - Repeated launches and project links activate the existing workspace. Separate
   `CAELUM_STATE` profiles have independent D-Bus identities and persistence locks.

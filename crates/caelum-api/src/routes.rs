@@ -5,13 +5,14 @@ use hyper::{Method, Uri};
 use serde_json::{json, Value};
 use uuid::Uuid;
 
-use super::Reply;
+use super::{Endpoint, Reply};
 
 pub(super) enum Request {
     Machines,
     List,
     Get(Uuid),
     Create(Scope, Option<String>, Option<String>, Option<Vec<Binding>>),
+    Archive(Uuid, bool),
     Projects(Uuid, Vec<Binding>),
     Groups,
     Save(String, ProjectGroup),
@@ -36,6 +37,21 @@ impl Request {
         let path: Vec<_> = uri.path().split('/').collect();
         let missing = || error(404, "Unknown route or session");
         let id = |s: &str| Uuid::parse_str(s).map_err(|_| missing());
+        if let ("POST", ["", "api", "sessions", s, "archive"]) = (method.as_str(), path.as_slice())
+        {
+            let id = id(s)?;
+            if body.is_empty() {
+                return Ok(Self::Archive(id, true));
+            }
+            let fields: serde_json::Map<_, _> =
+                serde_json::from_slice(body).map_err(|_| error(400, "Expected a JSON object"))?;
+            let archived = match fields.get("archived") {
+                None if fields.is_empty() => true,
+                Some(Value::Bool(value)) if fields.len() == 1 => *value,
+                _ => return Err(error(400, "Expected only an archived boolean")),
+            };
+            return Ok(Self::Archive(id, archived));
+        }
         let data: Value = if method == Method::POST {
             serde_json::from_slice(body).map_err(|_| error(400, "Expected JSON"))?
         } else {
@@ -168,14 +184,16 @@ impl Request {
                 }
                 return create(app,scope,prompt,bindings);
             }
+            Self::Archive(id, archived) => return match archive(app, id, archived) {
+                Ok(Archive::Updated(summary)) => (200, summary),
+                Ok(Archive::Pending(_)) => (202, Value::Null),
+                Err(reply) => reply,
+            },
             Self::Get(id) | Self::Messages(id,_) | Self::Prompt(id,_) | Self::Projects(id,_) => id,
         };
-        let Some(i) = app
-            .sessions
-            .iter()
-            .position(|s| s.local_id == id && !s.forgotten())
-        else {
-            return error(404, "Unknown session");
+        let i = match session_index(app, id) {
+            Ok(i) => i,
+            Err(reply) => return reply,
         };
         match self {
             Self::Projects(_, projects) => match app.set_session_projects(i, projects) {
@@ -189,6 +207,60 @@ impl Request {
             },
             _ => (200, summary(app, &app.sessions[i])),
         }
+    }
+}
+
+fn session_index(app: &Workspace, id: Uuid) -> Result<usize, Reply> {
+    app.sessions
+        .iter()
+        .position(|s| s.local_id == id && !s.forgotten())
+        .ok_or_else(|| error(404, "Unknown session"))
+}
+
+enum Archive {
+    Updated(Value),
+    Pending(tokio::sync::oneshot::Receiver<Result<(), String>>),
+}
+
+fn archive(app: &mut Workspace, id: Uuid, archived: bool) -> Result<Archive, Reply> {
+    let i = session_index(app, id)?;
+    match app.archive_background(i, archived) {
+        Ok(None) => Ok(Archive::Updated(summary(app, &app.sessions[i]))),
+        Ok(Some(wait)) => Ok(Archive::Pending(wait)),
+        Err(reason) => Err(error(409, reason)),
+    }
+}
+
+impl Endpoint {
+    pub(super) async fn archive(&self, id: Uuid, archived: bool) -> Result<Reply, Reply> {
+        let wait = match self
+            .workspace(|_| true, move |app| archive(app, id, archived))
+            .await?
+        {
+            Archive::Updated(summary) => return Ok((200, summary)),
+            Archive::Pending(wait) => wait,
+        };
+        tokio::time::timeout(std::time::Duration::from_secs(60), wait)
+            .await
+            .map_err(|_| {
+                error(
+                    504,
+                    "Archive timed out. Check the session status before retrying.",
+                )
+            })?
+            .map_err(|_| error(409, "Session changed during archive"))?
+            .map_err(|reason| error(409, &reason))?;
+        self.workspace(
+            |_| false,
+            move |app| {
+                let session = &app.sessions[session_index(app, id)?];
+                if session.archived() != archived {
+                    return Err(error(409, "Session visibility changed again"));
+                }
+                Ok((200, summary(app, session)))
+            },
+        )
+        .await
     }
 }
 
@@ -344,6 +416,12 @@ pub(super) fn spec() -> Value {
         ),
         ("post", "/api/sessions", "sessions_create", "201"),
         ("get", "/api/sessions/{id}", "sessions_status", "200"),
+        (
+            "post",
+            "/api/sessions/{id}/archive",
+            "sessions_archive",
+            "200",
+        ),
         ("get", "/api/sessions/{id}/messages", "sessions_read", "200"),
         ("post", "/api/sessions/{id}/prompt", "sessions_send", "202"),
         ("get", "/api/worktrees", "worktrees_list", "200"),
@@ -387,6 +465,14 @@ pub(super) fn spec() -> Value {
                 schema = json!({"type":"object","required":["name"],"properties":{"name":{"type":"string"}}});
             } else if name == "sessions_projects" {
                 schema = json!({"type":"object","required":["projects"],"properties":{"projects":group_schema()["properties"]["projects"]}});
+            } else if name == "sessions_archive" {
+                op["description"] =
+                    json!("Archive an idle session or pass archived: false to restore it.");
+                op["responses"]["200"] = json!({"description":"Updated session summary"});
+                op["responses"]["404"] = json!({"description":"Unknown session"});
+                op["responses"]["409"] =
+                    json!({"description":"Session cannot be archived or restored"});
+                schema = json!({"type":"object","additionalProperties":false,"properties":{"archived":{"type":"boolean","default":true}}});
             } else if name == "sessions_create" {
                 schema["properties"]["projects"] = group_schema()["properties"]["projects"].clone();
                 schema["properties"]["group"] = json!({"type":"string"});
@@ -395,8 +481,7 @@ pub(super) fn spec() -> Value {
                 schema["properties"]["provider"] =
                     json!({"type":"string","enum":Provider::ALL.map(Provider::as_str)});
             }
-            op["requestBody"] =
-                json!({"required":true,"content":{"application/json":{"schema":schema}}});
+            op["requestBody"] = json!({"required":name != "sessions_archive","content":{"application/json":{"schema":schema}}});
         }
         paths[path][method] = op;
     }

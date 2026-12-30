@@ -196,6 +196,8 @@ Use `sessions_status`, `sessions_read` or `sessions_send` with an `id` from
 the list. `sessions_send` also takes `prompt`. Use `worktrees_list` to find an
 available checkout for `sessions_create` (`worktree`, `provider`, optional
 `prompt`). A submitted prompt may be queued. Inspect status before resending.
+When the session is idle, use `sessions_archive({id})` to archive it or
+`sessions_archive({id, archived: false})` to restore it.
 
 ### Running sessions on a saved SSH machine
 
