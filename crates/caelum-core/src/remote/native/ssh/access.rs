@@ -1,5 +1,8 @@
 use super::{diagnostic_text, read_diagnostic};
-use crate::remote::{boat::checkout_quote as quote, Host};
+use crate::remote::{
+    shell::{quote, quote_args},
+    Host,
+};
 use crate::{database::WorkspaceDatabase, github::cache::Cache, remote::native::NativeTarget};
 use std::{
     collections::HashMap,
@@ -331,9 +334,9 @@ impl Access {
         capture: Capture,
     ) -> Result<Vec<u8>, String> {
         let args = args
-            .map(|a| a.to_str().map(quote).ok_or("Invalid gh argument"))
-            .collect::<Result<Vec<_>, _>>()?
-            .join(" ");
+            .map(|a| a.to_str().ok_or("Invalid gh argument"))
+            .collect::<Result<Vec<_>, _>>()?;
+        let args = quote_args(args);
         let script=format!("cd -P {} && unset GH_REPO && PATH=\"$HOME/.local/bin:$HOME/.nix-profile/bin:$HOME/.opencode/bin:$HOME/.npm-global/bin:$HOME/.volta/bin:$HOME/.bun/bin:$HOME/.cargo/bin:$HOME/.local/share/mise/shims:$HOME/.asdf/shims:/opt/homebrew/bin:/usr/local/bin:/run/current-system/sw/bin:/usr/bin:/bin:$PATH\" GH_PROMPT_DISABLED=1 GH_SPINNER_DISABLED=1 GH_PAGER=cat GH_NO_UPDATE_NOTIFIER=1 gh {args}",quote(&self.root));
         self.io.block_on(async {
             tokio::time::timeout(timeout, self.run_with_input(&script, capture, &[0], input))

@@ -3,11 +3,7 @@ use super::{credentials, exec::capped_output, request::SshRequest, start_master,
 use crate::remote::native::runner::VERSION;
 use crate::{
     application::{Provider, Scope, Workspace},
-    remote::{
-        boat::{checkout_quote as quote, Boat},
-        native::checkout_id,
-        MachineId, SshMachine,
-    },
+    remote::{boat::Boat, native::checkout_id, shell::quote, MachineId, SshMachine},
 };
 use std::{process::Stdio, time::Duration};
 use tokio::{process::Command, time::timeout};

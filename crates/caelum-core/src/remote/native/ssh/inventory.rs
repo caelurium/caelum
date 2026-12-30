@@ -1,7 +1,7 @@
 //! Inspect personal Git roots before registering a Desktop provider lane. Never
 //! use the managed-checkout recovery path here: a missing repo must stay missing.
 use super::{start_master, Access, Login};
-use crate::remote::{boat::checkout_quote as quote, valid_root, SshMachine};
+use crate::remote::{shell::quote_args, valid_root, SshMachine};
 use std::collections::{BTreeMap, BTreeSet};
 
 pub struct SshWorktree {
@@ -38,7 +38,7 @@ done
 "#;
 
 async fn run(access: &Access, paths: &BTreeSet<String>, script: &str) -> Result<String, String> {
-    let args = paths.iter().map(|p| quote(p)).collect::<Vec<_>>().join(" ");
+    let args = quote_args(paths.iter().map(String::as_str));
     if args.len() > 96 * 1024 {
         return Err("Too many SSH worktrees. Specify one absolute checkout path.".into());
     }

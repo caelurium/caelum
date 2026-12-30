@@ -9,6 +9,7 @@ mod lifetime;
 mod models;
 pub mod native;
 mod runtime;
+mod shell;
 mod ssh;
 mod stats;
 mod tools;

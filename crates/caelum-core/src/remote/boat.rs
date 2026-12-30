@@ -7,8 +7,6 @@ mod stats;
 mod tools;
 mod worktree;
 
-pub(super) use checkout::quote as checkout_quote;
-
 use super::{
     Host, Inventory, Lifetime, Machine, MachineId, Machines, Outcome, Plan, Source, Target,
 };

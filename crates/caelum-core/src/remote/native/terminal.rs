@@ -38,7 +38,7 @@ impl Launch {
         let socket = socket
             .to_str()
             .ok_or("Invalid SSH control path for the VM terminal.")?;
-        let root_arg = crate::remote::boat::checkout_quote(root);
+        let root_arg = crate::remote::shell::quote(root);
         let remote = format!(
             "cd -P {root_arg} && test \"$PWD\" = {root_arg} && exec \"${{SHELL:-/bin/sh}}\" -l"
         );

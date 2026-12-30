@@ -2,7 +2,7 @@
 //! keeps the authenticated master and its runtime alive until cleanup.
 
 use super::{ssh, Access, NativeTarget};
-use crate::remote::boat::checkout_quote as quote;
+use crate::remote::shell::quote;
 use std::{
     fs,
     io::Write,
