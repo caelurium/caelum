@@ -1,6 +1,4 @@
-use super::drawer::{
-    RowItem, build_item, collect_items, open, order_tasks, short_model, status_color, status_label,
-};
+use super::drawer::{RowItem, Rows, collect_items, open, short_model, status_color, status_label};
 use super::summary;
 use crate::{
     Workspace,
@@ -60,7 +58,7 @@ pub fn composer_strip(s: &Workspace, k: &Kit, index: usize) -> Option<El> {
         return None;
     }
     if items.len() == 1 && completed == 0 {
-        let item = items.remove(0);
+        let item = items.pop()?;
         if !item.needs_input {
             l.subagents
                 .show_timer(current_now, item.outcome, &item.timing);
@@ -276,14 +274,9 @@ pub fn transcript_rows(entries: &[Entry]) -> impl Iterator<Item = Range<usize>> 
 pub fn batch_view(s: &Workspace, k: &Kit, index: usize, entries: &[Entry]) -> El {
     let entry = &entries[0];
     let current_now = live(s).subagents.displayed_at();
-    let mut items: Vec<RowItem> = entries
-        .iter()
-        .enumerate()
-        .filter_map(|(order, e)| build_item(s, index, 0, order, e, current_now))
-        .collect();
+    let items = Rows::new(s, index, current_now).siblings(index, 0, entries);
     let disclosure = format!("batch-{}", live(s).app.sessions[index].transcript_id(entry));
     let expanded = live(s).expanded.contains(&(index, disclosure.clone()));
-    order_tasks(&mut items);
     let title = if items.len() == 1 {
         "1 subagent".into()
     } else {

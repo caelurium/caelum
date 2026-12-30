@@ -58,11 +58,14 @@ async fn websocket_reader_backpressures_bursts_and_accepts_an_18_mib_frame() {
     let (_writer, mut messages) = open(url).await;
     let result = tokio::task::spawn_blocking(move || {
         for index in 0..700 {
-            assert_eq!(messages.next().unwrap().unwrap(), index.to_string());
+            assert_eq!(
+                messages.blocking_recv().unwrap().unwrap(),
+                index.to_string()
+            );
         }
-        let frame = messages.next().unwrap().unwrap();
+        let frame = messages.blocking_recv().unwrap().unwrap();
         let size = frame.len();
-        let failure = messages.next().unwrap().unwrap_err().to_string();
+        let failure = messages.blocking_recv().unwrap().unwrap_err().to_string();
         (size, failure)
     })
     .await
@@ -111,7 +114,7 @@ fn reply_then_completion_before_write_confirmation_releases_the_turn_id() {
     let events = provider.subscribe();
     let (tx, mut writes) = tokio::sync::mpsc::channel::<websocket::Outgoing>(1);
     let (stop, _closing) = tokio::sync::watch::channel(false);
-    let (input, messages) = std::sync::mpsc::channel();
+    let (input, messages) = tokio::sync::mpsc::channel(1);
     let writer = transport::Writer {
         tx,
         stop,
@@ -120,12 +123,7 @@ fn reply_then_completion_before_write_confirmation_releases_the_turn_id() {
     std::thread::scope(|scope| {
         let client = scope.spawn(|| {
             let connection = provider
-                .initialize(
-                    &project,
-                    AtomicBool::new(true).into(),
-                    writer,
-                    Box::new(messages.into_iter()),
-                )
+                .initialize(&project, AtomicBool::new(true).into(), writer, messages)
                 .unwrap();
             let start = |id| connection.request("turn/start", json!({"threadId":id}));
             start("first").unwrap();
@@ -146,7 +144,7 @@ fn reply_then_completion_before_write_confirmation_releases_the_turn_id() {
                 ack,
             )
         };
-        let send = |message: Value| input.send(Ok(message.to_string())).unwrap();
+        let send = |message: Value| input.blocking_send(Ok(message.to_string().into())).unwrap();
         let (init, ack) = read();
         send(json!({"id":init, "result":{"userAgent":"caelum/0.143.0"}}));
         ack.send(Ok(())).unwrap();

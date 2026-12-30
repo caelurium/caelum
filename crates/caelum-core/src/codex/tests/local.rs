@@ -56,6 +56,67 @@ fn next(events: &Receiver<CodexEvent>, method: &str) -> CodexEvent {
 }
 
 #[test]
+fn mcp_overrides_only_the_missing_server_on_start_resume_and_fork() {
+    let fixture = Fixture::new();
+    let root = &fixture.project;
+    let mut provider = fixture.provider();
+    fs::write(root.join("record-mcp"), "").unwrap();
+    provider.start_session(root).unwrap();
+    provider.mcp = crate::desktop::Mcp::fixture(root);
+    provider.start_session(root).unwrap();
+    let servers = root.join("mcp-servers.json");
+    fs::write(
+        &servers,
+        r#"{"other":{"command":"custom","env":{"KEY":"private"}}}"#,
+    )
+    .unwrap();
+    provider.start_session(root).unwrap();
+    provider.resume_session(root, "thread-existing").unwrap();
+    provider
+        .fork_session(root.to_str().unwrap(), "thread-existing", "turn-a", false)
+        .unwrap();
+
+    fs::write(
+        &servers,
+        r#"{"caelum":{"command":"custom","enabled":false}}"#,
+    )
+    .unwrap();
+    provider.start_session(root).unwrap();
+    fs::write(&servers, "[]").unwrap();
+    provider.resume_session(root, "thread-existing").unwrap();
+    fs::remove_file(&servers).unwrap();
+    fs::write(root.join("config-unavailable"), "").unwrap();
+    provider.start_session(root).unwrap();
+    fs::remove_file(root.join("config-unavailable")).unwrap();
+    fs::remove_file(root.join("caelum")).unwrap();
+    provider.start_session(root).unwrap();
+
+    let requests: Vec<Value> = fs::read_to_string(root.join("mcp.jsonl"))
+        .unwrap()
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    let config = json!({"mcp_servers.caelum": {
+        "command": root.join("caelum"), "args": ["mcp"],
+        "env": {"CAELUM_STATE": root.join("test workspace.json")}
+    }});
+    assert_eq!(
+        json!(requests),
+        json!([
+            ["thread/start", null],
+            ["thread/start", config],
+            ["thread/start", config],
+            ["thread/resume", config],
+            ["thread/fork", config],
+            ["thread/start", null],
+            ["thread/resume", null],
+            ["thread/start", null],
+            ["thread/start", null]
+        ])
+    );
+}
+
+#[test]
 fn a_detached_turn_rejoins_with_live_items_history_and_no_second_start() {
     let fixture = Fixture::new();
     let path = &fixture.project;

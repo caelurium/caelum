@@ -336,6 +336,7 @@ pub(crate) mod wake {
     pub const AUTOMATION_CLEANUP: WakeKey = WakeKey::new(3);
     pub const VM_AUTO_STOP: WakeKey = WakeKey::new(4);
     pub const SUBAGENT_AGE: WakeKey = WakeKey::new(5);
+    pub const REVIEW_REFRESH: WakeKey = WakeKey::new(6);
     pub const HOST_STATS: WakeKey = WakeKey::new(7);
     pub const AUTO_RESUME: WakeKey = WakeKey::new(8);
     pub const ARCHIVE_NOTICE: WakeKey = WakeKey::new(9);

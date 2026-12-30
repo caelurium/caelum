@@ -515,6 +515,10 @@ for raw in sys.stdin:
     req_id = msg.get("id")
     params = msg.get("params") or {}
 
+    if method in ("session/new", "session/load"):
+        with open(os.path.join(ROOT, "mcp.jsonl"), "a") as log:
+            log.write(json.dumps([method, params["mcpServers"]]) + "\n")
+
     if method == "initialize":
         if os.path.exists(os.path.join(ROOT, "stall-init")):
             open(os.path.join(ROOT, "initializing"), "w").close()

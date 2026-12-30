@@ -91,7 +91,10 @@ pub fn view(s: &Workspace, k: &Kit, index: usize, entries: &[Entry]) -> Option<E
     if let Some(preview) = child_preview(s, k, index, &task) {
         details = details.child(preview);
     }
-    for (name, value) in [("Result", &task.output), ("Prompt", &task.prompt)] {
+    for (name, value) in [
+        ("Result", task.output.as_ref()),
+        ("Prompt", task.prompt.as_str()),
+    ] {
         if !value.is_empty() {
             details = details.child(section(s, k, index, &entry.id, name, value));
         }

@@ -69,10 +69,10 @@ impl CodexProvider {
         }
         connection.owned_thread(&project, source, true)?;
         let boundary = if before { "beforeTurnId" } else { "lastTurnId" };
-        let result = connection.request(
-            "thread/fork",
-            json!({"threadId":source,(boundary):turn,"excludeTurns":true,"cwd":project.path()}),
-        )?;
+        let mut params =
+            json!({"threadId":source,(boundary):turn,"excludeTurns":true,"cwd":project.path()});
+        self.configure_mcp(&project, &connection, &mut params);
+        let result = connection.request("thread/fork", params)?;
         let child = &result["thread"];
         let thread = thread_info(child)
             .filter(|t| {
@@ -325,6 +325,7 @@ impl CodexProvider {
         {
             params["historyMode"] = "paginated".into();
         }
+        self.configure_mcp(&project, &connection, &mut params);
         let response = connection.request("thread/start", params)?;
         if !in_checkout(&response["thread"], &project) {
             return Err(CodexError::ThreadNotInProject);
@@ -347,10 +348,9 @@ impl CodexProvider {
         }
         let project = self.project(project_path)?;
         let connection = self.connection_for_thread(&project, thread_id)?;
-        let response = connection.request(
-            "thread/resume",
-            json!({ "threadId": thread_id, "excludeTurns": true }),
-        )?;
+        let mut params = json!({ "threadId": thread_id, "excludeTurns": true });
+        self.configure_mcp(&project, &connection, &mut params);
+        let response = connection.request("thread/resume", params)?;
         if response.pointer("/thread/id").and_then(Value::as_str) != Some(thread_id)
             || !in_checkout(&response["thread"], &project)
         {

@@ -1,4 +1,4 @@
-use super::{PreviewMode, Tab, Target, inbox, navigation, sessions};
+use super::{PreviewMode, Tab, Target, inbox, sessions, worktrees};
 use crate::{
     Workspace, checkouts,
     live::{Live, live, live_mut},
@@ -100,7 +100,7 @@ pub(super) fn view(s: &Workspace, groups: &sessions::Groups, k: &Kit) -> Option<
     } else {
         let target = l.overview.cursor.as_ref()?;
         // Live updates may have removed or disabled the selected row.
-        if !navigation::targets(l).contains(target) {
+        if !worktrees::targets(l).any(|row| &row == target) {
             return None;
         }
         target.clone()

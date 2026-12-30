@@ -167,7 +167,16 @@ Run `opencode service status` to inspect the service. Authentication failures an
 
 ### Cross-session tools
 
-With the updated Caelum CLI and desktop installed, run this once:
+With the desktop API running and the CLI installed, Caelum automatically
+offers [session tools](api.md#mcp-in-local-sessions) when creating or forking a
+local session and when sending work to an existing one. OpenCode v2 shares
+runtime MCP servers across clients in the same checkout. Caelum checks
+`/api/mcp` before adding `caelum` through `/api/experimental/mcp/caelum`,
+respects existing entries (including disabled ones) and leaves config files
+alone.
+
+For persistent global access, or if your service lacks runtime registration,
+run this once:
 
 ```sh
 caelum mcp --register-opencode

@@ -7,6 +7,48 @@ use crate::{
 use caelum_protocol::AntigravityEvent;
 use std::sync::mpsc::Receiver;
 
+#[test]
+fn mcp_is_sent_on_new_and_load_but_not_catalogue_probes_or_missing_cli() {
+    use serde_json::{json, Value};
+    let fixture = Fixture::new();
+    let mut provider = fixture.provider();
+    let project = &fixture.project;
+    provider.mcp = crate::desktop::Mcp::fixture(&fixture.root);
+    provider.choices(project).unwrap();
+    let start = || {
+        provider
+            .start_session_with_options(project, None, None, None)
+            .unwrap()
+            .session
+            .id
+    };
+    let id = start();
+    provider.resume_session(project, &id).unwrap();
+    fs::remove_file(fixture.root.join("caelum")).unwrap();
+    provider.resume_session(project, &id).unwrap();
+    start();
+
+    let requests: Vec<Value> = fs::read_to_string(fixture.root.join("mcp.jsonl"))
+        .unwrap()
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    let servers = json!([{
+        "name": "caelum", "command": fixture.root.join("caelum"), "args": ["mcp"],
+        "env": [{"name": "CAELUM_STATE", "value": fixture.root.join("test workspace.json")}]
+    }]);
+    assert_eq!(
+        json!(requests),
+        json!([
+            ["session/new", []],
+            ["session/new", servers],
+            ["session/load", servers],
+            ["session/load", []],
+            ["session/new", []]
+        ])
+    );
+}
+
 fn until(events: &Receiver<AntigravityEvent>, method: &str) -> AntigravityEvent {
     loop {
         let event = events.recv_timeout(Duration::from_secs(5)).unwrap();
