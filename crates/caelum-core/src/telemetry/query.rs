@@ -1,6 +1,6 @@
 use super::{pricing::estimate, Prices};
 use caelum_protocol::*;
-use rusqlite::{params, Connection};
+use rusqlite::{Connection, ToSql};
 use std::collections::BTreeMap;
 
 pub(super) fn read(
@@ -9,43 +9,59 @@ pub(super) fn read(
     server: bool,
     prices: &Prices,
 ) -> rusqlite::Result<OpenCodeStats> {
-    let pred = "FROM turns WHERE timestamp>=?1 AND timestamp<?2
-                AND (?3 IS NULL OR project_path=?3 OR project_path IN (SELECT value FROM json_each(?5)))
-                AND (?4 IS NULL OR provider=?4)";
-    let included = if server {
-        format!("{pred} AND provider!='OpenCode'")
+    // Leave out unused predicates so SQLite can seek by project or (provider, timestamp).
+    let mut pred = String::from("FROM turns WHERE timestamp>=? AND timestamp<?");
+    let from = filter.from.unwrap_or(0);
+    let to = filter.to.unwrap_or(i64::MAX as u64);
+    let mut bind: Vec<&dyn ToSql> = vec![&from, &to];
+    let checkouts;
+    if let Some(project) = &filter.project {
+        bind.push(project);
+        if filter.checkouts.is_empty() {
+            pred.push_str(" AND project_path=?");
+        } else {
+            pred.push_str(
+                " AND project_path IN (SELECT ? UNION ALL SELECT value FROM json_each(?))",
+            );
+            checkouts = serde_json::to_string(&filter.checkouts).expect("checkout paths");
+            bind.push(&checkouts);
+        }
+    }
+    let provider = filter.provider.map(StatsProvider::name);
+    if provider.is_some() {
+        pred.push_str(" AND provider=?");
+        bind.push(&provider);
+    }
+    let bind = bind.as_slice();
+
+    // Local OpenCode turns still contribute duration when the server owns their totals.
+    let bounds = if server {
+        "FILTER (WHERE provider!='OpenCode')"
     } else {
-        pred.to_owned()
+        ""
     };
-    let bind = params![
-        filter.from.unwrap_or(0),
-        filter.to.unwrap_or(i64::MAX as u64),
-        filter.project,
-        filter.provider.map(StatsProvider::name),
-        serde_json::json!(filter.checkouts).to_string()
-    ];
-    let (first, last): (Option<u64>, Option<u64>) = db.query_row(
-        &format!("SELECT min(timestamp),max(timestamp) {included}"),
-        bind,
-        |r| Ok((r.get(0)?, r.get(1)?)),
-    )?;
+    let (first, last, duration_ms) = db
+        .prepare_cached(&format!(
+            "SELECT min(timestamp) {bounds}, max(timestamp) {bounds},
+                    coalesce(sum(duration_ms),0) {pred}"
+        ))?
+        .query_row(bind, |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
     let mut stats = OpenCodeStats {
-        duration_ms: db.query_row(
-            &format!("SELECT coalesce(sum(duration_ms),0) {pred}"),
-            bind,
-            |r| r.get(0),
-        )?,
+        duration_ms,
         range: StatsRange {
             from: filter.from.or(first).unwrap_or_default() as f64,
             to: filter.to.or(last).unwrap_or_default() as f64,
         },
         ..Default::default()
     };
+    if server {
+        pred.push_str(" AND provider!='OpenCode'");
+    }
     // Session IDs are scoped to both a checkout and a provider. A session can
     // span multiple models and days, so count it before either grouping.
-    let mut sessions = db.prepare(&format!(
+    let mut sessions = db.prepare_cached(&format!(
         "SELECT provider, count(*) FROM (
-             SELECT DISTINCT provider,project_path,session_id {included}
+             SELECT DISTINCT provider,project_path,session_id {pred}
          ) GROUP BY provider"
     ))?;
     let mut rows = sessions.query(bind)?;
@@ -67,12 +83,12 @@ pub(super) fn read(
     // Base rates are linear. Keep NULL amounts in a separate group so we
     // can price their tokens once, without touching reported amounts (even
     // zero), prior estimates or partially priced multi-step turns.
-    let mut groups = db.prepare(&format!(
+    let mut groups = db.prepare_cached(&format!(
         "SELECT provider, model, sum(steps), sum(input_tokens), sum(output_tokens),
                 sum(reasoning_tokens), sum(cached_tokens), sum(cache_write_tokens),
                 sum(estimated_cost_usd), sum(unpriced_steps > 0), sum(estimated_tokens),
                 count(*), sum(unpriced_steps), date(timestamp/1000,'unixepoch') AS day
-         {included} GROUP BY provider,model,day,estimated_cost_usd IS NULL"
+         {pred} GROUP BY provider,model,day,estimated_cost_usd IS NULL"
     ))?;
     let mut rows = groups.query(bind)?;
     let mut models = BTreeMap::new();
