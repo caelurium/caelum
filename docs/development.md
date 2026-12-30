@@ -64,5 +64,9 @@ notification behavior. Use `python3 scripts/dev/macos_app.py --build-only` to
 prepare the debug bundle, or pass application arguments after `--` to build and
 run it directly.
 
+`cargo test` skips optimization for `caelum-desktop` and `caelum-core` to
+shorten rebuilds. Use `cargo test --profile dev` for opt-in performance
+measurements that need the development app's optimization settings.
+
 See [contributing](contributing.md), [architecture](architecture.md),
 [performance](performance/README.md) and [releasing](releasing.md).
