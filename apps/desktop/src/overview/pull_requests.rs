@@ -16,7 +16,7 @@ use caelum_core::application::{
 use caelum_protocol::{GitHubPullRequest, GitHubPullRequestDetails, GitHubStatusCheck};
 use rune::{Color, El, Key, KeyEvent, Tx, col, el, icon, row, text};
 use rune_kit::{Kit, ScrollBar};
-use std::cmp::Reverse;
+use std::{cell::OnceCell, cmp::Reverse};
 
 const PR_SPLIT_WIDTH: f32 = 900.;
 
@@ -207,11 +207,17 @@ struct Item<'a> {
     review: Option<&'a Review>,
     details: Option<&'a GitHubPullRequestDetails>,
     status: Status,
+    updated: OnceCell<Option<u64>>,
 }
 
 impl<'a> Item<'a> {
     fn new(app: &'a Application, project: &'a str, pr: &'a GitHubPullRequest) -> Self {
-        let review = app.services.reviews.get(&(project.into(), pr.url.clone()));
+        let reviews = &app.services.reviews;
+        let review = if reviews.is_empty() {
+            None
+        } else {
+            reviews.get(&(project.into(), pr.url.clone()))
+        };
         let details = review.and_then(Review::details);
         let status = match details.map(|d| d.state.as_str()) {
             Some("MERGED") => Status::Merged,
@@ -225,6 +231,7 @@ impl<'a> Item<'a> {
             review,
             details,
             status,
+            updated: OnceCell::new(),
         }
     }
 
@@ -272,8 +279,15 @@ impl<'a> Item<'a> {
             .filter(|s| !s.is_empty())
     }
 
+    fn updated(&self) -> Option<u64> {
+        // The default sort, row and preview share one RFC 3339 parse per item.
+        *self
+            .updated
+            .get_or_init(|| timestamp(&self.pr.summary.as_ref()?.updated_at))
+    }
+
     fn age(&self, l: &Live, compact: bool) -> Option<String> {
-        let at = timestamp(&self.pr.summary.as_ref()?.updated_at)?;
+        let at = self.updated()?;
         let age = l.overview.frame.borrow_mut().age(at, l.feed.displayed_at());
         Some(match age {
             Some(age) if compact => age,
@@ -302,26 +316,41 @@ impl<'a> Item<'a> {
             Filter::Open => self.status == Status::Open,
             Filter::Draft => self.status == Status::Draft,
             Filter::ChangesRequested => self.decision() == Some("Changes requested"),
-            Filter::ChecksFailing => CheckSummary::new(self.checks()).failed > 0,
+            Filter::ChecksFailing => self.checks().is_some_and(|checks| {
+                !checks.is_empty() && CheckSummary::new(Some(checks)).failed > 0
+            }),
         }
     }
 
-    fn rank(&self, sort: Sort) -> Option<u64> {
-        match sort {
-            Sort::Updated => timestamp(&self.pr.summary.as_ref()?.updated_at),
-            Sort::Newest => timestamp(&self.pr.summary.as_ref()?.created_at),
+    fn sort_key(&self, sort: Sort) -> (Status, Reverse<Option<u64>>) {
+        let rank = match sort {
+            Sort::Updated => self.updated(),
+            Sort::Newest => self
+                .pr
+                .summary
+                .as_ref()
+                .and_then(|s| timestamp(&s.created_at)),
             Sort::Changes => self.counts().map(|(a, d)| a.saturating_add(d)),
-        }
+        };
+        (self.status, Reverse(rank))
     }
+}
+
+fn filtered(l: &Live) -> impl Iterator<Item = Item<'_>> {
+    matching_items(&l.app, &l.overview.search.text)
+        .filter(|item| item.matches(l.overview.prs.filter))
+}
+
+pub(super) fn first_target(l: &Live) -> Option<Target> {
+    filtered(l)
+        .min_by_key(|item| item.sort_key(l.overview.prs.sort))
+        .map(|item| item.target())
 }
 
 // Keep keyboard traversal in exactly the same group order as the visible list.
 fn items(l: &Live) -> Vec<Item<'_>> {
-    let state = &l.overview.prs;
-    let mut items: Vec<_> = matching_items(&l.app, &l.overview.search.text)
-        .filter(|item| item.matches(state.filter))
-        .collect();
-    items.sort_by_cached_key(|item| (item.status, Reverse(item.rank(state.sort))));
+    let mut items: Vec<_> = filtered(l).collect();
+    items.sort_by_cached_key(|item| item.sort_key(l.overview.prs.sort));
     items
 }
 
@@ -451,7 +480,8 @@ pub(super) fn view(s: &Workspace, width: f32, height: f32, k: &Kit, layers: &mut
     let l = live(s);
     let state = &l.overview;
     let items = items(l);
-    let wide = l.window_width.get() >= PR_SPLIT_WIDTH && width >= 760. && !l.review_in_split();
+    let reviewing = l.review_in_split();
+    let wide = l.window_width.get() >= PR_SPLIT_WIDTH && width >= 760. && !reviewing;
     // An explicit selection is owned by the URL; a live refresh must not redirect Enter.
     let selected = match &state.cursor {
         Some(Target::PullRequest { project, url }) => items
@@ -460,8 +490,8 @@ pub(super) fn view(s: &Workspace, width: f32, height: f32, k: &Kit, layers: &mut
         None if wide && state.preview_mode != PreviewMode::Dismissed => items.first(),
         _ => None,
     };
-    let preview = selected
-        .filter(|_| wide || (state.preview_mode == PreviewMode::Requested && !l.review_in_split()));
+    let preview =
+        selected.filter(|_| wide || (state.preview_mode == PreviewMode::Requested && !reviewing));
     {
         let mut frame = state.frame.borrow_mut();
         frame.side_by_side = wide;
