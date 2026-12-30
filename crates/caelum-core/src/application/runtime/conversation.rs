@@ -1,35 +1,11 @@
 use super::{Options, Provider, ProviderRuntime, Reply, SessionKey, Steering, Summary};
 use crate::application::{
-    commands::CodexCommand, Attachment, AttachmentKind, CodexPermissions, ExportFormat,
-    ForkBoundary, Scope,
+    commands::CodexCommand, Attachment, AttachmentKind, ExportFormat, ForkBoundary, Scope,
 };
 use crate::opencode::Delivery;
 
 #[cfg(all(test, unix))]
 mod tests;
-
-impl Summary {
-    pub(super) fn codex(scope: &Scope, info: caelum_protocol::CodexSessionInfo) -> Self {
-        let permissions = CodexPermissions::from_session(&info);
-        Self {
-            key: SessionKey {
-                scope: scope.clone(),
-                id: info.thread.id,
-            },
-            parent_id: None,
-            title: crate::codex::thread_title(info.thread.name, info.thread.preview),
-            updated_at: info.thread.updated_at.map(|at| at.saturating_mul(1000)),
-            working: info.thread.is_working,
-            options: Options {
-                model: info.model,
-                effort: info.effort,
-                service_tier: info.service_tier,
-                agent: None,
-                permissions,
-            },
-        }
-    }
-}
 
 impl ProviderRuntime {
     pub(super) fn commands(&self, scope: &Scope) -> Result<Reply, String> {
@@ -338,7 +314,7 @@ impl ProviderRuntime {
 
     fn branch(&self, source: &SessionKey, boundary: &ForkBoundary) -> Result<Summary, String> {
         let scope = &source.scope;
-        let (id, title, updated_at, options) = match (scope.provider, boundary) {
+        match (scope.provider, boundary) {
             (Provider::Codex, ForkBoundary::CodexTurn(turn) | ForkBoundary::CodexBefore(turn)) => {
                 let info = self
                     .codex
@@ -349,13 +325,13 @@ impl ProviderRuntime {
                         matches!(boundary, ForkBoundary::CodexBefore(_)),
                     )
                     .map_err(|e| e.to_string())?;
-                return Ok(Summary::codex(scope, info));
+                Ok(Summary::codex(scope, info))
             }
             (
                 Provider::OpenCode,
                 ForkBoundary::OpenCodeBefore(msg) | ForkBoundary::OpenCodeTip(msg),
             ) => {
-                let s = self
+                let mut session = self
                     .opencode
                     .fork_session(
                         &scope.project,
@@ -365,30 +341,11 @@ impl ProviderRuntime {
                     )
                     .map_err(|e| e.to_string())?
                     .session;
-                (
-                    s.id,
-                    s.title.unwrap_or_default(),
-                    s.updated_at,
-                    Options {
-                        model: s.model,
-                        effort: s.effort,
-                        agent: s.agent,
-                        ..Default::default()
-                    },
-                )
+                session.parent_id = None;
+                session.is_working = false;
+                Ok(Summary::opencode(scope, session))
             }
-            _ => return Err("Fork boundary belongs to a different provider".into()),
-        };
-        Ok(Summary {
-            key: SessionKey {
-                scope: scope.clone(),
-                id,
-            },
-            title,
-            updated_at,
-            options,
-            working: false,
-            parent_id: None,
-        })
+            _ => Err("Fork boundary belongs to a different provider".into()),
+        }
     }
 }
