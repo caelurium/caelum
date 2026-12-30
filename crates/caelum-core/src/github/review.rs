@@ -42,26 +42,12 @@ pub(super) fn files(
             "Invalid pull request files page".into(),
         ));
     }
-    let parsed = pull_request_url(url)?;
-    let segments: Vec<_> = parsed
-        .path_segments()
-        .ok_or(GitHubError::InvalidUrl)?
-        .collect();
+    let target = PullRequestUrl::parse(url)?;
     let project = executable.project(project_path)?;
-    let endpoint = format!(
-        "repos/{}/{}/pulls/{}",
-        segments[0], segments[1], segments[3]
-    );
+    let endpoint = target.endpoint();
     let api = |endpoint: &str| -> Result<Value, GitHubError> {
-        let mut command = github_command(executable, project.path());
-        command.args([
-            "api",
-            "--hostname",
-            parsed.host_str().ok_or(GitHubError::InvalidUrl)?,
-            "--method",
-            "GET",
-            endpoint,
-        ]);
+        let mut command = target.api(executable, project.path());
+        command.args(["--method", "GET", endpoint]);
         let output = executable.output(command, Duration::from_secs(10))?;
         Ok(serde_json::from_slice(&output)?)
     };
@@ -70,7 +56,7 @@ pub(super) fn files(
         "{endpoint}/files?per_page={PAGE_SIZE}&page={page}"
     ))?)?;
     let after = api(&endpoint)?;
-    check_target(executable, project.path(), &after, url, head_oid, true)?;
+    target.check_rest_head(executable, project.path(), &after, head_oid)?;
     check_base(&after["base"]["sha"], base_oid)?;
     Ok(GitHubPullRequestFiles {
         base_oid: base_oid.to_owned(),
@@ -108,24 +94,15 @@ pub(super) fn feedback(
     thread_id: Option<&str>,
 ) -> Result<GitHubPullRequestFeedback, GitHubError> {
     validate_head(head_oid)?;
-    let parsed = pull_request_url(url)?;
-    let segments: Vec<_> = parsed
-        .path_segments()
-        .ok_or(GitHubError::InvalidUrl)?
-        .collect();
+    let target = PullRequestUrl::parse(url)?;
     let project = executable.project(project_path)?;
     let selection = match kind {
         GitHubFeedbackKind::Discussion | GitHubFeedbackKind::Replies => format!("comments(first: {PAGE_SIZE}, after: $cursor) {{ nodes {{ {COMMENT_FIELDS} }} {PAGE_INFO} }}"),
         GitHubFeedbackKind::Reviews => format!("reviews(first: {PAGE_SIZE}, after: $cursor) {{ nodes {{ {COMMENT_FIELDS} state }} {PAGE_INFO} }}"),
         GitHubFeedbackKind::Threads => format!("reviewThreads(first: {PAGE_SIZE}, after: $cursor) {{ nodes {{ id path line startLine originalLine diffSide isResolved isOutdated viewerCanReply viewerCanResolve viewerCanUnresolve context: comments(first: 1) {{ nodes {{ diffHunk }} }} comments(first: {PAGE_SIZE}) {{ nodes {{ {COMMENT_FIELDS} }} {PAGE_INFO} }} }} {PAGE_INFO} }}"),
     };
-    let mut command = github_command(executable, project.path());
-    command.args([
-        "api",
-        "--hostname",
-        parsed.host_str().ok_or(GitHubError::InvalidUrl)?,
-        "graphql",
-    ]);
+    let mut command = target.api(executable, project.path());
+    command.arg("graphql");
     let query = if kind == GitHubFeedbackKind::Replies {
         let id = thread_id
             .filter(|id| !id.is_empty())
@@ -133,14 +110,7 @@ pub(super) fn feedback(
         command.args(["-f", &format!("id={id}")]);
         format!("query($id: ID!, $cursor: String) {{ node(id: $id) {{ ... on PullRequestReviewThread {{ pullRequest {{ url headRefOid }} {selection} }} }} }}")
     } else {
-        command.args([
-            "-f",
-            &format!("owner={}", segments[0]),
-            "-f",
-            &format!("repo={}", segments[1]),
-            "-F",
-            &format!("number={}", segments[3]),
-        ]);
+        target.graphql_args(&mut command);
         format!("query($owner: String!, $repo: String!, $number: Int!, $cursor: String) {{ repository(owner: $owner, name: $repo) {{ pullRequest(number: $number) {{ url headRefOid {selection} }} }} }}")
     };
     command.args(["-f", &format!("query={query}")]);
@@ -166,7 +136,7 @@ pub(super) fn feedback(
             "/data/repository/pullRequest"
         })
         .ok_or_else(|| GitHubError::Command("Pull request feedback is unavailable".into()))?;
-    check_target(
+    target.check_graphql_head(
         executable,
         project.path(),
         if kind == GitHubFeedbackKind::Replies {
@@ -174,9 +144,7 @@ pub(super) fn feedback(
         } else {
             node
         },
-        url,
         head_oid,
-        false,
     )?;
     let connection = &node[match kind {
         GitHubFeedbackKind::Discussion | GitHubFeedbackKind::Replies => "comments",
@@ -229,35 +197,6 @@ fn next_cursor(connection: &Value) -> Result<Option<String>, GitHubError> {
             "Invalid review pagination response".into(),
         )),
     }
-}
-
-fn check_target(
-    executable: &(impl Gh + ?Sized),
-    project: &Path,
-    value: &Value,
-    url: &str,
-    head: &str,
-    rest: bool,
-) -> Result<(), GitHubError> {
-    identity::check(
-        executable,
-        project,
-        url,
-        value
-            .get(if rest { "html_url" } else { "url" })
-            .and_then(Value::as_str),
-        Duration::from_secs(10),
-    )?;
-    if value
-        .pointer(if rest { "/head/sha" } else { "/headRefOid" })
-        .and_then(Value::as_str)
-        != Some(head)
-    {
-        return Err(GitHubError::Command(
-            "The pull request head changed. Refresh the pull request and try again.".into(),
-        ));
-    }
-    Ok(())
 }
 
 fn check_base(value: &Value, base: &str) -> Result<(), GitHubError> {
