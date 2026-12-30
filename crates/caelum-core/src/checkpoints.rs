@@ -4,8 +4,10 @@ use crate::application::presentation::now;
 use serde::{Deserialize, Serialize};
 use std::{
     fs,
+    io::{self, Read},
     path::{Component, Path, PathBuf},
-    process::{Command, Output},
+    process::{Child, Command, Output, Stdio},
+    thread,
 };
 use uuid::Uuid;
 
@@ -171,7 +173,7 @@ fn changes_since(
         });
     }
 
-    let patch = run_git(
+    let patch = run_git_capped(
         &root,
         &[
             "diff",
@@ -182,7 +184,7 @@ fn changes_since(
             tree_oid,
             &current,
         ],
-        None,
+        DIFF_LIMIT + 1,
     )?;
     if !patch.status.success() {
         return Err(stderr_or("read checkpoint diff", &patch));
@@ -414,6 +416,57 @@ fn run_git(dir: &Path, args: &[&str], index: Option<&Path>) -> Result<Output, St
         cmd.env("GIT_INDEX_FILE", index);
     }
     cmd.output().map_err(|e| format!("git {}: {e}", args[0]))
+}
+
+fn run_git_capped(dir: &Path, args: &[&str], max_stdout: usize) -> Result<Output, String> {
+    let err = |e: io::Error| format!("git {}: {e}", args[0]);
+    let reap = |child: &mut Child| {
+        let _ = child.kill();
+        let _ = child.wait();
+    };
+    let mut cmd = Command::new("git");
+    cmd.current_dir(dir)
+        .args(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let mut child = cmd.spawn().map_err(err)?;
+    let (Some(mut stdout), Some(mut stderr)) = (child.stdout.take(), child.stderr.take()) else {
+        reap(&mut child);
+        return Err(err(io::Error::other("git output was not captured")));
+    };
+    let stderr_reader = match thread::Builder::new().spawn(move || {
+        let mut bytes = Vec::new();
+        stderr.read_to_end(&mut bytes).map(|_| bytes)
+    }) {
+        Ok(reader) => reader,
+        Err(e) => {
+            reap(&mut child);
+            return Err(err(e));
+        }
+    };
+    let mut kept = Vec::new();
+    let read = stdout
+        .by_ref()
+        .take(max_stdout as u64)
+        .read_to_end(&mut kept)
+        .and_then(|_| io::copy(&mut stdout, &mut io::sink()).map(|_| ()));
+    drop(stdout);
+    kept.shrink_to_fit();
+    let status = read.and_then(|()| child.wait());
+    if status.is_err() {
+        reap(&mut child);
+    }
+    let stderr = stderr_reader.join();
+    let status = status.map_err(err)?;
+    let stderr = stderr
+        .map_err(|_| err(io::Error::other("git stderr reader failed")))?
+        .map_err(err)?;
+    Ok(Output {
+        status,
+        stdout: kept,
+        stderr,
+    })
 }
 
 fn stdout_trim(output: &Output) -> String {
