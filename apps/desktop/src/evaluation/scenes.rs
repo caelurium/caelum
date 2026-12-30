@@ -38,6 +38,7 @@ pub(crate) const SCENES: &[Scene] = &[
     }),
     ("ssh-machines", |s| remote::scene(s, "ssh-machines")),
     ("ssh-project", |s| remote::scene(s, "ssh-project")),
+    ("ssh-sidebar", |s| remote::scene(s, "ssh-sidebar")),
     ("ssh-worktree", |s| remote::scene(s, "ssh-worktree")),
     ("ssh-branches", |s| remote::scene(s, "ssh-branches")),
     ("ssh-folders", |s| remote::scene(s, "ssh-folders")),

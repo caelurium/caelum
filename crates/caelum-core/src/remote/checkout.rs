@@ -328,6 +328,13 @@ pub struct Saved {
 }
 
 impl Saved {
+    /// A machine ID is a navigation key, never a local path or a provider lane.
+    pub(crate) fn ssh_group(&self, project: &str) -> Option<&str> {
+        let checkout = self.checkouts.get(super::native::checkout_id(project)?)?;
+        let machine = checkout.ssh_machine_id()?;
+        self.ssh_machines.contains_key(machine).then_some(machine)
+    }
+
     pub(crate) fn ssh_checkout_at(&self, machine: &str, root: &str) -> Option<&str> {
         let root = root.trim_end_matches('/');
         self.checkouts.iter().find_map(|(id, checkout)| {

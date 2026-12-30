@@ -234,7 +234,7 @@ fn standalone_ssh_can_move_alongside_a_single_local_project() {
         .register_ssh_checkout(&machine, "/srv/work", Provider::Codex)
         .unwrap();
     let path = caelum_core::remote::native::project_key(&id);
-    let remote = format!("thread-group-project-{path}");
+    let remote = format!("thread-group-project-{machine}");
     rt.update(|s, _| {
         let l = live_mut(s);
         l.app.new_session(Scope {
@@ -250,7 +250,7 @@ fn standalone_ssh_can_move_alongside_a_single_local_project() {
         element(&rt, &remote)
             .help
             .unwrap()
-            .starts_with("/srv/work\n")
+            .starts_with("SSH · dev@build-box\n")
     );
     secondary(&mut rt, &remote);
     assert!(!context_item(&rt, "Move project down").focusable);
@@ -267,6 +267,122 @@ fn standalone_ssh_can_move_alongside_a_single_local_project() {
     assert_eq!(app.selected, Some(0));
     app.forget_ssh_machine(&machine).unwrap();
     assert_eq!(app.preferences.project_order, ["/projects/caelum"]);
+}
+
+#[test]
+fn standalone_ssh_checkouts_fold_together_and_keep_their_session_locations() {
+    let mut rt = design_runtime("empty", (800., 620.));
+    rt.update(|s, _| crate::remote::scene(s, "ssh-sidebar"));
+    advance(&mut rt, 0.3);
+    let l = live(&rt.state);
+    let machine = l
+        .app
+        .remote
+        .saved
+        .ssh_machines
+        .keys()
+        .next()
+        .unwrap()
+        .clone();
+    let heading = format!("thread-group-project-{machine}");
+    assert_eq!(
+        rt.elements()
+            .iter()
+            .filter(|e| !e.exiting && e.label.as_deref() == Some("build-box threads"))
+            .count(),
+        1
+    );
+    assert_eq!(
+        element(&rt, &heading).description.as_deref(),
+        Some("3 threads")
+    );
+    for (index, root) in [
+        (3, "/srv/caelum"),
+        (4, "/work/navigation"),
+        (5, "/work/search"),
+    ] {
+        let session = &l.app.sessions[index];
+        assert_eq!(
+            crate::checkouts::session_location(l, session),
+            format!("build-box · {root}")
+        );
+        assert!(
+            element(&rt, &format!("live-session-{index}"))
+                .description
+                .unwrap()
+                .contains(root)
+        );
+        assert!(!row_text(&rt, index, root.rsplit('/').next().unwrap()).text_cut);
+    }
+    click_row(&mut rt, "live-session-4");
+    advance(&mut rt, 0.3);
+    assert_current_project(&rt, "build-box", &machine);
+    click(&mut rt, &heading);
+    advance(&mut rt, 0.3);
+    for index in 3..=5 {
+        assert!(rt.find(&format!("live-session-{index}")).is_none());
+    }
+    assert!(rt.find("live-session-0").is_some());
+    rt.update(|s, _| {
+        live_mut(s)
+            .app
+            .save_ssh_machine(Some(&machine), "aegis", "dev@aegis", None)
+            .unwrap();
+    });
+    advance(&mut rt, 0.3);
+    assert_eq!(element(&rt, &heading).expanded, Some(false));
+    assert_current_project(&rt, "aegis", &machine);
+    click(&mut rt, &heading);
+    click_row(&mut rt, "live-session-5");
+    let l = live(&rt.state);
+    assert_eq!(l.app.selected, Some(5));
+    assert_eq!(
+        crate::checkouts::session_location(l, &l.app.sessions[5]),
+        "aegis · /work/search"
+    );
+}
+
+#[test]
+fn identically_named_ssh_machines_have_distinct_headings_and_collapse_independently() {
+    use caelum_core::application::{Provider, Scope};
+
+    let mut rt = design_runtime("empty", (800., 620.));
+    rt.update(|s, _| {
+        s.inspector.set_open(false);
+        let l = live_mut(s);
+        for address in ["dev@one", "dev@two"] {
+            let machine = l
+                .app
+                .save_ssh_machine(None, "aegis", address, Some(2222))
+                .unwrap();
+            let id = l
+                .app
+                .register_ssh_checkout(&machine, "/srv/caelum", Provider::Codex)
+                .unwrap();
+            l.app.new_background_session(Scope {
+                project: caelum_core::remote::native::project_key(&id),
+                provider: Provider::Codex,
+            });
+        }
+        l.sync_editors();
+    });
+    advance(&mut rt, 0.3);
+    let heading = |endpoint: &str| {
+        let label = format!("aegis ({endpoint}:2222) threads");
+        rt.elements()
+            .into_iter()
+            .find(|e| e.label.as_ref() == Some(&label))
+            .unwrap()
+            .key
+            .unwrap()
+    };
+    let first = heading("dev@one");
+    let second = heading("dev@two");
+    click(&mut rt, &first);
+    advance(&mut rt, 0.3);
+    assert_eq!(element(&rt, &second).expanded, Some(true));
+    assert!(rt.find("live-session-3").is_none());
+    assert!(rt.find("live-session-4").is_some());
 }
 
 #[test]

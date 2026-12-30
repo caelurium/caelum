@@ -82,6 +82,34 @@ fn pinned_projects_survive_closing_the_last_tab_and_restore_in_order() {
 }
 
 #[test]
+fn pinned_ssh_group_reopens_an_existing_checkout_after_its_last_tab_closes() {
+    let mut rt = design_runtime("empty", (800., 620.));
+    rt.update(|s, _| {
+        crate::remote::scene(s, "ssh-sidebar");
+        let l = live_mut(s);
+        l.app.sessions[4].last_activity = Some(l.feed.displayed_at());
+        crate::live::select_session(s, 4);
+    });
+    advance(&mut rt, 0.3);
+    secondary(&mut rt, "t-local-4");
+    choose_context(&mut rt, "Pin project");
+    let app = &live(&rt.state).app;
+    let pin = format!("t-project-{}", app.preferences.pinned_projects[0]);
+    let scope = app.sessions[4].scope.clone();
+    let count = app.sessions.len();
+    assert_eq!(
+        element(&rt, &pin).help.as_deref(),
+        Some("build-box\nSSH · dev@build-box.local")
+    );
+    close_tab(&mut rt, 4);
+    assert!(tab(&rt, 4).is_none());
+    click(&mut rt, &pin);
+    let app = &live(&rt.state).app;
+    assert_eq!(app.sessions.len(), count);
+    assert_eq!(app.sessions[app.selected.unwrap()].scope, scope);
+}
+
+#[test]
 fn closing_the_only_conversation_keeps_the_pin_available_on_project_home() {
     let mut rt = live_runtime_size((800., 620.));
     rt.update(|s, _| live_mut(s).app.home_select_project("/project".into()));

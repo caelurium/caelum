@@ -1,4 +1,5 @@
 use super::*;
+use std::borrow::Cow;
 
 pub fn name(tree: &GitWorktree) -> &str {
     if let Some(label) = tree.label.as_deref() {
@@ -54,19 +55,32 @@ pub(crate) fn checkout_query(query: &str, project: &caelum_protocol::ProjectInfo
 }
 
 pub fn project_name<'a>(app: &'a Application, project: &'a str) -> &'a str {
-    if let Some(name) = app
+    if let Some(machine) = app.remote.saved.ssh_machines.get(project) {
+        return &machine.name;
+    }
+    if let Some(checkout) = app
         .native_checkout(project)
         .filter(|checkout| checkout.ssh_machine_id().is_some())
-        .and_then(|checkout| checkout.machine())
-        .map(|machine| machine.name.as_str())
     {
-        return name;
+        return checkout.title();
     }
     app.projects
         .iter()
         .find(|p| p.path == project)
         .map(|p| p.name.as_str())
         .unwrap_or_else(|| project.rsplit('/').next().unwrap_or(project))
+}
+
+pub(crate) fn project_heading<'a>(l: &'a Live, group: &'a str) -> Cow<'a, str> {
+    ssh_label(l, group, project_name(&l.app, group))
+}
+
+/// A machine heading can cover many directories. Each row owns its exact path.
+pub(crate) fn project_location(app: &Application, group: &str) -> String {
+    if let Some(machine) = app.remote.saved.ssh_machines.get(group) {
+        return format!("SSH · {}", machine.display_address());
+    }
+    app.checkout_directory(group).into_owned()
 }
 
 /// The affected session can belong to a different machine than the focused pane.
@@ -76,13 +90,19 @@ pub(crate) fn session_machine(l: &Live, project: &str) -> Option<String> {
 
 fn machine_label(l: &Live, checkout: &caelum_core::remote::Checkout) -> Option<String> {
     let name = &checkout.machine()?.name;
-    if let Some(id) = checkout.ssh_machine_id()
-        && let Some(host) = l.app.remote.saved.ssh_machines.get(id)
+    Some(match checkout.ssh_machine_id() {
+        Some(id) => ssh_label(l, id, name).into_owned(),
+        None => name.clone(),
+    })
+}
+
+fn ssh_label<'a>(l: &Live, id: &str, name: &'a str) -> Cow<'a, str> {
+    if let Some(host) = l.app.remote.saved.ssh_machines.get(id)
         && crate::remote::shared_ssh_name(l, id, name)
     {
-        return Some(format!("{name} ({})", host.display_address()));
+        return Cow::Owned(format!("{name} ({})", host.display_address()));
     }
-    Some(name.clone())
+    Cow::Borrowed(name)
 }
 
 /// Switchers lack the sidebar's project headings. Include the actual SSH path

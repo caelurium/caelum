@@ -120,6 +120,18 @@ impl Workspace {
             })
             .flatten();
         self.forget_native_sessions(id);
+        if let Some(machine) = checkout.ssh_machine_id() {
+            if !self
+                .remote
+                .saved
+                .checkouts
+                .values()
+                .any(|c| c.ssh_machine_id() == Some(machine))
+            {
+                self.preferences.project_order.retain(|p| p != machine);
+                self.preferences.pinned_projects.retain(|p| p != machine);
+            }
+        }
         self.remote.saved.imported_profiles.remove(id);
         let group = self.group_path(&checkout.source.project).to_owned();
         if !self

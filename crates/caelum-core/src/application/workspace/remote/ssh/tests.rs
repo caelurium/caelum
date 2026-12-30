@@ -266,14 +266,16 @@ fn a_saved_parent_and_child_share_the_existing_checkout_after_restore() {
     let scope = Workspace::personal_scope(&old, Provider::OpenCode);
     let second = app.new_session(scope.clone());
     app.sessions[second].draft = "draft from the picker".into();
+    app.preferences.pinned_projects.push(scope.project.clone());
     app.home_select_project(scope.project);
     let mut snapshot = app.snapshot();
     let invalid = snapshot.remote.checkouts.get_mut(&old).unwrap();
     invalid.root = None;
     invalid.source.repository = parent.into();
-    snapshot.repair_ssh_checkout_parents();
+    snapshot.repair_ssh_checkouts();
 
     let target = Workspace::personal_scope(&child, Provider::OpenCode);
+    assert_eq!(snapshot.preferences.pinned_projects, [machine.as_str()]);
     assert_eq!(snapshot.remote.checkouts.len(), 1);
     assert!(snapshot.remote.checkouts[&child].opencode_runner);
     assert_eq!(snapshot.remote.ssh_sources[&child].project, project);

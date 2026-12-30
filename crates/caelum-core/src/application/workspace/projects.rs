@@ -190,6 +190,7 @@ impl Workspace {
     /// Most relevant existing conversation for a project, including linked worktrees.
     pub fn best_project_session(&self, path: &str) -> Option<usize> {
         let remembered = self.remembered.get(path).copied();
+        let machine = self.remote.saved.ssh_machines.contains_key(path);
         self.sessions
             .iter()
             .enumerate()
@@ -197,6 +198,7 @@ impl Workspace {
                 session.can_open_tab()
                     && !session.archiving()
                     && (session.scope.project == path
+                        || (machine && self.session_group(&session.scope.project) == path)
                         || (crate::remote::native::checkout_id(&session.scope.project).is_none()
                             && self.group_path(&session.scope.project) == path))
             })
@@ -223,6 +225,11 @@ impl Workspace {
 
     /// Resolve a project destination without changing the selected pane.
     pub fn project_session(&mut self, path: &str) -> Option<usize> {
+        // A pinned machine can reopen a conversation, but only an exact
+        // checkout can own a new draft.
+        if self.remote.saved.ssh_machines.contains_key(path) {
+            return self.best_project_session(path);
+        }
         if !self.projects.iter().any(|project| project.path == path) {
             return None;
         }

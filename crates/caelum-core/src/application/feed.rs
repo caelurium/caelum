@@ -61,13 +61,19 @@ impl Workspace {
         self.discover_session_lists(scopes);
     }
 
-    /// Show paired SSH sessions with their project while it is open. Files,
-    /// Git and providers still use the separate SSH checkout, even in Home.
+    /// Open local pairings take precedence. Standalone SSH sessions share a
+    /// machine heading, while Git and providers keep their exact checkout keys.
     pub fn session_group<'a>(&'a self, path: &'a str) -> &'a str {
-        let source = self
+        if let Some(source) = self
             .ssh_source(path)
-            .filter(|source| self.projects.iter().any(|p| p.path == *source));
-        self.group_path(source.unwrap_or(path))
+            .filter(|source| self.projects.iter().any(|p| p.path == *source))
+        {
+            return self.group_path(source);
+        }
+        self.remote
+            .saved
+            .ssh_group(path)
+            .unwrap_or_else(|| self.group_path(path))
     }
 
     /// History belongs to the same project group as the sidebar. Include

@@ -6,7 +6,7 @@ use caelum_core::application::{
 use chrono::{DateTime, Local, TimeZone};
 use rune::{El, Key, KeyEvent, Tx, el, icon, row, text};
 use rune_kit::Kit;
-use std::collections::HashMap;
+use std::{borrow::Cow, collections::HashMap};
 
 pub(super) const PROJECT_HEIGHT: f32 = 32.;
 /// Sessions active within the last hour stay in Recent; older activity falls to
@@ -432,7 +432,7 @@ pub(super) fn header(
     let title = row().w_full().center_y().radius(6.);
     let (name, title) = match group {
         Group::Time(time) => (
-            time.title(),
+            Cow::Borrowed(time.title()),
             title
                 .h(28.)
                 .px(9.)
@@ -454,14 +454,16 @@ pub(super) fn header(
         ),
         Group::Project(path) => {
             let project = (!path.is_empty()).then_some(path.as_str());
-            let name = project.map_or("General", |p| crate::checkouts::project_name(&l.app, p));
+            let name = project.map_or(Cow::Borrowed("General"), |p| {
+                crate::checkouts::project_heading(l, p)
+            });
             let title = title
                 .h(PROJECT_HEIGHT)
                 .px(8.)
                 .gap(7.)
-                .child(l.feed.badges.sidebar_marker(&l.app, project, name, k))
+                .child(l.feed.badges.sidebar_marker(&l.app, project, &name, k))
                 .child(
-                    text(name)
+                    text(name.as_ref())
                         .font(k.ty.ui_medium)
                         .color(k.c.text_base)
                         .truncate_middle()
@@ -493,14 +495,11 @@ pub(super) fn header(
     );
     let mut help = match group {
         Group::Project(path) if !path.is_empty() => {
-            l.app.native_checkout(path).map_or(path.as_str(), |c| {
-                c.root.as_deref().unwrap_or(&c.source.repository)
-            })
+            crate::checkouts::project_location(&l.app, path)
         }
-        _ if collapsed => "Expand group · →",
-        _ => "Collapse group · ←",
-    }
-    .to_owned();
+        _ if collapsed => "Expand group · →".into(),
+        _ => "Collapse group · ←".into(),
+    };
     if let Some(summary) = folded.map(Folded::summary).filter(|s| !s.is_empty()) {
         description.push_str(", ");
         description.push_str(&summary);
@@ -603,6 +602,43 @@ mod tests {
         assert_eq!(temporal(Some(now - 2 * DAY_MS), now), Temporal::Earlier);
         assert_eq!(temporal(None, now), Temporal::Earlier);
         assert_eq!(temporal(Some(now + 60_000), now), Temporal::Recent);
+    }
+
+    #[test]
+    fn standalone_ssh_worktrees_count_as_one_project_across_provider_lanes() {
+        let mut app = Application::default();
+        let machine = app
+            .save_ssh_machine(None, "aegis", "dev@aegis", None)
+            .unwrap();
+        for n in 1..=5 {
+            let id = app
+                .register_ssh_checkout(&machine, &format!("/work/caelum-{n}"), Provider::OpenCode)
+                .unwrap();
+            let project = caelum_core::remote::native::project_key(&id);
+            for (provider, suffix) in [(Provider::Codex, ""), (Provider::OpenCode, "/opencode")] {
+                app.new_session(Scope {
+                    project: format!("{project}{suffix}"),
+                    provider,
+                });
+            }
+        }
+        let feed = Feed::for_screen(&app, crate::panels::Screen::Conversation, app.selected);
+        assert!(
+            !feed.by_project(&app, false),
+            "one machine uses the single-project layout"
+        );
+        app.projects.push(caelum_protocol::ProjectInfo {
+            path: "/local".into(),
+            name: "local".into(),
+        });
+        assert!(feed.by_project(&app, false));
+        let rows = feed.rows(&app, "", false);
+        let items = build(&app, rows.clone(), false, Some(&[]), &Default::default());
+        assert!(
+            matches!(&items[0], Item::Header { group: Group::Project(key), count: 10, .. } if key == &machine)
+        );
+        assert_eq!(items.len(), 11);
+        assert!(items.iter().filter_map(Item::thread).eq(&rows));
     }
 
     #[test]

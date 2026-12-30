@@ -4,8 +4,8 @@ pub(crate) mod lifecycle;
 mod selection;
 
 pub(crate) use labels::{
-    checkout_label, checkout_query, session_context, session_location, session_machine, vm_context,
-    vm_location,
+    checkout_label, checkout_query, project_heading, project_location, session_context,
+    session_location, session_machine, vm_context, vm_location,
 };
 pub use labels::{display_name, name, project_name};
 pub(crate) use lifecycle::poll as poll_cleanup;
