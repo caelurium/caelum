@@ -265,7 +265,7 @@ fn recovery_disarms_due_timers_and_preserves_unconfirmed_work_across_restart() {
         let commands = app.commands();
         assert!(commands
             .iter()
-            .all(|(_, c)| matches!(c, Command::Save(..) | Command::Details(..))));
+            .all(|(_, c)| matches!(c, Command::Save(..) | Command::BranchDetails(..))));
         app.flush().unwrap();
     }
 }

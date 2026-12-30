@@ -45,6 +45,29 @@ impl Service {
     fn path(&self) -> &Path {
         &self.directory.0
     }
+
+    fn runtime(&self) -> impl FnMut(AppCommand) -> Result<Reply, String> {
+        let mut providers = ProviderRuntime::default();
+        providers.opencode = self.provider.clone();
+        let (wake, wakes) = mpsc::channel();
+        let mut runtime = Runtime::with_providers(providers, move || {
+            let _ = wake.send(());
+        });
+        move |command| {
+            runtime.submit(1, command).unwrap();
+            let deadline = Instant::now() + Duration::from_secs(5);
+            loop {
+                for event in runtime.drain() {
+                    if let Event::Completed(1, reply) = event {
+                        return reply;
+                    }
+                }
+                wakes
+                    .recv_timeout(deadline.saturating_duration_since(Instant::now()))
+                    .unwrap();
+            }
+        }
+    }
 }
 
 impl Drop for Service {
@@ -250,12 +273,7 @@ fn conversation_controls_reject_other_checkouts_stale_tips_and_existing_reverts(
 fn runtime_resume_returns_metadata_and_history_with_three_reads() {
     let service = Service::new();
     service.configure(json!({"active": true}));
-    let mut providers = ProviderRuntime::default();
-    providers.opencode = service.provider.clone();
-    let (wake, wakes) = mpsc::channel();
-    let mut runtime = Runtime::with_providers(providers, move || {
-        let _ = wake.send(());
-    });
+    let mut run = service.runtime();
     let key = SessionKey {
         scope: Scope {
             provider: Provider::OpenCode,
@@ -263,22 +281,8 @@ fn runtime_resume_returns_metadata_and_history_with_three_reads() {
         },
         id: "ses_read".into(),
     };
-    runtime.submit(1, AppCommand::Resume(key.clone())).unwrap();
-    let deadline = Instant::now() + Duration::from_secs(5);
-    let (summary, page) = loop {
-        let reply = runtime.drain().into_iter().find_map(|event| match event {
-            Event::Completed(1, reply) => Some(reply.unwrap()),
-            _ => None,
-        });
-        if let Some(reply) = reply {
-            let Reply::Resumed(summary, page) = reply else {
-                panic!("resume must include history")
-            };
-            break (summary, page);
-        }
-        wakes
-            .recv_timeout(deadline.saturating_duration_since(Instant::now()))
-            .unwrap();
+    let Reply::Resumed(summary, page) = run(AppCommand::Resume(key.clone())).unwrap() else {
+        panic!("resume must include history")
     };
     assert_eq!(summary.key, key);
     assert!(summary.working);
@@ -329,6 +333,54 @@ fn resume_failure_and_older_pages_read_fresh_metadata_and_activity() {
         ]
         .repeat(3)
     );
+}
+
+#[test]
+fn branch_details_skip_diff_but_public_details_keep_changes() {
+    let service = Service::new();
+    let mut run = service.runtime();
+    let key = SessionKey {
+        scope: Scope {
+            provider: Provider::OpenCode,
+            project: service.path().to_string_lossy().into_owned(),
+        },
+        id: "ses_read".into(),
+    };
+    service.configure(json!({"diff": [{"additions": 5, "deletions": 2}]}));
+    let Reply::Details(details) = run(AppCommand::BranchDetails(key.clone())).unwrap() else {
+        panic!("expected branch details");
+    };
+    assert_eq!((details.branch, details.changes), (None, None));
+    assert_eq!(service.requests(), ["GET /api/session/ses_read"]);
+    let Reply::Details(full) = run(AppCommand::Details(key)).unwrap() else {
+        panic!("expected full details");
+    };
+    assert_eq!(
+        full.changes,
+        Some(LineChanges {
+            additions: 5,
+            deletions: 2
+        })
+    );
+    let full_reads = [
+        "GET /api/session/ses_read",
+        "GET /api/session/ses_read/diff",
+    ];
+    assert_eq!(service.requests(), full_reads);
+    let public = service
+        .provider
+        .session_details(service.path(), "ses_read")
+        .unwrap();
+    assert_eq!(public.changes, full.changes);
+    assert_eq!(service.requests(), full_reads);
+    service.configure(json!({"directory": "/another-checkout"}));
+    assert!(matches!(
+        service
+            .provider
+            .session_details_without_changes(service.path(), "ses_read"),
+        Err(OpenCodeError::SessionNotInProject)
+    ));
+    assert_eq!(service.requests(), ["GET /api/session/ses_read"]);
 }
 
 #[test]
@@ -516,32 +568,16 @@ fn resume_reply(service: &Service, path: &Path) -> Result<Reply, String> {
 }
 
 fn relocation_reply(service: &Service, command: AppCommand) -> Result<Reply, String> {
-    let mut providers = ProviderRuntime::default();
-    providers.opencode = service.provider.clone();
-    let (wake, wakes) = mpsc::channel();
-    let mut runtime = Runtime::with_providers(providers, move || {
-        let _ = wake.send(());
-    });
+    let mut run = service.runtime();
     let verify = matches!(command, AppCommand::VerifyOpenCodeMove { .. });
-    runtime.submit(1, command).unwrap();
-    let deadline = Instant::now() + Duration::from_secs(5);
-    loop {
-        if let Some(reply) = runtime.drain().into_iter().find_map(|event| match event {
-            Event::Completed(1, reply) => Some(reply),
-            _ => None,
-        }) {
-            let requests = service.requests();
-            if verify {
-                assert_eq!(requests, ["GET /api/session/ses_read"]);
-            }
-            assert!(requests.iter().all(|request| request.starts_with("GET ")));
-            assert!(!requests.iter().any(|request| request.ends_with("/message")));
-            return reply;
-        }
-        wakes
-            .recv_timeout(deadline.saturating_duration_since(Instant::now()))
-            .unwrap();
+    let reply = run(command);
+    let requests = service.requests();
+    if verify {
+        assert_eq!(requests, ["GET /api/session/ses_read"]);
     }
+    assert!(requests.iter().all(|request| request.starts_with("GET ")));
+    assert!(!requests.iter().any(|request| request.ends_with("/message")));
+    reply
 }
 
 #[test]

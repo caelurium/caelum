@@ -71,6 +71,27 @@ impl Fixture {
 }
 
 #[test]
+fn runtime_details_keep_line_counts_after_branch_discovery() {
+    let mut f = Fixture::new();
+    let Reply::Details(branch) = f.run(Command::BranchDetails(f.key())) else {
+        panic!("expected branch details");
+    };
+    assert_eq!(branch.branch.as_deref(), Some("feature/sidebar"));
+    assert_eq!(branch.changes, None);
+    let Reply::Details(full) = f.run(Command::Details(f.key())) else {
+        panic!("expected full details");
+    };
+    assert_eq!(full.branch, branch.branch);
+    assert_eq!(
+        full.changes,
+        Some(LineChanges {
+            additions: 4,
+            deletions: 1,
+        })
+    );
+}
+
+#[test]
 fn models_keep_their_own_tiers_and_resolve_the_configured_fast_alias() {
     let mut f = Fixture::new();
     let Reply::Choices(choices) = f.run(Command::Choices(f.scope.clone())) else {

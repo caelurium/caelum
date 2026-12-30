@@ -274,9 +274,8 @@ impl Client {
             Command::Shells(_) => Reply::Shells(vec![]),
             Command::Inbox(_) => Reply::Inbox(vec![]),
             // Desktop also refreshes the file browser and session metadata.
-            Command::Details(_) | Command::Task(Task::Directory { .. } | Task::Discover { .. }) => {
-                return
-            }
+            Command::BranchDetails(_)
+            | Command::Task(Task::Directory { .. } | Task::Discover { .. }) => return,
             other => panic!("Unexpected command: {other:?}"),
         };
         self.app

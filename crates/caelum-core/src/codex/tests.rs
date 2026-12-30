@@ -1,4 +1,3 @@
-use super::sessions::file_change_lines;
 use super::*;
 use caelum_protocol::{ApprovalDecision, LineChanges};
 use std::fs;
@@ -7,6 +6,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 #[path = "tests/local.rs"]
 mod local_tests;
 mod parity;
+mod sessions;
 #[path = "tests/websocket.rs"]
 mod websocket_tests;
 
@@ -431,19 +431,6 @@ fn checkout_cleanup_rejects_active_turns_and_releases_only_its_connections() {
     }
     provider.list_sessions(&other).unwrap();
     provider.shutdown();
-}
-
-#[test]
-fn line_counts_handle_patch_headers_context_and_full_file_contents() {
-    for (kind, diff, additions, deletions) in [
-            ("update", "--- a/file\n+++ b/file\n@@ -1,2 +1,3 @@\n context\n-old\n+++literal\n+\n\\ No newline at end of file\n@@ -9 +10 @@\n-old2\n+new2\n", 3, 2),
-            ("add", "first\n\nlast", 3, 0),
-            ("delete", "first\nlast\n", 0, 2),
-            ("add", "", 0, 0),
-            ("update", "Binary files a/file and b/file differ", 0, 0),
-        ] {
-            assert_eq!(file_change_lines(&json!({ "kind": { "type": kind }, "diff": diff })), LineChanges { additions, deletions });
-        }
 }
 
 #[test]

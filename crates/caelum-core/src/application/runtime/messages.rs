@@ -81,6 +81,7 @@ pub enum Command {
     BackgroundTasks(SessionKey),
     Archive(SessionKey, bool),
     DeleteSession(SessionKey),
+    /// Full provider details, including line changes when available.
     Details(SessionKey),
     Open(String),
     List(Scope),
@@ -133,6 +134,8 @@ pub enum Command {
     Cancel(SessionKey),
     Approve(ApprovalPrompt, ApprovalDecision),
     Answer(QuestionPrompt, Option<crate::questions::Answer>),
+    /// Sidebar and PR discovery. Returns `Reply::Details` without fetching diffs.
+    BranchDetails(SessionKey),
 }
 
 #[derive(Debug, serde::Serialize, serde::Deserialize)]

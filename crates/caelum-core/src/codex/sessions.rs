@@ -9,7 +9,7 @@ use caelum_protocol::{
     ProviderChoices, ProviderModelChoice, SessionDetails, SessionHistoryPage,
 };
 use serde_json::{json, Value};
-use std::{collections::HashSet, path::Path};
+use std::{collections::HashSet, path::Path, sync::Arc};
 
 fn session_info(project: &Project, thread: CodexThreadInfo, response: &Value) -> CodexSessionInfo {
     CodexSessionInfo {
@@ -543,11 +543,11 @@ impl CodexProvider {
         Ok(())
     }
 
-    pub fn session_details(
+    fn session_details_base(
         &self,
         project_path: impl AsRef<Path>,
         thread_id: &str,
-    ) -> Result<SessionDetails, CodexError> {
+    ) -> Result<(Arc<CodexConnection>, SessionDetails), CodexError> {
         let project = self.project(project_path)?;
         let connection = self.connection_for_thread(&project, thread_id)?;
         let response = connection.request("thread/read", json!({ "threadId": thread_id }))?;
@@ -555,9 +555,35 @@ impl CodexProvider {
             .pointer("/thread/gitInfo/branch")
             .and_then(Value::as_str)
             .map(str::to_owned);
+        Ok((
+            connection,
+            SessionDetails {
+                branch,
+                branches: Vec::new(),
+                branch_is_current: false,
+                changes: None,
+            },
+        ))
+    }
 
+    /// Branch and ownership metadata for runtime discovery without reading turns.
+    pub(crate) fn session_details_without_changes(
+        &self,
+        project_path: impl AsRef<Path>,
+        thread_id: &str,
+    ) -> Result<SessionDetails, CodexError> {
+        self.session_details_base(project_path, thread_id)
+            .map(|(_, details)| details)
+    }
+
+    pub fn session_details(
+        &self,
+        project_path: impl AsRef<Path>,
+        thread_id: &str,
+    ) -> Result<SessionDetails, CodexError> {
+        let (connection, mut details) = self.session_details_base(project_path, thread_id)?;
         let response = connection.request("thread/turns/list", json!({ "threadId": thread_id, "limit": 1, "sortDirection": "desc", "itemsView": "full" })).ok();
-        let changes = response
+        details.changes = response
             .as_ref()
             .and_then(|response| response.pointer("/data/0/items"))
             .and_then(Value::as_array)
@@ -580,12 +606,7 @@ impl CodexProvider {
                 }
                 total
             });
-        Ok(SessionDetails {
-            branch,
-            branches: Vec::new(),
-            branch_is_current: false,
-            changes,
-        })
+        Ok(details)
     }
 
     pub fn set_session_archived(
