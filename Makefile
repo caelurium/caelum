@@ -16,6 +16,7 @@ help:
 	  '  make cli               Build the standalone CLI' \
 	  '  make cli-run PROJECT=. Open a project in the installed app' \
 	  '  make previews          Capture native reference screens' \
+	  '  make check-preview     Run checks and build the preview executable' \
 	  '  make specs             Run Spock formal specs' \
 	  '  make check             Structure, format, lint and test'
 ifeq ($(HOST),Darwin)
@@ -58,3 +59,9 @@ specs:
 check: structure format lint test
 previews:
 	python3 apps/desktop/preview/capture.py $(PREVIEW_ARGS)
+
+.PHONY: check-preview
+check-preview: export CARGO_TARGET_DIR := target
+check-preview: check
+	# Match cargo test's feature resolution, including workspace dev-dependencies.
+	cargo build --locked --workspace --bins --tests --profile test
