@@ -227,11 +227,9 @@ mod tests {
             .collect();
         assert!(listing.page(page(files), "/home"));
         assert_eq!(listing.entries, MAX_ENTRIES);
-        let entries = listing.entries;
         let (folders, truncated) = listing.finish();
         assert!(folders.is_empty());
         assert!(truncated);
-        assert_eq!(entries, MAX_ENTRIES);
     }
 
     #[test]

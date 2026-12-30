@@ -44,17 +44,7 @@ pub(super) fn checkout(destination: &str, project: Option<&Path>) -> Result<Stri
 }
 
 fn git(path: &Path, args: &[&str]) -> String {
-    let output = Command::new("git")
-        .arg("-C")
-        .arg(path)
-        .args(args)
-        .output()
-        .unwrap();
-    assert!(
-        output.status.success(),
-        "git {args:?}: {}",
-        String::from_utf8_lossy(&output.stderr)
-    );
+    let output = crate::test_support::git(path, args);
     String::from_utf8(output.stdout).unwrap().trim_end().into()
 }
 
@@ -423,15 +413,18 @@ fn native_ssh_creates_one_checkout_for_the_selected_local_head() {
 fn native_ssh_seeds_a_detached_sha256_checkout() {
     let local = tempfile::tempdir().unwrap();
     let path = local.path();
-    if !Command::new("git")
+    let init = Command::new("git")
         .current_dir(path)
+        .env("LC_ALL", "C")
         .args(["init", "-q", "--object-format=sha256"])
         .output()
-        .unwrap()
-        .status
-        .success()
-    {
-        return; // Older Git installations only support SHA-1.
+        .unwrap();
+    if !init.status.success() {
+        let stderr = String::from_utf8_lossy(&init.stderr);
+        if unsupported_sha256(&stderr) {
+            return;
+        }
+        panic!("git init --object-format=sha256 failed: {stderr}");
     }
     commit(path);
     git(path, &["checkout", "--detach", "-q"]);
@@ -441,4 +434,38 @@ fn native_ssh_seeds_a_detached_sha256_checkout() {
         git(path, &["rev-parse", "HEAD"])
     );
     assert!(git(Path::new(&root), &["branch", "--show-current"]).is_empty());
+}
+
+fn unsupported_sha256(stderr: &str) -> bool {
+    matches!(
+        stderr.lines().next(),
+        Some(
+            "error: unknown option `object-format=sha256'"
+                | "error: unknown option 'object-format=sha256'"
+                | "fatal: unknown hash algorithm 'sha256'"
+                | "fatal: The hash algorithm sha256 is not supported in this build."
+        )
+    )
+}
+
+#[test]
+fn sha256_smoke_skips_only_unsupported_formats() {
+    assert!(unsupported_sha256(
+        "error: unknown option `object-format=sha256'\nusage: git init"
+    ));
+    assert!(unsupported_sha256(
+        "fatal: unknown hash algorithm 'sha256'\n"
+    ));
+    assert!(unsupported_sha256(
+        "fatal: The hash algorithm sha256 is not supported in this build.\n"
+    ));
+    assert!(!unsupported_sha256(
+        "fatal: unknown hash algorithm 'sha256' in .git/config\n"
+    ));
+    assert!(!unsupported_sha256(
+        "fatal: could not write new configuration file .git/config\n"
+    ));
+    assert!(!unsupported_sha256(
+        "fatal: bad config line 1 in file /tmp/sha256/.gitconfig\n"
+    ));
 }

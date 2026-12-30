@@ -39,7 +39,7 @@ impl Boat {
         let output = self
             .worktree(target, None)
             .await?
-            .command(crate::templates::REMOTE_READ)
+            .command(&crate::templates::remote_read())
             .await?;
         crate::templates::from_remote(output.as_bytes())
     }

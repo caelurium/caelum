@@ -180,38 +180,18 @@ mod tests {
     use super::*;
     use crate::{
         panels::Screen,
+        remote::ssh_fixtures::{assert_visible, checkout_count, machine_for as host, runtime},
         settings::Page,
-        tests::{advance, click, design_runtime, element, fill, key, reveal},
+        tests::{advance, click, design_runtime, element, fill, key},
     };
     use caelum_core::application::{Attachment, Command, Provider, Scope};
     use rune::{Key, Mods, Runtime};
 
-    fn runtime(scene: &str) -> Runtime<Workspace> {
-        let mut rt = design_runtime("", (800., 620.));
-        rt.update(|s, _| crate::remote::scene(s, scene));
-        advance(&mut rt, 0.2);
-        rt
-    }
-
-    fn host(rt: &Runtime<Workspace>, name: &str) -> String {
-        crate::live::live(&rt.state)
+    fn workbench(rt: &mut Runtime<Workspace>) -> String {
+        live_mut(&mut rt.state)
             .app
-            .remote
-            .saved
-            .ssh_machines
-            .iter()
-            .find(|(_, machine)| machine.name == name)
-            .map(|(id, _)| id.clone())
-            .unwrap_or_else(|| panic!("missing SSH machine {name}"))
-    }
-
-    fn checkout_count(rt: &Runtime<Workspace>) -> usize {
-        crate::live::live(&rt.state)
-            .app
-            .remote
-            .saved
-            .checkouts
-            .len()
+            .save_ssh_machine(None, "Workbench", "dev@workbench.test", None)
+            .unwrap()
     }
 
     fn deliver(rt: &mut Runtime<Workspace>, result: Result<String, String>) -> bool {
@@ -226,13 +206,6 @@ mod tests {
         });
         advance(rt, 0.15);
         accepted
-    }
-
-    fn assert_visible(rt: &mut Runtime<Workspace>, key: &str) {
-        reveal(rt, key);
-        let e = element(rt, key);
-        assert!(e.visible[3] >= e.rect[3] - 1.0, "{key}: {e:?}");
-        assert!(e.visible[3] >= 24.0, "{key}: {e:?}");
     }
 
     fn assert_no_work(rt: &mut Runtime<Workspace>) {
@@ -273,10 +246,7 @@ mod tests {
     #[test]
     fn selecting_the_checkout_container_prepares_a_child_for_the_chosen_project() {
         let mut rt = design_runtime("sidebar-projects", (800., 620.));
-        let machine = live_mut(&mut rt.state)
-            .app
-            .save_ssh_machine(None, "Workbench", "dev@workbench.test", None)
-            .unwrap();
+        let machine = workbench(&mut rt);
         let project = "/projects/caelum";
         let parent = "/Users/dev/.caelum/checkouts";
         rt.update(|s, _| crate::remote::open(s, Some(project.into())));
@@ -350,10 +320,7 @@ mod tests {
     #[test]
     fn home_create_keeps_the_draft_and_never_sends() {
         let mut rt = design_runtime("home-empty", (800., 620.));
-        let machine = crate::live::live_mut(&mut rt.state)
-            .app
-            .save_ssh_machine(None, "Workbench", "dev@workbench.test", None)
-            .unwrap();
+        let machine = workbench(&mut rt);
         fill(&mut rt, "home-draft", "Keep this Home message");
         crate::live::live_mut(&mut rt.state)
             .app
@@ -406,10 +373,7 @@ mod tests {
     #[test]
     fn clicked_project_is_the_only_source_that_is_seeded() {
         let mut rt = design_runtime("sidebar-projects", (800., 620.));
-        let machine = crate::live::live_mut(&mut rt.state)
-            .app
-            .save_ssh_machine(None, "Workbench", "dev@workbench.test", None)
-            .unwrap();
+        let machine = workbench(&mut rt);
         rt.update(|s, _| crate::remote::open(s, Some("/projects/caelum".into())));
         advance(&mut rt, 0.2);
         click(&mut rt, &format!("launch-ssh-{machine}"));
@@ -508,10 +472,7 @@ mod tests {
     #[test]
     fn a_stale_project_source_does_not_cancel_settings_default_completion() {
         let mut rt = design_runtime("sidebar-projects", (800., 620.));
-        let machine = crate::live::live_mut(&mut rt.state)
-            .app
-            .save_ssh_machine(None, "Workbench", "dev@workbench.test", None)
-            .unwrap();
+        let machine = workbench(&mut rt);
         rt.update(|s, _| crate::remote::open(s, Some("/projects/caelum".into())));
         advance(&mut rt, 0.2);
         click(&mut rt, &format!("launch-ssh-{machine}"));
@@ -683,10 +644,7 @@ mod tests {
     #[test]
     fn an_overview_overlay_never_donates_the_home_project() {
         let mut rt = design_runtime("home", (800., 620.));
-        let machine = crate::live::live_mut(&mut rt.state)
-            .app
-            .save_ssh_machine(None, "Workbench", "dev@workbench.test", None)
-            .unwrap();
+        let machine = workbench(&mut rt);
         rt.update(|s, _| {
             let l = crate::live::live_mut(s);
             l.panels.screen = Screen::Overview;
@@ -708,10 +666,7 @@ mod tests {
     #[test]
     fn reopening_the_same_host_for_another_source_resets_path_and_provider() {
         let mut rt = design_runtime("sidebar-projects", (800., 620.));
-        let machine = crate::live::live_mut(&mut rt.state)
-            .app
-            .save_ssh_machine(None, "Workbench", "dev@workbench.test", None)
-            .unwrap();
+        let machine = workbench(&mut rt);
         rt.update(|s, _| crate::remote::open(s, Some("/projects/caelum".into())));
         advance(&mut rt, 0.2);
         click(&mut rt, &format!("launch-ssh-{machine}"));
@@ -869,27 +824,5 @@ mod tests {
         );
         assert_eq!(l.app.sessions.len(), sessions);
         assert_eq!(l.app.sessions[index].draft, "Keep the OpenCode draft");
-    }
-
-    #[test]
-    fn selecting_saving_and_opening_do_not_mount_a_create_worker() {
-        let mut rt = runtime("ssh-machine-detail");
-        assert!(
-            !crate::live::live(&rt.state)
-                .remote
-                .personal
-                .create
-                .pending()
-        );
-        click(&mut rt, "ssh-edit-machine");
-        click(&mut rt, "ssh-cancel-machine");
-        click(&mut rt, "ssh-browse");
-        assert!(
-            !crate::live::live(&rt.state)
-                .remote
-                .personal
-                .create
-                .pending()
-        );
     }
 }

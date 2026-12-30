@@ -182,18 +182,7 @@ fn key_and_paste_from_a_hidden_tab_or_hidden_pane_are_ignored() {
             .notice
             .is_none()
     );
-    assert_eq!(
-        state
-            .live
-            .as_ref()
-            .unwrap()
-            .panels
-            .terminals
-            .get(second)
-            .unwrap()
-            .id,
-        second
-    );
+    assert!(live(&state).panels.terminals.get(second).is_some());
 }
 
 #[test]

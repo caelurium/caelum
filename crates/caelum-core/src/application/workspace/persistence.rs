@@ -79,6 +79,7 @@ impl Workspace {
                         | Command::SetSubagentModel { .. }
                         | Command::SetOrchestratorPreset { .. }
                         | Command::Details(..)
+                        | Command::BranchDetails(..)
                         | Command::Commands(..)
                         | Command::Skills(..)
                         | Command::Shells(..)

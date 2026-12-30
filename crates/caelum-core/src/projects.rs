@@ -150,38 +150,7 @@ pub enum ProjectError {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::atomic::{AtomicU64, Ordering};
-
-    static NEXT_TEMP_DIR: AtomicU64 = AtomicU64::new(0);
-
-    struct TestDirectory(PathBuf);
-
-    impl TestDirectory {
-        fn new(label: &str) -> Self {
-            let path = std::env::temp_dir().join(format!(
-                "caelum-project-test-{label}-{}-{}",
-                std::process::id(),
-                NEXT_TEMP_DIR.fetch_add(1, Ordering::Relaxed)
-            ));
-            std::fs::create_dir_all(&path).expect("create test directory");
-            Self(path)
-        }
-    }
-
-    impl Drop for TestDirectory {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_dir_all(&self.0);
-        }
-    }
-
-    #[test]
-    fn opens_existing_directory_and_returns_canonical_path() {
-        let project = Project::open(env!("CARGO_MANIFEST_DIR")).expect("crate directory exists");
-
-        assert!(project.path().is_absolute());
-        assert!(project.path().is_dir());
-        assert!(!project.name().is_empty());
-    }
+    use crate::test_support::TestDirectory;
 
     #[test]
     fn rejects_a_file_as_a_project() {
@@ -201,10 +170,15 @@ mod tests {
     #[test]
     fn resolves_paths_inside_the_project_root() {
         let directory = TestDirectory::new("inside");
-        let project = Project::open(&directory.0).expect("open test project");
         let child = directory.0.join("src");
         std::fs::create_dir(&child).expect("create project child");
 
+        let project = Project::open(child.join("..")).unwrap();
+        assert_eq!(project.path(), directory.0.canonicalize().unwrap());
+        assert_eq!(
+            project.name(),
+            directory.0.file_name().unwrap().to_str().unwrap()
+        );
         assert_eq!(
             project.resolve_scoped_path("src").unwrap(),
             child.canonicalize().unwrap()

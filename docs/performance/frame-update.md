@@ -32,34 +32,34 @@ inclusive samples, not per-frame timings.
 
 ### Completion bursts
 
-[Runtime::drain](../../crates/caelum-core/src/application/runtime.rs#L769) takes
+[Runtime::drain](../../crates/caelum-core/src/application/runtime.rs) takes
 at most 256 worker events before command dispatch. Each
-[completion](../../crates/caelum-core/src/application/workspace/events.rs#L66)
+[completion in `Workspace::apply`](../../crates/caelum-core/src/application/workspace/events.rs)
 checks each session for queued work. With 48 empty queues and 2,420
 outstanding provider requests, the pending inbox lookup walked the same request
 map 48 times **per completion**. The cost scales with both the number of
 sessions and the number of outstanding requests, even when the reply concerns
-Git. An [empty details queue](../../crates/caelum-core/src/application/workspace/sessions.rs#L707)
+Git. An [empty queue in `schedule_details`](../../crates/caelum-core/src/application/workspace/sessions.rs)
 also triggered a full pending scan.
 
 There is another route into this same loop. When the
-[1,024-slot worker mailbox](../../crates/caelum-core/src/application/runtime/worker.rs#L92)
+[1,024-slot worker mailbox in `Workers::start`](../../crates/caelum-core/src/application/runtime/worker.rs)
 is full, `Runtime::submit` rejects excess reads and
 [Live::poll](../../apps/desktop/src/live/poll.rs#L222) immediately applies
 each failure as a completion. The 256-event drain limit does not cover those
 failures. The backpressure profile holds the eight normal workers, submits
 2,420 provider reads and measures submission and handling all 1,396 failures.
 This is a stress case; it does not imply the mailbox was full during the capture.
-[Checking eligibility first](../../crates/caelum-core/src/application/workspace/queue.rs#L172)
+[Checking eligibility first in `advance_queue`](../../crates/caelum-core/src/application/workspace/queue.rs)
 skips idle queues while retaining the inbox and prune barriers. Completions,
 controls, approvals and streamed text still apply synchronously.
 
 When Git adds linked checkouts, [session discovery](../../crates/caelum-core/src/application/workspace/sessions.rs#L110)
-and [catalogue requests](../../crates/caelum-core/src/application/workspace/tasks.rs#L479)
+and [catalogue requests in `complete_task`](../../crates/caelum-core/src/application/workspace/tasks.rs)
 used to scan a growing pending map per scope. They now index in-flight reads
-once per batch. The [next sidebar poll](../../apps/desktop/src/live/sidebar.rs#L172)
+once per batch. The [next sidebar `poll`](../../apps/desktop/src/live/sidebar.rs)
 used to refresh the same group for every added checkout. It now refreshes
-once per affected group and [compares ordered paths](../../apps/desktop/src/live/sidebar.rs#L90)
+once per affected group and [compares ordered paths in `added_projects`](../../apps/desktop/src/live/sidebar.rs)
 directly on ordinary ticks. In the worktree manager,
 [rendering](../../apps/desktop/src/checkouts.rs#L542) and
 [keyboard navigation](../../apps/desktop/src/overview/worktrees.rs#L120) both
@@ -74,7 +74,7 @@ exclude transport. Neither reproduced the completion spikes.
 
 ### Work on frames without a commit
 
-[Persistence](../../crates/caelum-core/src/application/workspace/persistence.rs#L146)
+[Persistence via `matches_snapshot`](../../crates/caelum-core/src/application/workspace/persistence.rs)
 compares the saved projection even when no command is pending:
 editor state, reading positions and preferences can change outside reducer
 events. Attachments and checkpoint lists now
@@ -133,8 +133,8 @@ or display resolution.
 
 The first four operations are consecutive stages of the listing fixture,
 **22.018 → 1.027 ms** in total (median of per-run sums). In the app this
-work spans two polls: the [sidebar](../../apps/desktop/src/live/poll.rs#L44)
-checks for new projects before [draining worker events](../../apps/desktop/src/live/poll.rs#L101).
+work spans two polls: [`Live::poll`](../../apps/desktop/src/live/poll.rs)
+checks for new sidebar projects before draining worker events.
 Both versions issued 2,862 commands. The two reply batches use empty PR
 results and clean Git statuses to isolate completion processing. The
 saturated-mailbox test uses a separate workspace.
@@ -322,10 +322,9 @@ These are UI-thread wall times; they exclude the native renderer, GPU and
 display waits. The [standard profiles](README.md) use their own fixtures and
 viewports.
 
-For the separate headless renderer runs, use the [evaluation workload](README.md#headless-interaction-replay)
-at 120 FPS for 1,200 frames, first without a script and then with
-`jq '.[4:]' apps/desktop/preview/evaluation.json > interaction.json` and
-`--script interaction.json`. The stock script stops at the missing
-`pull-request-1` target on this revision. The shortened replay keeps the
-typing, navigation and paste steps. The macOS builder had no logged-in
+The separate headless renderer runs used the [evaluation workload](README.md#headless-interaction-replay)
+at 120 FPS for 1,200 frames, first without a script and then with only the
+typing, navigation and paste steps. To reproduce that subset without the
+review steps, run `jq 'map(select(.t >= 2))' apps/desktop/preview/evaluation.json > interaction.json`
+and pass `--script interaction.json`. The macOS builder had no logged-in
 WindowServer session for `--native`.

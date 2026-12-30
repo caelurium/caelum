@@ -1,8 +1,11 @@
 # CodeQL caching and measurement
 
 The advanced workflow analyzes Actions, Python and Rust on standard Ubuntu
-runners, with the complete default query suites on every PR/main change and a
-weekly schedule. It retains Rust's `none` build mode and default all-features
+runners, with the complete default query suites on every PR, main source change
+and a weekly schedule. For a release-bot push, the workflow reapplies the patch
+bump to the previous main commit. Only an exact match with the pushed tree skips
+the duplicate matrix. Changes to dependencies or any other files still run it.
+It retains Rust's `none` build mode and default all-features
 extraction, and lets CodeQL use the runner's available threads and memory.
 
 CodeQL's built-in dependency cache currently has no Rust implementation. The

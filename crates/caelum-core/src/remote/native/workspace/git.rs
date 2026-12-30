@@ -4,14 +4,15 @@ use caelum_protocol::{
     GitFileDiff, GitRepositoryStatus, ProjectSearchMatch, ProjectSearchMode, ProjectSearchResults,
 };
 
-const CONTENT_SEARCH: &str = r#"import json,os,subprocess,sys
+const CONTENT_SEARCH: &str = r#"import json,os,signal,subprocess,sys
 root,query=sys.argv[1:]
 env=os.environ.copy()
 env["GIT_TERMINAL_PROMPT"]="0"
 command=["git","-C",root,"--literal-pathspecs","grep","--untracked","--exclude-standard","-n","-z","-I","-i","-F","-e",query,"--","."]
-process=subprocess.Popen(command,stdout=subprocess.PIPE,stderr=subprocess.PIPE,env=env)
+process=subprocess.Popen(command,stdout=subprocess.PIPE,env=env)
 matches=[]
 truncated=False
+cutoff=False
 while True:
     record=process.stdout.readline(1024*1024+1)
     if not record:
@@ -36,6 +37,7 @@ while True:
         continue
     if len(matches)==200:
         truncated=True
+        cutoff=True
         process.kill()
         break
     offset=0
@@ -58,8 +60,19 @@ while True:
         start=max(0,source_index-60)
     matches.append({"path":path,"line":int(number) if number.isdigit() else None,"column":column,"preview":line[start:start+240]})
 process.communicate()
+if process.returncode not in (0,1) and not (cutoff and process.returncode==-signal.SIGKILL):
+    sys.exit("git grep failed")
 print(json.dumps({"matches":matches,"truncated":truncated},ensure_ascii=True))
 "#;
+
+fn content_search(root: &str, query: &str) -> String {
+    let root = quote(root);
+    format!(
+        "cd -P {root} && test \"$(git rev-parse --show-toplevel)\" = {root} && python3 -c {} {root} {}",
+        quote(CONTENT_SEARCH),
+        quote(query)
+    )
+}
 
 impl Access {
     async fn git(&self, args: &[&str], codes: &[i32]) -> Result<Vec<u8>, String> {
@@ -191,12 +204,7 @@ impl Access {
                     .collect();
             }
             ProjectSearchMode::Content if !query.trim().is_empty() => {
-                let root = quote(&self.root);
-                let script = format!(
-                    "cd -P {root} && python3 -c {} {root} {}",
-                    quote(CONTENT_SEARCH),
-                    quote(query)
-                );
+                let script = content_search(&self.root, query);
                 let data = self.run(&script, 1024 * 1024, &[0]).await?;
                 let response: serde_json::Value =
                     serde_json::from_slice(&data).map_err(|e| e.to_string())?;
@@ -218,4 +226,72 @@ impl Access {
         }
         Ok(result)
     }
+}
+
+#[cfg(all(test, unix))]
+#[test]
+fn content_search_distinguishes_empty_and_limited_results_from_git_errors() {
+    use std::{fs, path::Path, process::Command};
+
+    let repo = tempfile::tempdir().unwrap();
+    let root = repo.path().canonicalize().unwrap();
+    crate::test_support::git(&root, &["init", "--quiet"]);
+    crate::test_support::git(&root, &["config", "core.excludesFile", "/dev/null"]);
+    let nested = root.join("nested checkout");
+    fs::create_dir(&nested).unwrap();
+    let search = |dir: &Path| {
+        Command::new("sh")
+            .arg("-c")
+            .arg(content_search(dir.to_str().unwrap(), "it's here"))
+            .output()
+            .unwrap()
+    };
+    assert!(!search(&nested).status.success());
+    let empty = search(&root);
+    assert!(empty.status.success(), "{empty:?}");
+    let result: serde_json::Value = serde_json::from_slice(&empty.stdout).unwrap();
+    assert_eq!(result["matches"], serde_json::json!([]));
+
+    fs::write(root.join("note.txt"), "it's here\n".repeat(5000)).unwrap();
+    let limited = search(&root);
+    assert!(limited.status.success(), "{limited:?}");
+    let result: serde_json::Value = serde_json::from_slice(&limited.stdout).unwrap();
+    assert_eq!(result["matches"].as_array().unwrap().len(), 200);
+    assert_eq!(result["truncated"], true);
+
+    // Some Git versions ignore a corrupt index when searching untracked files.
+    // Keep the real root check and fail only the search subprocess.
+    let bin = tempfile::tempdir().unwrap();
+    crate::test_support::write_executable(
+        &bin.path().join("git"),
+        r#"#!/bin/sh
+export PATH="$FIXTURE_PATH"
+for arg do
+    if [ "$arg" = grep ]; then
+        echo "simulated grep failure" >&2
+        exit 2
+    fi
+done
+exec git "$@"
+"#,
+    );
+    let original = std::env::var_os("PATH").unwrap();
+    let path = std::env::join_paths(
+        std::iter::once(bin.path().to_owned()).chain(std::env::split_paths(&original)),
+    )
+    .unwrap();
+    let failed = Command::new("sh")
+        .arg("-c")
+        .arg(content_search(root.to_str().unwrap(), "it's here"))
+        .env("PATH", path)
+        .env("FIXTURE_PATH", original)
+        .output()
+        .unwrap();
+    assert!(!failed.status.success(), "{failed:?}");
+    let diagnostic = String::from_utf8_lossy(&failed.stderr);
+    assert!(
+        diagnostic.contains("simulated grep failure"),
+        "{diagnostic}"
+    );
+    assert!(diagnostic.contains("git grep failed"), "{diagnostic}");
 }

@@ -402,9 +402,8 @@ fn tasks_show_named_progress_complete_in_place_and_copy_prompt_and_result() {
             Some("explore: Map request flow")
         );
         click(&mut rt, "subagent-Prompt-0-opencode-tool-explore-copy");
-        let launch = &live::live(&rt.state).app.sessions[0].conversation.entries[1];
-        let task = caelum_core::application::subagents::Subagent::from_entry(launch).unwrap();
-        assert_eq!(clipboard.text().unwrap().as_str(), task.prompt);
+        let expected = "Trace the request from the router to the persistence layer. Identify the owning modules and report the relevant entry points.";
+        assert_eq!(clipboard.text().unwrap().as_str(), expected);
         click(&mut rt, key);
         assert_eq!(element(&rt, key).expanded, Some(false));
         rt.update(|s, _| s.live.as_mut().unwrap().apply(Event::OpenCode(caelum_protocol::OpenCodeEvent {
@@ -450,7 +449,7 @@ fn tasks_show_named_progress_complete_in_place_and_copy_prompt_and_result() {
 
 #[test]
 fn parent_activity_takes_precedence_while_subagents_are_running() {
-    use caelum_core::application::{Command, Event, Reply, presentation::ActivityKind};
+    use caelum_core::application::presentation::ActivityKind;
     let families = spec().families;
     let _fonts = rune::text::with_families(families.0, families.1);
     let mut rt = fixture((800.0, 620.0), "running");
@@ -465,16 +464,7 @@ fn parent_activity_takes_precedence_while_subagents_are_running() {
             .send(0, "Start turn".into())
     );
     assert_eq!(activity(state), Some(ActivityKind::Working));
-    {
-        let app = &mut state.live.as_mut().unwrap().app;
-        let request = app
-            .commands()
-            .into_iter()
-            .find(|(_, command)| matches!(command, Command::Send(..)))
-            .unwrap()
-            .0;
-        app.apply(Event::Completed(request, Ok(Reply::Done)));
-    }
+    acknowledge_send(&mut live::live_mut(state).app);
     state.live.as_mut().unwrap().app.sessions[0]
         .conversation
         .set_working(true);

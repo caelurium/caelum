@@ -120,7 +120,7 @@ impl ProviderRuntime {
     }
 }
 
-fn summary(key: &SessionKey, session: caelum_protocol::OpenCodeSession) -> Summary {
+pub(super) fn summary(key: &SessionKey, session: caelum_protocol::OpenCodeSession) -> Summary {
     Summary {
         key: key.clone(),
         title: session.title.unwrap_or_default(),

@@ -7,7 +7,7 @@ import threading
 import unittest
 from unittest.mock import patch
 
-from capture import EXPECTATIONS, READINESS_AT, Expect, capture_all, capture_plan, check_expectations, check_window_chrome
+from capture import EXPECTATIONS, READINESS_AT, Expect, NotReady, capture_all, capture_plan, check_expectations, check_window_chrome
 
 MERMAID = (("figure", "Mermaid"), ("img", "Mermaid diagram"))
 FALLBACK_SOURCE = "flowchart LR\n  A -->"
@@ -22,6 +22,37 @@ def fixture_plan(output, scene="mermaid"):
 
 
 class CaptureTests(unittest.TestCase):
+    def test_shards_cover_an_uneven_catalogue_and_reject_incomplete_results(self):
+        from capture import shard_plan
+        from collect import collect
+
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory)
+            plan = capture_plan(Path("caelum-desktop"), output)[:11]
+            for index in range(1, 5):
+                captures = []
+                for name, *_ in shard_plan(plan, index, 4):
+                    captures.append(dict(name=name, error=None, attempts=1))
+                    for suffix in (".png", ".json"):
+                        (output / f"{name}{suffix}").touch()
+                part = output / f"manifest-{index}.json"
+                part.write_text(json.dumps(dict(captures=captures, workers=3, retries=0, elapsed_seconds=1)))
+            with patch("collect.capture_plan", return_value=plan):
+                last_shard = part.read_text()
+                part.unlink()
+                with self.assertRaisesRegex(ValueError, "missing"):
+                    collect(output, 42)
+                part.write_text(last_shard)
+                collect(output, 42)
+                manifest = json.loads((output / "manifest.json").read_text())
+                self.assertEqual([c["name"] for c in manifest["captures"]], [item[0] for item in plan])
+                self.assertEqual(manifest["completed"], len(plan))
+                self.assertEqual(manifest["build_seconds"], 42)
+                self.assertFalse(list(output.glob("manifest-*.json")))
+            for shard in ((0, 4), (5, 4), (1, 12)):
+                with self.assertRaises(ValueError):
+                    shard_plan(plan, *shard)
+
     def test_parallel_work_is_bounded_and_manifest_keeps_plan_order(self):
         with tempfile.TemporaryDirectory() as directory:
             output = Path(directory)
@@ -76,16 +107,6 @@ class CaptureTests(unittest.TestCase):
         plan = capture_plan(Path("caelum-desktop"), output)
         names = [item[0] for item in plan]
         self.assertEqual(len(names), len(set(names)))
-        self.assertNotIn(
-            "session-project-filter-trigger",
-            {
-                event["key"]
-                for _, _, events, _ in plan
-                if events
-                for event in events
-                if "key" in event
-            },
-        )
         for theme in ("dark", "light"):
             for suffix in ("", "-small"):
                 name = f"rune-{theme}-patch-expanded{suffix}"
@@ -113,7 +134,6 @@ class CaptureTests(unittest.TestCase):
             ("markdown-preview", Expect(MERMAID)),
             ("mermaid-fallback", Expect(source=FALLBACK_SOURCE)),
         ):
-            self.assertEqual(EXPECTATIONS[label], expect)
             for theme in ("dark", "light"):
                 for suffix in ("", "-small"):
                     name = f"rune-{theme}-{label}{suffix}"
@@ -151,7 +171,6 @@ class CaptureTests(unittest.TestCase):
                 if item[0].startswith("rune-") and f"-{label}" in item[0]
             ]
             self.assertEqual(len(items), 4)
-            self.assertEqual(EXPECTATIONS[label].texts, expected)
             for _, command, events, expect in items:
                 self.assertTrue(events)
                 self.assertEqual(expect.texts, expected)
@@ -200,20 +219,16 @@ class CaptureTests(unittest.TestCase):
         check_expectations({"elements": elements}, Expect(MERMAID))
 
     def test_malformed_fallback_needs_the_raw_source_block(self):
-        with self.assertRaisesRegex(ValueError, "raw source block is missing"):
-            check_expectations(
-                {"elements": [{"role": "code", "rect": [0, 0, 100, 10]}]},
-                Expect(source=FALLBACK_SOURCE),
-            )
-        check_expectations(
-            {
-                "elements": [
-                    {"role": "code", "rect": [0, 0, 100, 10]},
-                    {"role": "text", "text": FALLBACK_SOURCE, "rect": [0, 0, 100, 10]},
-                ]
-            },
-            Expect(source=FALLBACK_SOURCE),
-        )
+        expect = Expect(source=FALLBACK_SOURCE)
+        elements = [{"role": "code", "rect": [0, 0, 100, 10]}]
+        with self.assertRaisesRegex(NotReady, "raw source block is missing"):
+            check_expectations({"elements": elements}, expect)
+        source = {"role": "text", "text": FALLBACK_SOURCE, "rect": [0, 0, 100, 10], "opacity": 0}
+        elements.append(source)
+        with self.assertRaisesRegex(NotReady, "raw source block is missing"):
+            check_expectations({"elements": elements}, expect)
+        source["opacity"] = 1
+        check_expectations({"elements": elements}, expect)
 
     def test_readiness_retries_until_the_visible_figure_mounts_and_keeps_logs(self):
         with tempfile.TemporaryDirectory() as directory:

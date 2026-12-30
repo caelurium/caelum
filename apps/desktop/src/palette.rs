@@ -14,6 +14,7 @@ mod splits;
 
 use entry::Entry;
 use execute::execute;
+pub(crate) use search::matches_terms;
 use search::title_rank;
 pub(crate) use splits::choose_split;
 

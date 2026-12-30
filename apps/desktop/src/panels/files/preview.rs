@@ -250,11 +250,7 @@ fn document(
     if let Find::Open { cursor } = live(s).panels.finding {
         let query = live(s).panels.find.text.to_lowercase();
         let match_status = (!query.is_empty()).then(|| {
-            let total = file
-                .content
-                .lines()
-                .filter(|line| line.to_lowercase().contains(&query))
-                .count();
+            let total = super::matching_lines(&file.content, &query).count();
             if total == 0 {
                 "No matches".to_owned()
             } else if let Some(at) = cursor.filter(|&i| i < total) {
@@ -270,10 +266,6 @@ fn document(
                 .gap(4.0)
                 .child(
                     ui::field(&live(s).panels.find, "Find in file", "Find in file…", k)
-                        .label("Find in file")
-                        .placeholder("Find in file…", k.c.text_muted)
-                        .color(k.c.text_base)
-                        .single_line()
                         .grow(1.0)
                         .min_w(0.0)
                         .edit_menu_changed(

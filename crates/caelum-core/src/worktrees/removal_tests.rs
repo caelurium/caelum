@@ -53,12 +53,12 @@ fn removes_external_and_missing_worktrees() {
     assert!(!missing_entry.available);
 
     client
-        .remove(repo, &missing_entry.path)
-        .expect("missing worktree should be removable");
-    client
         .remove(repo, &external_entry.path)
         .expect("external worktree should be removable");
     assert!(!external.exists());
+    client
+        .remove(repo, &missing_entry.path)
+        .expect("removing another checkout must preserve missing worktree metadata");
 
     let after = client.list(repo, "").unwrap().unwrap();
     assert_eq!(after.worktrees.len(), 1);

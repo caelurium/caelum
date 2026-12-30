@@ -8,6 +8,60 @@ use std::{
     time::Duration,
 };
 
+#[cfg(unix)]
+#[test]
+fn chat_exposes_its_own_stdio_adapter_only_for_a_live_desktop() {
+    use std::{fs, os::unix::fs::PermissionsExt, path::Path};
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().canonicalize().unwrap();
+    let agy = root.join("agy");
+    fs::write(
+        &agy,
+        include_str!("../../../crates/caelum-core/src/antigravity/tests/fixtures/server.py"),
+    )
+    .unwrap();
+    fs::set_permissions(&agy, fs::Permissions::from_mode(0o755)).unwrap();
+    let cli = Path::new(env!("CARGO_BIN_EXE_caelum"))
+        .canonicalize()
+        .unwrap();
+    let state = root.join("custom workspace.json");
+    let api = state.with_extension("api.json");
+    let chat = || {
+        let output = Command::new(&cli)
+            .current_dir(&root)
+            .env("HOME", &root)
+            .env("CAELUM_ANTIGRAVITY_BIN", &agy)
+            .env_remove("CAELUM_STATE")
+            .env("CAELUM_RUNE_STATE", "custom workspace.json")
+            .args(["chat", "--provider", "antigravity"])
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+    };
+    let server = Server::start(api.clone(), || {}).unwrap();
+    chat();
+    let stale = fs::read(&api).unwrap();
+    drop(server);
+    fs::write(api, stale).unwrap();
+    chat();
+
+    let requests: Vec<Value> = fs::read_to_string(root.join("mcp.jsonl"))
+        .unwrap()
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    assert_eq!(
+        json!(requests),
+        json!([
+            ["session/new", [{
+                "name": "caelum", "command": cli, "args": ["mcp"],
+                "env": [{"name": "CAELUM_STATE", "value": state}]
+            }]],
+            ["session/new", []]
+        ])
+    );
+}
+
 #[test]
 fn stdio_client_can_discover_and_prompt_an_existing_session() {
     let mut app = Workspace::default();
@@ -96,6 +150,40 @@ fn stdio_client_can_discover_and_prompt_an_existing_session() {
         create["inputSchema"]["properties"]["machine"]["type"],
         "string"
     );
+    let schema = &create["inputSchema"];
+    assert_eq!(schema["if"]["required"], json!(["machine"]));
+    assert!(schema["properties"]["provider"]["enum"]
+        .as_array()
+        .unwrap()
+        .contains(&json!("antigravity")));
+    assert_eq!(
+        schema["then"]["properties"]["provider"]["enum"],
+        json!(["opencode", "codex"])
+    );
+    for key in ["model", "effort", "variant", "title", "expected_branch"] {
+        assert_eq!(schema["else"]["properties"][key], false);
+    }
+    assert_eq!(
+        schema["properties"]["projects"]["items"]["properties"]["access"]["enum"],
+        json!(["read", "write"])
+    );
+    for route in ["then", "else"] {
+        let branch = &schema[route];
+        assert_eq!(
+            branch["if"]["properties"]["provider"]["enum"],
+            json!(["codex"])
+        );
+        assert_eq!(
+            branch["else"]["properties"]["projects"]["items"]["properties"]["access"]["enum"],
+            json!(["write"])
+        );
+    }
+    let list = &tools
+        .iter()
+        .find(|tool| tool["name"] == "worktrees_list")
+        .unwrap()["inputSchema"];
+    assert_eq!(list["if"]["required"], json!(["worktree"]));
+    assert_eq!(list["then"]["required"], json!(["machine"]));
     let list = request("tools/call", json!({"name":"sessions_list"}));
     let chat = &list[1]["id"];
     let latest = request(

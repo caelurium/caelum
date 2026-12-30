@@ -56,6 +56,67 @@ fn next(events: &Receiver<CodexEvent>, method: &str) -> CodexEvent {
 }
 
 #[test]
+fn mcp_overrides_only_the_missing_server_on_start_resume_and_fork() {
+    let fixture = Fixture::new();
+    let root = &fixture.project;
+    let mut provider = fixture.provider();
+    fs::write(root.join("record-mcp"), "").unwrap();
+    provider.start_session(root).unwrap();
+    provider.mcp = crate::desktop::Mcp::fixture(root);
+    provider.start_session(root).unwrap();
+    let servers = root.join("mcp-servers.json");
+    fs::write(
+        &servers,
+        r#"{"other":{"command":"custom","env":{"KEY":"private"}}}"#,
+    )
+    .unwrap();
+    provider.start_session(root).unwrap();
+    provider.resume_session(root, "thread-existing").unwrap();
+    provider
+        .fork_session(root.to_str().unwrap(), "thread-existing", "turn-a", false)
+        .unwrap();
+
+    fs::write(
+        &servers,
+        r#"{"caelum":{"command":"custom","enabled":false}}"#,
+    )
+    .unwrap();
+    provider.start_session(root).unwrap();
+    fs::write(&servers, "[]").unwrap();
+    provider.resume_session(root, "thread-existing").unwrap();
+    fs::remove_file(&servers).unwrap();
+    fs::write(root.join("config-unavailable"), "").unwrap();
+    provider.start_session(root).unwrap();
+    fs::remove_file(root.join("config-unavailable")).unwrap();
+    fs::remove_file(root.join("caelum")).unwrap();
+    provider.start_session(root).unwrap();
+
+    let requests: Vec<Value> = fs::read_to_string(root.join("mcp.jsonl"))
+        .unwrap()
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    let config = json!({"mcp_servers.caelum": {
+        "command": root.join("caelum"), "args": ["mcp"],
+        "env": {"CAELUM_STATE": root.join("test workspace.json")}
+    }});
+    assert_eq!(
+        json!(requests),
+        json!([
+            ["thread/start", null],
+            ["thread/start", config],
+            ["thread/start", config],
+            ["thread/resume", config],
+            ["thread/fork", config],
+            ["thread/start", null],
+            ["thread/resume", null],
+            ["thread/start", null],
+            ["thread/start", null]
+        ])
+    );
+}
+
+#[test]
 fn a_detached_turn_rejoins_with_live_items_history_and_no_second_start() {
     let fixture = Fixture::new();
     let path = &fixture.project;
@@ -253,6 +314,53 @@ fn pending_requests_are_replayed_to_fresh_callbacks_after_shutdown() {
     assert_eq!(next(&events, "test/questionResolved").params["id"], 41);
     second.cancel_turn(path, &tid).unwrap();
     assert!(second.inner.questions.pending().is_empty());
+    assert_eq!(fixture.launches().len(), 1);
+}
+
+#[test]
+fn timed_out_start_retires_the_socket_before_a_waiting_start_and_rejoins_other_turns() {
+    let fixture = Fixture::new();
+    let provider = fixture.provider();
+    let path = &fixture.project;
+    provider
+        .send_prompt(path, "thread-existing", "persistent")
+        .unwrap();
+    let first = provider.start_session(path).unwrap().thread.id;
+    let connection = provider.connection(&Project::open(path).unwrap()).unwrap();
+    let events = provider.subscribe();
+    std::thread::scope(|scope| {
+        let stalled = scope.spawn(|| {
+            connection.request_timeout(
+                "turn/start",
+                json!({"threadId": first, "input": [{"text":"never-reply"}]}),
+                Duration::from_millis(250),
+            )
+        });
+        next(&events, "test/waiting");
+        let waiting = connection.request(
+            "turn/start",
+            json!({
+                "threadId":"second", "input":[{"text":"must not send"}]
+            }),
+        );
+        assert!(matches!(
+            stalled.join().unwrap(),
+            Err(CodexError::RequestTimedOut(_))
+        ));
+        assert!(matches!(waiting, Err(CodexError::ConnectionClosed)));
+    });
+    next(&events, "codex/processExited");
+    let sent: Value =
+        serde_json::from_slice(&fs::read(path.join("turn-request.json")).unwrap()).unwrap();
+    assert_eq!(sent["threadId"], first);
+    provider.list_sessions(path).unwrap();
+    assert_eq!(
+        next(&events, "item/started").params["threadId"],
+        "thread-existing"
+    );
+    provider
+        .steer_prompt(path, "thread-existing", "persistent", "continue", &[])
+        .unwrap();
     assert_eq!(fixture.launches().len(), 1);
 }
 

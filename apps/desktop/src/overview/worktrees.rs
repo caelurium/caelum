@@ -44,19 +44,12 @@ pub(super) fn view(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {
         unchecked_border: Some(k.c.border_strong),
         ..CheckboxColors::kit(k)
     });
-    project_list(
-        s,
-        &kit,
-        layers,
-        None,
-        &live(s).overview.search.text.trim().to_lowercase(),
-    )
+    project_list(s, &kit, layers, None, &live(s).overview.search.text)
 }
 
 pub(super) fn refresh(s: &mut Workspace) {
     let l = live_mut(s);
-    let query = l.overview.search.text.trim().to_lowercase();
-    let roots: Vec<_> = projects(&l.app, None, &query)
+    let roots: Vec<_> = projects(&l.app, None, &l.overview.search.text)
         .map(|(root, _)| root.path.clone())
         .collect();
     for project in roots {
@@ -77,9 +70,10 @@ pub(crate) fn matching<'a>(
         .worktrees(&root.path)
         .into_iter()
         .flat_map(|l| &l.worktrees)
+        .filter(|t| !t.main)
         .filter(|t| {
-            !t.main
-                && ui::picker::matches_terms(
+            terms.is_empty()
+                || ui::picker::matches_terms(
                     &terms,
                     &[
                         checkouts::display_name(app, t),
@@ -96,32 +90,28 @@ pub(crate) fn matching<'a>(
 fn projects<'a>(
     app: &'a Application,
     owner: Option<&'a str>,
-    query: &'a str,
+    query: &str,
 ) -> impl Iterator<Item = (&'a ProjectInfo, Vec<&'a GitWorktree>)> {
+    let query = query.trim().to_lowercase();
     app.projects
         .iter()
         .filter(move |p| {
-            app.group_path(&p.path) == p.path && owner.is_none_or(|path| path == p.path)
+            owner.is_none_or(|path| path == p.path) && app.group_path(&p.path) == p.path
         })
-        .filter_map(move |root| matching(app, root, query).map(|trees| (root, trees)))
+        .filter_map(move |root| matching(app, root, &query).map(|trees| (root, trees)))
 }
 
-pub(super) fn targets(l: &Live) -> Vec<Target> {
-    let query = l.overview.search.text.trim().to_lowercase();
+pub(super) fn targets(l: &Live) -> impl Iterator<Item = Target> {
     let app = &l.app;
-    let mut rows = Vec::new();
-    for (root, trees) in projects(app, None, &query) {
-        for tree in trees {
-            if !app.checkout_available(&tree.project.path) {
-                continue;
-            }
-            rows.push(Target::Worktree {
+    projects(app, None, &l.overview.search.text).flat_map(move |(root, trees)| {
+        trees
+            .into_iter()
+            .filter(move |tree| app.checkout_available(&tree.project.path))
+            .map(move |tree| Target::Worktree {
                 project: tree.project.path.clone(),
                 managed: app.is_managed_worktree(&root.path, tree),
-            });
-        }
-    }
-    rows
+            })
+    })
 }
 
 fn project_list(
@@ -146,7 +136,7 @@ fn project_list(
     }
     if !empty {
         list
-    } else if query.is_empty() {
+    } else if query.trim().is_empty() {
         ui::empty("No open projects", "", k)
     } else {
         ui::empty("No matching worktrees", "", k)

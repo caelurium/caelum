@@ -9,38 +9,42 @@ use serde_json::Value;
 
 use super::OpenCodeError;
 
-pub(super) fn read_sse_frames<R, F>(
-    reader: &mut R,
+pub(super) fn read_sse_frames(
+    reader: &mut impl BufRead,
     mut active: impl FnMut() -> bool,
-    mut on_data: F,
-) -> io::Result<()>
-where
-    R: BufRead,
-    F: FnMut(String),
-{
-    let mut data = Vec::new();
+    mut on_data: impl FnMut(&str),
+) -> io::Result<()> {
+    // One unusually large tool result shouldn't pin both buffers until disconnect.
+    const MAX_RETAINED: usize = 64 * 1024;
+    let mut line = String::new();
+    let mut data = String::new();
     while active() {
-        let mut line = String::new();
-        if reader.read_line(&mut line)? == 0 {
-            if !data.is_empty() {
-                on_data(data.join("\n"));
-            }
-            return Ok(());
+        line.clear();
+        if line.capacity() > MAX_RETAINED {
+            line = String::new();
         }
+        let eof = reader.read_line(&mut line)? == 0;
         let line = line.trim_end_matches(['\r', '\n']);
         if line.is_empty() {
-            if !data.is_empty() {
-                on_data(data.join("\n"));
-                data.clear();
+            // Each data field adds a newline, including an empty field. Only
+            // the final newline is omitted when dispatching the frame.
+            if data.pop().is_some() {
+                on_data(&data);
+                if data.capacity() > MAX_RETAINED {
+                    data = String::new();
+                } else {
+                    data.clear();
+                }
             }
-            continue;
-        }
-        if line.starts_with(':') {
+            if eof {
+                break;
+            }
             continue;
         }
         let (field, value) = line.split_once(':').unwrap_or((line, ""));
         if field == "data" {
-            data.push(value.strip_prefix(' ').unwrap_or(value).to_owned());
+            data.push_str(value.strip_prefix(' ').unwrap_or(value));
+            data.push('\n');
         }
     }
     Ok(())
@@ -108,18 +112,22 @@ pub(super) fn parse_event(
     payload: &str,
     project_path: &Path,
 ) -> Result<OpenCodeEvent, OpenCodeError> {
-    let value = serde_json::from_str::<Value>(payload)
+    let mut value = serde_json::from_str::<Value>(payload)
         .map_err(|error| OpenCodeError::Protocol(format!("invalid SSE event JSON: {error}")))?;
-    let event_type = value
-        .get("type")
-        .and_then(Value::as_str)
-        .ok_or_else(|| OpenCodeError::Protocol("SSE event has no type".to_owned()))?;
+    let missing_type = || OpenCodeError::Protocol("SSE event has no type".to_owned());
+    let fields = value.as_object_mut().ok_or_else(missing_type)?;
+    let Some(Value::String(event_type)) = fields.remove("type") else {
+        return Err(missing_type());
+    };
     Ok(OpenCodeEvent {
         project_path: project_path.to_string_lossy().into_owned(),
-        event_type: event_type.to_owned(),
-        id: value.get("id").and_then(Value::as_str).map(str::to_owned),
-        created: value.get("created").and_then(Value::as_u64),
-        data: value.get("data").cloned().unwrap_or(Value::Null),
-        location: value.get("location").cloned(),
+        event_type,
+        id: match fields.remove("id") {
+            Some(Value::String(id)) => Some(id),
+            _ => None,
+        },
+        created: fields.get("created").and_then(Value::as_u64),
+        data: fields.remove("data").unwrap_or_default(),
+        location: fields.remove("location"),
     })
 }

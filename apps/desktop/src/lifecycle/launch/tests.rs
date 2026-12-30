@@ -48,19 +48,21 @@ fn update_restores_the_selected_ssh_draft_without_opening_a_local_project() {
     saved.sessions[slot].draft = "Resume here".into();
 
     let directory = tempfile::tempdir().unwrap();
-    for target in [Target::RestoreSession, project_argument(&project).unwrap()] {
-        let mut live = target.workspace().live.unwrap();
-        assert!(!live.app.opening_project());
-        live.app
-            .enable_store(directory.path().join("workspace.json"));
-        let load = live.app.commands()[0].0;
-        live.apply(Event::Completed(
-            load,
-            Ok(Reply::Snapshot(Some(Box::new(saved.snapshot())))),
-        ));
-        assert_eq!(live.panels.screen, crate::panels::Screen::Conversation);
-        assert_eq!(live.app.active_project.as_deref(), Some(project.as_str()));
-        assert_eq!(live.drafts[live.app.selected.unwrap()].text, "Resume here");
-        assert!(live.app.projects.is_empty());
-    }
+    assert!(matches!(
+        project_argument(&project),
+        Ok(Target::RestoreSession)
+    ));
+    let mut live = Target::RestoreSession.workspace().live.unwrap();
+    assert!(!live.app.opening_project());
+    live.app
+        .enable_store(directory.path().join("workspace.json"));
+    let load = live.app.commands()[0].0;
+    live.apply(Event::Completed(
+        load,
+        Ok(Reply::Snapshot(Some(Box::new(saved.snapshot())))),
+    ));
+    assert_eq!(live.panels.screen, crate::panels::Screen::Conversation);
+    assert_eq!(live.app.active_project.as_deref(), Some(project.as_str()));
+    assert_eq!(live.drafts[live.app.selected.unwrap()].text, "Resume here");
+    assert!(live.app.projects.is_empty());
 }

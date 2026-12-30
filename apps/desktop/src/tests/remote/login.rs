@@ -20,16 +20,12 @@ fn attempt() -> VmChatGptLoginAttempt {
     }
 }
 
-#[test]
-fn runner_chatgpt_login_shows_a_device_code_and_refreshes_models_on_success() {
+fn open_login(expected: Option<&str>) -> (Runtime<Workspace>, u64, Command) {
     let mut rt = design_runtime("", (1280., 1000.));
     rt.update(|s, _| crate::remote::scene(s, "remote-runner"));
-    let id = "checkout-example";
     advance(&mut rt, 0.2);
     click(&mut rt, "runner-chatgpt-login");
     advance(&mut rt, 0.2);
-    assert_eq!(live(&rt.state).panels.overlay(), Some(Screen::VmLogin));
-
     let (request, command) = live_mut(&mut rt.state)
         .app
         .commands()
@@ -38,14 +34,19 @@ fn runner_chatgpt_login_shows_a_device_code_and_refreshes_models_on_success() {
             matches!(
                 command,
                 Command::Task(Task::VmChatGptLoginStart { project })
-                    if project.as_str() == format!("boat://checkout/{id}/opencode")
+                    if expected.is_none_or(|path| project.as_str() == path)
             )
         })
         .expect("login command");
-    assert!(matches!(
-        command,
-        Command::Task(Task::VmChatGptLoginStart { .. })
-    ));
+    (rt, request, command)
+}
+
+#[test]
+fn runner_chatgpt_login_shows_a_device_code_and_refreshes_models_on_success() {
+    let id = "checkout-example";
+    let project = format!("boat://checkout/{id}/opencode");
+    let (mut rt, request, command) = open_login(Some(&project));
+    assert_eq!(live(&rt.state).panels.overlay(), Some(Screen::VmLogin));
     rt.update(|s, _| {
         let l = live_mut(s);
         crate::remote::login::observe_command(l, request, &command);
@@ -58,7 +59,6 @@ fn runner_chatgpt_login_shows_a_device_code_and_refreshes_models_on_success() {
     assert!(element(&rt, "vm-login-copy-code").visible[3] > 0.);
     assert!(element(&rt, "vm-login-open").visible[3] > 0.);
 
-    let project = format!("boat://checkout/{id}/opencode");
     let poll = Command::Task(Task::VmChatGptLoginPoll {
         project: project.clone(),
         attempt_id: attempt().attempt_id,
@@ -95,17 +95,7 @@ fn runner_chatgpt_login_shows_a_device_code_and_refreshes_models_on_success() {
 
 #[test]
 fn expired_codes_offer_a_fresh_attempt() {
-    let mut rt = design_runtime("", (1280., 1000.));
-    rt.update(|s, _| crate::remote::scene(s, "remote-runner"));
-    advance(&mut rt, 0.2);
-    click(&mut rt, "runner-chatgpt-login");
-    advance(&mut rt, 0.2);
-    let (request, command) = live_mut(&mut rt.state)
-        .app
-        .commands()
-        .into_iter()
-        .find(|(_, command)| matches!(command, Command::Task(Task::VmChatGptLoginStart { .. })))
-        .expect("login command");
+    let (mut rt, request, command) = open_login(None);
     rt.update(|s, _| {
         let l = live_mut(s);
         crate::remote::login::observe_command(l, request, &command);
@@ -156,17 +146,7 @@ fn expired_codes_offer_a_fresh_attempt() {
 
 #[test]
 fn cancelling_a_runner_login_ignores_late_responses() {
-    let mut rt = design_runtime("", (1280., 1000.));
-    rt.update(|s, _| crate::remote::scene(s, "remote-runner"));
-    advance(&mut rt, 0.2);
-    click(&mut rt, "runner-chatgpt-login");
-    advance(&mut rt, 0.2);
-    let (request, command) = live_mut(&mut rt.state)
-        .app
-        .commands()
-        .into_iter()
-        .find(|(_, command)| matches!(command, Command::Task(Task::VmChatGptLoginStart { .. })))
-        .expect("login command");
+    let (mut rt, request, command) = open_login(None);
     rt.update(|s, _| {
         let l = live_mut(s);
         crate::remote::login::observe_command(l, request, &command);

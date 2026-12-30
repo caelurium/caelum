@@ -176,14 +176,7 @@ fn home_keeps_native_selection_undo_and_both_drafts_across_navigation() {
         selection
     );
     assert!(element(&rt, "home-draft").focused);
-    key(
-        &mut rt,
-        Key::Command('z'),
-        Mods {
-            cmd: true,
-            ..Default::default()
-        },
-    );
+    cmd_key(&mut rt, 'z');
     assert_eq!(live(&rt.state).home.editor.text, "");
     assert_eq!(live(&rt.state).drafts[0].text, "Session draft");
 }
@@ -845,7 +838,6 @@ fn home_canvas_is_inset_and_rounded_against_shell_chrome() {
         assert_eq!(home.rect, [x + 1., y + 1., w - 2., h - 2.]);
         assert_eq!(home.border_color, None);
         assert_eq!(home.radius, 0.);
-        assert!(rt.find("sidebar-divider").is_none());
         click(&mut rt, "sidebar-toggle");
         advance(&mut rt, 0.8);
     }

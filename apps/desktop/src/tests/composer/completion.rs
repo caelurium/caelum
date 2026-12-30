@@ -624,3 +624,30 @@ fn long_unbroken_command_names_keep_the_hint_and_target_in_place_at_compact_widt
         "the compact composer keeps its target: {target:?}"
     );
 }
+
+#[test]
+fn slash_in_a_side_question_leaves_escape_for_the_editor() {
+    let mut rt = live_runtime();
+    click(&mut rt, "live-session-1");
+    rt.update(|s, _| {
+        crate::live::live_mut(s).app.sessions[1].remote_id = Some("session".into());
+    });
+    fill(&mut rt, "live-draft-1", "/btw");
+    key(&mut rt, Key::Enter, Mods::default());
+    fill(&mut rt, "side-question-input", "/");
+    assert!(rt.find("completion-menu").is_none());
+    key(&mut rt, Key::Escape, Mods::default());
+    assert!(rt.find("side-question").is_none());
+}
+
+#[test]
+fn editing_home_reopens_a_previously_dismissed_query() {
+    let mut rt = design_runtime("home", (800., 620.));
+    fill(&mut rt, "home-draft", "/");
+    assert!(rt.find("completion-menu").is_some());
+    key(&mut rt, Key::Escape, Mods::default());
+    assert!(rt.find("completion-menu").is_none());
+    fill(&mut rt, "home-draft", "/x");
+    fill(&mut rt, "home-draft", "/");
+    assert!(rt.find("completion-menu").is_some());
+}

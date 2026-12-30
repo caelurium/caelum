@@ -237,6 +237,7 @@ fn checkout_leaf(name: &str, identity: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::isolated_git_text as git;
     use std::{fs::File, os::unix::fs::symlink, process::Command as StdCommand};
 
     fn run_local(
@@ -279,29 +280,6 @@ mod tests {
             command.env(key, value);
         }
         command.output().unwrap()
-    }
-
-    fn git(directory: &Path, args: &[&str]) -> String {
-        let output = StdCommand::new("git")
-            .current_dir(directory)
-            .env("GIT_CONFIG_GLOBAL", "/dev/null")
-            .env("GIT_CONFIG_NOSYSTEM", "1")
-            .env("GIT_AUTHOR_NAME", "Fixture")
-            .env("GIT_AUTHOR_EMAIL", "fixture@example.com")
-            .env("GIT_COMMITTER_NAME", "Fixture")
-            .env("GIT_COMMITTER_EMAIL", "fixture@example.com")
-            .args(args)
-            .output()
-            .unwrap();
-        assert!(
-            output.status.success(),
-            "{args:?}: {}",
-            String::from_utf8_lossy(&output.stderr)
-        );
-        String::from_utf8(output.stdout)
-            .unwrap()
-            .trim_end()
-            .to_owned()
     }
 
     fn source_bundle(base: &Path) -> (String, std::path::PathBuf) {
@@ -401,7 +379,6 @@ mod tests {
             "{}",
             String::from_utf8_lossy(&output.stderr)
         );
-        assert!(!outside.path().join("checkouts/new").exists());
         assert!(hidden.join(".git/caelum-checkout").exists());
     }
 

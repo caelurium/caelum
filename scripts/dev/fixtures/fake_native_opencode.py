@@ -11,6 +11,7 @@ from urllib.parse import parse_qs, urlsplit
 VERSION = "2.5.1"
 PASSWORD = "fixture-secret"
 SENTINEL = os.environ.get("CAELUM_OPENCODE_SENTINEL")
+CONFIG_DIR = Path.home() / "runner-config"
 OPENAPI = {
     "paths": {
         "/api/session": {
@@ -78,6 +79,14 @@ class Handler(BaseHTTPRequestHandler):
             self.send_json({"pid": os.getpid(), "version": VERSION})
         elif path == "/openapi.json":
             self.send_json(OPENAPI)
+        elif path == "/api/config":
+            self.send_json([{"type": "directory", "path": str(CONFIG_DIR)}]
+                           if CONFIG_DIR.is_dir() else [])
+        elif path == "/api/experimental/media/" + "a" * 64:
+            self.send_response(200)
+            self.send_header("Content-Type", "image/gif")
+            self.end_headers()
+            self.wfile.write(base64.b64decode("R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw=="))
         elif path == "/api/event":
             self.send_response(200)
             self.send_header("Content-Type", "text/event-stream")
@@ -129,9 +138,12 @@ class Handler(BaseHTTPRequestHandler):
             directory = location(query)
             self.send_json({"location": {"directory": directory}, "data": []})
         elif path == "/api/agent":
-            self.send_json({"data": [
+            agents = [
                 {"id": "build", "name": "Build", "mode": "primary", "hidden": False},
-            ]})
+            ]
+            for name, settings in self.server.agents.items():
+                agents.append({"id": name, "name": name, "mode": settings["mode"]})
+            self.send_json({"data": agents})
         elif path == "/api/provider":
             self.send_json({"data": [{"id": "local", "name": "Local"}]})
         elif path == "/api/model/default":
@@ -154,6 +166,10 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         if not self.authorized():
             return
+        if urlsplit(self.path).path == "/api/location/reload":
+            config = json.loads((CONFIG_DIR / "opencode.json").read_text())
+            self.server.agents = config.get("agents", {})
+            return self.send_json({"data": True})
         if self.path != "/api/session":
             return self.send_error(404)
         body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
@@ -182,6 +198,7 @@ class Handler(BaseHTTPRequestHandler):
 if __name__ == "__main__":
     server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
     server.sessions = {}
+    server.agents = {}
     directory = Path(os.environ["XDG_STATE_HOME"]) / "opencode"
     directory.mkdir(parents=True, exist_ok=True)
     os.chmod(directory, 0o700)

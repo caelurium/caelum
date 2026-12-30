@@ -9,7 +9,7 @@ use caelum_protocol::{
 };
 use reqwest::Method;
 use serde_json::{json, Value};
-use std::path::Path;
+use std::{path::Path, sync::Arc};
 
 impl OpenCodeProvider {
     pub(crate) fn fork_session(
@@ -69,6 +69,7 @@ impl OpenCodeProvider {
             .ok_or_else(|| {
                 OpenCodeError::Protocol("OpenCode returned an invalid fork identity.".into())
             })?;
+        self.ensure_mcp(&server, &project);
         server.remember_session(&session.id);
         Ok(OpenCodeSessionInfo {
             project: project.info(),
@@ -189,6 +190,7 @@ impl OpenCodeProvider {
         let session = session_info(value).ok_or_else(|| {
             OpenCodeError::Protocol("session create response has no session ID".into())
         })?;
+        self.ensure_mcp(&server, &project);
         server.remember_session(&session.id);
         Ok(OpenCodeSessionInfo {
             project: project.info(),
@@ -458,15 +460,42 @@ impl OpenCodeProvider {
         history_on(&server, &session, cursor)
     }
 
+    fn session_details_base(
+        &self,
+        project_path: impl AsRef<Path>,
+        session_id: &str,
+    ) -> Result<(Arc<OpenCodeServer>, SessionDetails), OpenCodeError> {
+        let project = self.project(project_path)?;
+        let server = self.server(&project)?;
+        self.session_metadata(&server, &project, session_id)?;
+        Ok((
+            server,
+            SessionDetails {
+                branch: None,
+                branches: Vec::new(),
+                branch_is_current: false,
+                changes: None,
+            },
+        ))
+    }
+
+    /// Ownership metadata for runtime discovery without reading session diffs.
+    pub(crate) fn session_details_without_changes(
+        &self,
+        project_path: impl AsRef<Path>,
+        session_id: &str,
+    ) -> Result<SessionDetails, OpenCodeError> {
+        self.session_details_base(project_path, session_id)
+            .map(|(_, details)| details)
+    }
+
     pub fn session_details(
         &self,
         project_path: impl AsRef<Path>,
         session_id: &str,
     ) -> Result<SessionDetails, OpenCodeError> {
-        let project = self.project(project_path)?;
-        let server = self.server(&project)?;
-        self.session_metadata(&server, &project, session_id)?;
-        let changes = server
+        let (server, mut details) = self.session_details_base(project_path, session_id)?;
+        details.changes = server
             .request_json(
                 Method::GET,
                 &format!("/api/session/{session_id}/diff"),
@@ -482,12 +511,7 @@ impl OpenCodeProvider {
                 }
                 Some(total)
             });
-        Ok(SessionDetails {
-            branch: None,
-            branches: Vec::new(),
-            branch_is_current: false,
-            changes,
-        })
+        Ok(details)
     }
 
     pub fn set_session_archived(

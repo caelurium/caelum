@@ -14,7 +14,7 @@ use std::{
     hash::{Hash, Hasher},
     rc::Rc,
     sync::{
-        Arc, Mutex,
+        Arc, OnceLock,
         atomic::{AtomicBool, Ordering},
     },
 };
@@ -27,7 +27,24 @@ pub(crate) const WARM_BYTES: usize = 12 * 1024 * 1024;
 const MAX_HASH_CACHE: usize = 64;
 pub(crate) const THUMBNAIL_WIDTH: f32 = 420.;
 
-type Decoded = HashMap<blake3::Hash, (u64, Option<Result<Image, String>>)>;
+type Decoded = HashMap<blake3::Hash, Cached>;
+
+#[derive(Default)]
+struct Cached {
+    used: u64,
+    // Each load owns its own slot. A late worker can't overwrite a newer
+    // request for the same image after eviction.
+    result: Arc<OnceLock<Result<Image, String>>>,
+}
+
+impl Cached {
+    fn bytes(&self) -> usize {
+        match self.result.get() {
+            Some(Ok(image)) => image.decoded_bytes(),
+            _ => 0,
+        }
+    }
+}
 
 fn sample_signature(bytes: &[u8]) -> u64 {
     let mut hasher = DefaultHasher::new();
@@ -44,34 +61,41 @@ fn sample_signature(bytes: &[u8]) -> u64 {
     hasher.finish()
 }
 
-fn decoded_bytes(entry: &Option<Result<Image, String>>) -> usize {
-    entry
-        .as_ref()
-        .and_then(|res| res.as_ref().ok())
-        .map_or(0, Image::decoded_bytes)
-}
-
-fn trim_decoded(decoded: &mut Decoded, commit: u64, budget: usize) {
-    let mut bytes: usize = decoded.values().map(|(_, res)| decoded_bytes(res)).sum();
-    while bytes > budget {
-        let Some(id) = decoded
-            .iter()
-            .filter(|(_, (used, res))| commit.saturating_sub(*used) > 1 && decoded_bytes(res) > 0)
-            .min_by_key(|(_, (used, _))| *used)
-            .map(|(id, _)| *id)
-        else {
+fn trim_decoded(decoded: &mut Decoded, budget: usize, keep_recent: Option<u64>) {
+    // Mips can materialize after decode, so measure the live buffers on each trim.
+    let mut bytes: usize = decoded.values().map(Cached::bytes).sum();
+    // On insertion make room for one new entry. Between views only reclaim
+    // old pixel buffers, leaving pending requests and recent images alone.
+    let fits = |bytes, len| match keep_recent {
+        Some(_) => bytes <= budget,
+        None => bytes < budget && len < MAX_DECODED_ENTRIES,
+    };
+    if fits(bytes, decoded.len()) {
+        return;
+    }
+    let mut oldest: Vec<_> = decoded
+        .iter()
+        .filter(|(_, entry)| keep_recent.is_none_or(|now| now.saturating_sub(entry.used) > 1))
+        .map(|(&id, entry)| (entry.used, id))
+        .collect();
+    oldest.sort_unstable_by_key(|&(used, _)| used);
+    for (_, id) in oldest {
+        if fits(bytes, decoded.len()) {
             break;
-        };
-        if let Some((_, old)) = decoded.remove(&id) {
-            bytes = bytes.saturating_sub(decoded_bytes(&old));
         }
+        let cost = decoded[&id].bytes();
+        if keep_recent.is_some() && cost == 0 {
+            continue;
+        }
+        decoded.remove(&id);
+        bytes = bytes.saturating_sub(cost);
     }
 }
 
 pub struct State {
     cache: Arc<ImageCache>,
     thumbnails: RefCell<HashMap<(&'static str, bool), Image>>,
-    decoded: Arc<Mutex<Decoded>>,
+    decoded: RefCell<Decoded>,
     hashes: RefCell<HashMap<(usize, usize, u64), blake3::Hash>>,
     changed: Arc<AtomicBool>,
     wake: Waker,
@@ -111,13 +135,13 @@ impl Default for State {
 impl State {
     pub fn new(wake: Waker) -> Self {
         let changed = Arc::new(AtomicBool::new(false));
-        let decoded = changed.clone();
-        let redraw = wake.clone();
+        let flag = changed.clone();
+        let wake: Waker = Arc::new(move || {
+            flag.store(true, Ordering::Release);
+            wake();
+        });
         Self {
-            cache: Arc::new(ImageCache::new(Arc::new(move || {
-                decoded.store(true, Ordering::Release);
-                redraw();
-            }))),
+            cache: Arc::new(ImageCache::new(wake.clone())),
             thumbnails: Default::default(),
             decoded: Default::default(),
             hashes: Default::default(),
@@ -129,7 +153,7 @@ impl State {
         self.changed.swap(false, Ordering::AcqRel)
     }
     pub(crate) fn trim(&self, commit: u64) {
-        trim_decoded(&mut self.decoded.lock().unwrap(), commit, WARM_BYTES);
+        trim_decoded(&mut self.decoded.borrow_mut(), WARM_BYTES, Some(commit));
     }
     pub(crate) fn home_background(&self, id: &str, dark: bool) -> Image {
         self.cache.load(crate::home::backgrounds::bytes(id, dark))
@@ -187,49 +211,36 @@ impl State {
         decode: impl FnOnce(&ImageCache, &str) -> Result<Image, String> + Send + 'static,
     ) -> Result<Option<Image>, String> {
         let generation = rune::runtime::commit_generation();
-        let mut decoded = self.decoded.lock().unwrap();
-        if let Some((used, result)) = decoded.get_mut(&id) {
-            *used = generation;
-            return result.clone().transpose();
+        let mut decoded = self.decoded.borrow_mut();
+        if let Some(entry) = decoded.get_mut(&id) {
+            entry.used = generation;
+            return entry.result.get().cloned().transpose();
         }
-
-        let mut total_bytes: usize = decoded.values().map(|(_, res)| decoded_bytes(res)).sum();
-        while decoded.len() >= MAX_DECODED_ENTRIES
-            || (total_bytes >= MAX_DECODED_BYTES && !decoded.is_empty())
-        {
-            let Some(oldest) = decoded
-                .iter()
-                .min_by_key(|(_, (used, _))| used)
-                .map(|(id, _)| *id)
-            else {
-                break;
-            };
-            if let Some((_, evicted)) = decoded.remove(&oldest) {
-                total_bytes = total_bytes.saturating_sub(decoded_bytes(&evicted));
-            }
-        }
-        decoded.insert(id, (generation, None));
+        trim_decoded(&mut decoded, MAX_DECODED_BYTES, None);
+        let entry = Cached {
+            used: generation,
+            ..Default::default()
+        };
+        let slot = entry.result.clone();
+        decoded.insert(id, entry);
         drop(decoded);
+        if fixture {
+            let result = slot.get_or_init(|| decode(&self.cache, data));
+            (self.wake)();
+            return result.clone().map(Some);
+        }
         let cache = self.cache.clone();
-        let target = self.decoded.clone();
-        let changed = self.changed.clone();
+        let target = Arc::downgrade(&slot);
         let wake = self.wake.clone();
         let data = data.to_owned();
-        let load = move || {
+        std::thread::spawn(move || {
             let result = decode(&cache, &data);
-            if let Some((_, value)) = target.lock().unwrap().get_mut(&id) {
-                *value = Some(result);
+            if let Some(slot) = target.upgrade() {
+                let _ = slot.set(result);
+                wake();
             }
-            changed.store(true, Ordering::Release);
-            wake();
-        };
-        if fixture {
-            load();
-            self.decoded.lock().unwrap()[&id].1.clone().transpose()
-        } else {
-            std::thread::spawn(load);
-            Ok(None)
-        }
+        });
+        Ok(None)
     }
 }
 
@@ -275,35 +286,29 @@ fn data<'a>(s: &'a Workspace, project: &str, source: &'a str) -> Option<&'a str>
             .map(String::as_str)
     }
 }
+
 pub fn request(s: &mut Workspace, index: usize, positions: &[usize]) -> bool {
-    let l = s.live.as_mut().unwrap();
-    let mut changed = false;
-    let project = l.app.sessions[index].scope.project.clone();
+    let app = &mut live_mut(s).app;
+    let session = &app.sessions[index];
     let sources: Vec<_> = positions
         .iter()
-        .filter_map(|i| l.app.sessions[index].conversation.entries.get(*i))
-        .flat_map(|e| e.media.iter().map(|m| m.source.clone()))
+        .filter_map(|&i| session.conversation.entries.get(i))
+        .flat_map(|e| &e.media)
+        .filter(|m| !m.source.starts_with("data:"))
+        .map(|m| (session.scope.project.clone(), m.source.clone()))
+        .filter(|key| !app.services.images.contains_key(key))
         .collect();
-    for source in sources {
-        let task = Task::Image {
-            project: project.clone(),
-            source: source.clone(),
-        };
-        if !source.starts_with("data:")
-            && !l
-                .app
-                .services
-                .images
-                .contains_key(&(project.clone(), source))
-            && !l.app.services.busy(&task)
-            && l.app.services.error(&task).is_none()
-        {
-            l.app.task(task);
+    let mut changed = false;
+    for (project, source) in sources {
+        let task = Task::Image { project, source };
+        if !app.services.busy(&task) && app.services.error(&task).is_none() {
+            app.task(task);
             changed = true;
         }
     }
     changed
 }
+
 pub fn thumbnail(s: &Workspace, k: &Kit, project: &str, media: &Media, trigger: String) -> El {
     let Some(data) = data(s, project, &media.source) else {
         let task = Task::Image {
@@ -367,6 +372,7 @@ pub fn thumbnail(s: &Workspace, k: &Kit, project: &str, media: &Media, trigger: 
             l.panels.return_focus_to(trigger.clone());
         })
 }
+
 pub fn attachment_thumbnail(s: &Workspace, k: &Kit, attachment: &Attachment) -> El {
     let image = match live(s).media.image(&attachment.content, live(s).fixture) {
         Ok(Some(image)) => image,
@@ -739,13 +745,69 @@ mod tests {
             let image = cache.rgba(4, 4, vec![i; 64]);
             image.wait().unwrap();
             image.with_mip(1, |_, _, _| ()).unwrap();
-            decoded.insert(blake3::hash(&[i]), (u64::from(i), Some(Ok(image))));
+            decoded.insert(
+                blake3::hash(&[i]),
+                Cached {
+                    used: u64::from(i),
+                    result: Arc::new(OnceLock::from(Ok(image))),
+                },
+            );
         }
-        decoded.insert(blake3::hash(&[0]), (0, None));
-        trim_decoded(&mut decoded, 3, 3 * 64);
+        decoded.insert(blake3::hash(&[0]), Cached::default());
+        trim_decoded(&mut decoded, 3 * 64, Some(3));
         assert!(!decoded.contains_key(&blake3::hash(&[1])));
-        trim_decoded(&mut decoded, 3, 0);
+        trim_decoded(&mut decoded, 0, Some(3));
         assert_eq!(decoded.len(), 3);
+        trim_decoded(&mut decoded, 64, None);
+        assert!(decoded.is_empty());
+    }
+
+    #[test]
+    fn pending_loads_share_one_result_and_wake_on_failure() {
+        let (release, wait) = std::sync::mpsc::channel();
+        let (wake, ready) = std::sync::mpsc::channel();
+        let state = State::new(Arc::new(move || {
+            let _ = wake.send(());
+        }));
+        let id = blake3::hash(b"one");
+        let first = state.cached(id, "one", false, move |_, _| {
+            wait.recv().unwrap();
+            Err("Failed to fetch".into())
+        });
+        assert!(matches!(first, Ok(None)));
+        let again = || state.cached(id, "one", true, |_, _| panic!("duplicate decode"));
+        assert!(matches!(again(), Ok(None)));
+        release.send(()).unwrap();
+        ready
+            .recv_timeout(std::time::Duration::from_secs(5))
+            .unwrap();
+        assert!(state.poll());
+        assert!(matches!(again(), Err(error) if error == "Failed to fetch"));
+    }
+
+    #[test]
+    fn a_late_image_load_cannot_replace_a_retry_after_eviction() {
+        let (release, wait) = std::sync::mpsc::channel();
+        let (wake, ready) = std::sync::mpsc::channel();
+        let state = State::new(Arc::new(move || {
+            let _ = wake.send(());
+        }));
+        let id = blake3::hash(b"image");
+        let first = state.cached(id, "image", false, move |_, _| {
+            wait.recv().unwrap();
+            Err("first".into())
+        });
+        assert!(matches!(first, Ok(None)));
+        // Keep the old slot alive so its worker publishes and signals completion.
+        let _evicted = state.decoded.borrow_mut().remove(&id).unwrap();
+        let retry = state.cached(id, "image", true, |_, _| Err("retry".into()));
+        assert!(matches!(retry, Err(error) if error == "retry"));
+        let timeout = std::time::Duration::from_secs(5);
+        ready.recv_timeout(timeout).unwrap();
+        release.send(()).unwrap();
+        ready.recv_timeout(timeout).unwrap();
+        let current = state.cached(id, "image", true, |_, _| panic!("duplicate load"));
+        assert!(matches!(current, Err(error) if error == "retry"));
     }
 
     #[test]

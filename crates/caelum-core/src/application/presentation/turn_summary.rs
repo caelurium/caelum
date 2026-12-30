@@ -1,4 +1,5 @@
 //! Provider-independent turn summary: recorded edits and completed check results.
+use caelum_protocol::LineChanges;
 use serde_json::Value;
 
 use super::{entry_outcome, entry_visible, outcome, Entry, EntryKind, Outcome, Tool};
@@ -19,6 +20,15 @@ pub struct TurnFile {
 }
 
 impl TurnFile {
+    fn recorded(path: String) -> Self {
+        Self {
+            path,
+            additions: Some(0),
+            deletions: Some(0),
+            patch: String::new(),
+        }
+    }
+
     fn path_only(path: String) -> Self {
         Self {
             path,
@@ -203,13 +213,13 @@ fn edit_data(entry: &Entry) -> (Vec<String>, Vec<String>) {
     let mut patches = Vec::new();
     let mut paths = Vec::new();
     if let Ok(input) = serde_json::from_str::<Value>(&entry.input) {
-        gather_edit_value(&input, &mut patches, &mut paths);
+        gather_edit_value(&input, None, &mut patches, &mut paths);
     } else if looks_like_patch(&entry.input) {
         patches.push(entry.input.clone());
     }
     for key in ["changes", "files", "edits"] {
         if let Some(value) = entry.metadata.get(key) {
-            gather_edit_value(value, &mut patches, &mut paths);
+            gather_edit_value(value, None, &mut patches, &mut paths);
         }
     }
     (patches, paths)
@@ -233,13 +243,19 @@ pub(super) fn written_paths(entry: &Entry) -> Vec<String> {
     paths
 }
 
-fn gather_edit_value(value: &Value, patches: &mut Vec<String>, paths: &mut Vec<String>) {
+fn gather_edit_value(
+    value: &Value,
+    parent_path: Option<&str>,
+    patches: &mut Vec<String>,
+    paths: &mut Vec<String>,
+) {
     match value {
         Value::Object(map) => {
             let path = path_value(map);
             if let Some(path) = &path {
                 paths.push(path.clone());
             }
+            let path = path.as_deref().or(parent_path);
             let patch = ["diff", "patch", "patchText", "patch_text"]
                 .iter()
                 .find_map(|key| map.get(*key).and_then(Value::as_str));
@@ -252,22 +268,24 @@ fn gather_edit_value(value: &Value, patches: &mut Vec<String>, paths: &mut Vec<S
                 .or_else(|| map.get("new_string"))
                 .and_then(Value::as_str);
             if let Some(patch) = patch {
-                patches.push(scoped_patch(path.as_deref(), patch));
+                patches.push(scoped_patch(path, patch));
             } else if old.is_some() || new.is_some() {
-                patches.push(scoped_patch(
-                    path.as_deref(),
-                    &fragment_patch(old.unwrap_or_default(), new.unwrap_or_default()),
-                ));
+                let fragment = fragment_patch(old.unwrap_or_default(), new.unwrap_or_default());
+                // These lines are always content, even a leading ---/+++ pair.
+                patches.push(match path {
+                    Some(path) => format!("--- a/{path}\n+++ b/{path}\n{fragment}"),
+                    None => fragment,
+                });
             }
             for key in ["changes", "files", "edits"] {
                 if let Some(value) = map.get(key) {
-                    gather_edit_value(value, patches, paths);
+                    gather_edit_value(value, path, patches, paths);
                 }
             }
         }
         Value::Array(values) => {
             for value in values {
-                gather_edit_value(value, patches, paths);
+                gather_edit_value(value, parent_path, patches, paths);
             }
         }
         Value::String(text) if looks_like_patch(text) => patches.push(text.clone()),
@@ -293,6 +311,47 @@ fn looks_like_patch(text: &str) -> bool {
         })
 }
 
+pub(super) fn patch_text(input: &Value, mut changes: Option<&mut LineChanges>) -> String {
+    if let Some(text) = input
+        .as_str()
+        .or_else(|| input["patch"].as_str())
+        .or_else(|| input["patchText"].as_str())
+    {
+        if let Some(changes) = changes {
+            count_patch(text, changes);
+        }
+        return text.into();
+    }
+    if let Some(diff) = input["diff"].as_str().filter(|s| !s.trim().is_empty()) {
+        let patch = scoped_patch(input["path"].as_str(), diff);
+        if let Some(changes) = changes {
+            count_patch(&patch, changes);
+        }
+        return patch;
+    }
+    if let Some(old) = input["oldString"].as_str().or(input["old_string"].as_str()) {
+        let new = input["newString"]
+            .as_str()
+            .or(input["new_string"].as_str())
+            .unwrap_or_default();
+        // An unscoped old/new pair can look exactly like a file header.
+        if let Some(changes) = changes {
+            changes.deletions += old.lines().count() as u64;
+            changes.additions += new.lines().count() as u64;
+        }
+        return fragment_patch(old, new);
+    }
+    if let Some(values) = input.as_array().or(input["changes"].as_array()) {
+        return values
+            .iter()
+            .map(|value| patch_text(value, changes.as_deref_mut()))
+            .filter(|p| !p.is_empty())
+            .collect::<Vec<_>>()
+            .join("\n");
+    }
+    String::new()
+}
+
 fn fragment_patch(old: &str, new: &str) -> String {
     old.lines()
         .map(|line| format!("-{line}\n"))
@@ -300,7 +359,7 @@ fn fragment_patch(old: &str, new: &str) -> String {
         .collect()
 }
 
-pub(super) fn scoped_patch(path: Option<&str>, patch: &str) -> String {
+fn scoped_patch(path: Option<&str>, patch: &str) -> String {
     let Some(path) = path.filter(|path| !path.trim().is_empty()) else {
         return patch.to_owned();
     };
@@ -314,6 +373,9 @@ pub(super) fn scoped_patch(path: Option<&str>, patch: &str) -> String {
             || (line.starts_with("--- ") && lines.peek().is_some_and(|l| l.starts_with("+++ ")))
         {
             return patch.to_owned();
+        }
+        if line.starts_with(['-', '+']) {
+            break;
         }
     }
     format!("--- a/{path}\n+++ b/{path}\n{patch}")
@@ -344,95 +406,138 @@ fn merge_count(left: Option<u64>, right: Option<u64>) -> Option<u64> {
     }
 }
 
-fn parse_patch(patch: &str, fallback: Option<&str>) -> Vec<TurnFile> {
-    let mut files = Vec::new();
-    let mut current: Option<TurnFile> = None;
-    let mut old_header: Option<String> = None;
-    let mut hunk = false;
-    let mut lines = patch.lines().peekable();
+enum PatchSection {
+    Preamble,
+    BetweenHunks,
+    Native,
+    Body,
+    Unified { old: usize, new: usize },
+}
 
-    while let Some(line) = lines.next() {
-        if line.starts_with("*** Begin Patch") || line.starts_with("*** End Patch") {
-            continue;
+impl PatchSection {
+    fn hunk(line: &str) -> Option<Self> {
+        fn count(range: &str) -> Option<usize> {
+            let (start, count) = range.split_once(',').unwrap_or((range, "1"));
+            start.parse::<usize>().ok()?;
+            count.parse().ok()
         }
+        let mut ranges = line.strip_prefix("@@ -")?.split_whitespace();
+        let old = count(ranges.next()?)?;
+        let new = count(ranges.next()?.strip_prefix('+')?)?;
+        (ranges.next()? == "@@").then_some(Self::Unified { old, new })
+    }
+
+    fn advance(&mut self, line: &str) {
+        if matches!(self, Self::Native) {
+            return;
+        }
+        if line.starts_with("@@") {
+            *self = Self::hunk(line).unwrap_or(Self::Body);
+        } else if let Self::Unified { old, new } = self {
+            // Git's --suppress-blank-empty omits the context prefix on empty lines.
+            if line.is_empty() || line.starts_with(['-', ' ']) {
+                *old = old.saturating_sub(1);
+            }
+            if line.is_empty() || line.starts_with(['+', ' ']) {
+                *new = new.saturating_sub(1);
+            }
+        } else if line.starts_with(['-', '+']) {
+            *self = Self::Body;
+        }
+        if matches!(self, Self::Unified { old: 0, new: 0 }) {
+            *self = Self::BetweenHunks;
+        }
+    }
+}
+
+enum PatchLine<'a> {
+    Native(&'a str),
+    Git,
+    Header { next: &'a str, between: bool },
+    Content,
+}
+
+fn patch_lines(patch: &str) -> impl Iterator<Item = (&str, PatchLine<'_>)> {
+    let mut section = PatchSection::Preamble;
+    let mut lines = patch.lines().peekable();
+    std::iter::from_fn(move || {
+        let line = lines.next()?;
         let marker = line
             .strip_prefix("*** Update File: ")
             .or_else(|| line.strip_prefix("*** Add File: "))
             .or_else(|| line.strip_prefix("*** Delete File: "));
         if let Some(path) = marker {
-            flush(&mut files, &mut current);
-            current = Some(TurnFile {
-                // Native patch markers name the real path. Only unified diff
-                // headers use the synthetic a/ and b/ prefixes.
-                path: path.trim().to_owned(),
-                additions: Some(0),
-                deletions: Some(0),
-                patch: String::new(),
-            });
-            push_line(current.as_mut().unwrap(), line);
-            old_header = None;
-            hunk = true;
-            continue;
+            section = PatchSection::Native;
+            return Some((line, PatchLine::Native(path.trim())));
         }
-        if old_header.is_none() {
-            if let Some(path) = line.strip_prefix("--- ") {
-                if lines.peek().is_some_and(|next| next.starts_with("+++ ")) {
-                    flush(&mut files, &mut current);
-                    old_header = Some(clean_path(path));
-                    hunk = false;
-                    continue;
-                }
+        if line.starts_with("diff --git ") {
+            section = PatchSection::Preamble;
+            return Some((line, PatchLine::Git));
+        }
+        if matches!(section, PatchSection::Preamble | PatchSection::BetweenHunks)
+            && line.starts_with("--- ")
+        {
+            if let Some(next) = lines.next_if(|next| next.starts_with("+++ ")) {
+                let between = matches!(section, PatchSection::BetweenHunks);
+                section = PatchSection::Body;
+                return Some((line, PatchLine::Header { next, between }));
             }
         }
-        if old_header.is_some() {
-            if let Some(path) = line.strip_prefix("+++ ") {
-                let new_path = clean_path(path);
-                let old_path = old_header.take().unwrap_or_default();
-                let path = if new_path.is_empty() || new_path == "/dev/null" {
-                    old_path.clone()
+        section.advance(line);
+        Some((line, PatchLine::Content))
+    })
+}
+
+pub(crate) fn count_patch(patch: &str, total: &mut LineChanges) {
+    for (line, kind) in patch_lines(patch) {
+        if matches!(kind, PatchLine::Content) {
+            if line.starts_with('+') {
+                total.additions += 1;
+            } else if line.starts_with('-') {
+                total.deletions += 1;
+            }
+        }
+    }
+}
+
+fn parse_patch(patch: &str, fallback: Option<&str>) -> Vec<TurnFile> {
+    let mut files = Vec::new();
+    let mut current = None;
+    for (line, kind) in patch_lines(patch) {
+        match kind {
+            PatchLine::Native(path) => {
+                flush(&mut files, &mut current);
+                current = Some(TurnFile::recorded(path.to_owned()));
+            }
+            PatchLine::Git => flush(&mut files, &mut current),
+            PatchLine::Header { next, between } => {
+                if between {
+                    flush(&mut files, &mut current);
+                }
+                let new_path = clean_path(&next[4..]);
+                let file = current.get_or_insert_with(|| TurnFile::recorded(String::new()));
+                file.path = if new_path.is_empty() {
+                    clean_path(&line[4..])
                 } else {
                     new_path
                 };
-                if current.as_ref().is_none_or(|file| file.path != path) {
-                    flush(&mut files, &mut current);
-                    current = Some(TurnFile {
-                        path,
-                        additions: Some(0),
-                        deletions: Some(0),
-                        patch: String::new(),
-                    });
-                }
-                if !old_path.is_empty() {
-                    push_line(current.as_mut().unwrap(), &format!("--- a/{old_path}"));
-                }
-                push_line(current.as_mut().unwrap(), line);
-                hunk = false;
+                push_line(file, line);
+                push_line(file, next);
                 continue;
             }
-        }
-        if line.starts_with("diff --git ") {
-            continue;
-        }
-        if current.is_none() {
-            let Some(path) = fallback.filter(|path| !path.trim().is_empty()) else {
-                continue;
-            };
-            current = Some(TurnFile {
-                path: path.to_owned(),
-                additions: Some(0),
-                deletions: Some(0),
-                patch: String::new(),
-            });
-        }
-        let file = current.as_mut().unwrap();
-        if line.starts_with("@@") {
-            hunk = true;
-        } else if hunk || file.patch.is_empty() {
-            if line.starts_with('+') && !line.starts_with("+++") {
-                file.additions = Some(file.additions.unwrap_or_default().saturating_add(1));
-            } else if line.starts_with('-') && !line.starts_with("---") {
-                file.deletions = Some(file.deletions.unwrap_or_default().saturating_add(1));
+            PatchLine::Content
+                if line.starts_with("*** Begin Patch") || line.starts_with("*** End Patch") =>
+            {
+                continue
             }
+            PatchLine::Content => {}
+        }
+        let file = current
+            .get_or_insert_with(|| TurnFile::recorded(fallback.unwrap_or_default().to_owned()));
+        if line.starts_with('+') {
+            file.additions = Some(file.additions.unwrap_or_default().saturating_add(1));
+        } else if line.starts_with('-') {
+            file.deletions = Some(file.deletions.unwrap_or_default().saturating_add(1));
         }
         if !line.starts_with("\\ No newline") {
             push_line(file, line);

@@ -126,9 +126,6 @@ impl Request {
     }
 
     pub fn apply(self, app: &mut Workspace) -> Reply {
-        if !app.restored() {
-            return error(503, "Restoring workspace");
-        }
         let id = match self {
             Self::Machines => return (200, Value::Array(app.remote.saved.ssh_machines.iter()
                 .map(|(id,m)| json!({"id":id,"name":m.name,"address":m.display_address()})).chain(crate::boat::machines(app)).collect())),
@@ -324,10 +321,11 @@ fn messages(app: &mut Workspace, i: usize, page: Page) -> Reply {
     let more = start > 0 || s.next_cursor().is_some();
     let next_offset = more.then_some(entries.len() - start);
     let next_cursor = more.then(|| s.transcript_cursor(&entries[start]));
-    (
-        200,
-        json!({"messages":messages,"next_offset":next_offset,"next_cursor":next_cursor}),
-    )
+    let mut body = serde_json::Map::new();
+    body.insert("messages".into(), Value::Array(messages));
+    body.insert("next_offset".into(), json!(next_offset));
+    body.insert("next_cursor".into(), json!(next_cursor));
+    (200, Value::Object(body))
 }
 
 pub(super) fn spec() -> Value {

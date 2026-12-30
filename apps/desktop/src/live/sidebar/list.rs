@@ -13,12 +13,17 @@ use crate::{Workspace, live::Live, ui};
 struct Window {
     shown: bool,
     rows: Vec<FeedSession>,
+    calendar: bool,
 }
 
 #[derive(Default)]
 pub(super) struct Visible(HashMap<Option<group::Group>, Window>);
 
 impl Visible {
+    pub(super) fn calendar(&self) -> bool {
+        self.0.get(&None).is_some_and(|window| window.calendar)
+    }
+
     pub(super) fn rows(&self) -> impl Iterator<Item = &FeedSession> {
         self.0.values().filter(|w| w.shown).flat_map(|w| &w.rows)
     }
@@ -26,6 +31,7 @@ impl Visible {
     pub(super) fn retain(&mut self, rows: &[FeedSession]) {
         for window in self.0.values_mut() {
             window.rows.retain(|row| rows.contains(row));
+            window.calendar &= !rows.is_empty();
         }
     }
 
@@ -39,10 +45,22 @@ impl Visible {
         self.0.entry(Some(group)).or_default().shown = shown;
     }
 
-    pub(super) fn update(&mut self, section: Option<group::Group>, rows: Vec<FeedSession>) {
+    pub(super) fn update(
+        &mut self,
+        section: Option<group::Group>,
+        rows: Vec<FeedSession>,
+        calendar: bool,
+    ) {
         if section.is_none() {
             self.0.clear();
-            self.0.insert(None, Window { shown: true, rows });
+            self.0.insert(
+                None,
+                Window {
+                    shown: true,
+                    rows,
+                    calendar,
+                },
+            );
         } else {
             self.0.remove(&None);
             self.0.entry(section).or_default().rows = rows;
@@ -238,10 +256,16 @@ fn window(
         .virtual_overscan(0.2, 0.1)
         .virtual_rows_version(&items[range])
         .on_visible_rows(move |s: &mut Workspace, range| {
+            // Folded date headings still need a wake even when no thread is mounted.
+            let calendar =
+                section.is_none() && grouped && !range.is_empty() && !live(s).panels.archived;
             let rows = range
                 .filter_map(|i| visible.get(start + i).and_then(Item::thread).cloned())
                 .collect();
-            live_mut(s).feed.visible.update(section.clone(), rows);
+            live_mut(s)
+                .feed
+                .visible
+                .update(section.clone(), rows, calendar);
             false
         })
 }

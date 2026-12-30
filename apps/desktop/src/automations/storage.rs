@@ -201,9 +201,7 @@ pub(super) fn view(a: &super::State, k: &Kit) -> El {
         );
         for group in project.chunk_by(|a, b| a.definition == b.definition) {
             let id = group[0].definition.clone();
-            let has_removable = group.iter().any(|item| item.skip.is_none());
-            let expanded =
-                (state.reviewing && has_removable) || state.expanded.as_ref() == Some(&id);
+            let expanded = state.reviewing || state.expanded.as_ref() == Some(&id);
             let name = a
                 .definition(&id)
                 .map_or(&group[0].name, |def| &def.spec.name);

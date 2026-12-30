@@ -47,7 +47,6 @@
             '';
           };
           linuxLibraries = with pkgs; [
-            openssl
             fontconfig
             libxkbcommon
             libX11
@@ -59,6 +58,22 @@
             vulkan-loader
             wayland
           ];
+          linuxTestSession = pkgs.writeShellScript "caelum-test-session" ''
+            set -eu
+            if [[ -z ''${XDG_RUNTIME_DIR:-} ]]; then
+              XDG_RUNTIME_DIR=$(mktemp -d)
+              export XDG_RUNTIME_DIR
+              trap 'rm -rf "$XDG_RUNTIME_DIR"' EXIT
+            fi
+            # Headless builders may have a Vulkan loader but no system ICD.
+            if [[ -z ''${VK_DRIVER_FILES:-} && -z ''${VK_ICD_FILENAMES:-} ]]; then
+              shopt -s failglob
+              drivers=(${pkgs.mesa.out}/share/vulkan/icd.d/lvp_icd*.json)
+              export VK_DRIVER_FILES="''${drivers[0]}"
+            fi
+            ${pkgs.dbus}/bin/dbus-run-session \
+              --config-file=${pkgs.dbus}/share/dbus-1/session.conf -- "$@"
+          '';
         in
         {
           default = pkgs.mkShell {
@@ -72,6 +87,7 @@
             ] ++ pkgs.lib.optionals pkgs.stdenv.hostPlatform.isLinux (with pkgs; [
               dbus
               desktop-file-utils
+              openssh
               xdg-utils
             ]);
 
@@ -79,6 +95,8 @@
 
             LD_LIBRARY_PATH = pkgs.lib.optionalString pkgs.stdenv.hostPlatform.isLinux
               (pkgs.lib.makeLibraryPath linuxLibraries);
+            TEST_SESSION = pkgs.lib.optionalString pkgs.stdenv.hostPlatform.isLinux
+              "${linuxTestSession}";
           };
         });
     };

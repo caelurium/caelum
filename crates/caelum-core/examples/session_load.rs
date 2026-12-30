@@ -160,7 +160,7 @@ fn read_kind(command: &Command) -> Option<&'static str> {
     Some(match command {
         Command::Resume(_) => "resume",
         Command::History(..) => "history",
-        Command::Details(_) => "details",
+        Command::Details(_) | Command::BranchDetails(_) => "details",
         Command::List(_) => "list",
         Command::ListArchived(_) => "archived",
         Command::Choices(_) => "choices",

@@ -18,6 +18,7 @@ pub(super) enum Availability {
 pub(super) struct Read {
     request: u64,
     revision: u64,
+    task_revision: u64,
 }
 
 impl Default for State {
@@ -138,6 +139,7 @@ impl Workspace {
         };
         session.error = None;
         let revision = session.revision;
+        let task_revision = session.conversation.task_revision;
         let command = if session.external.is_some() {
             if session.disconnected {
                 session.external = Some(super::ExternalSession::Connecting);
@@ -150,7 +152,14 @@ impl Workspace {
         let State::Idle(available) = std::mem::take(&mut self.sessions[index].history) else {
             unreachable!();
         };
-        self.sessions[index].history = State::Resuming(available, Read { request, revision });
+        self.sessions[index].history = State::Resuming(
+            available,
+            Read {
+                request,
+                revision,
+                task_revision,
+            },
+        );
     }
 
     pub fn older(&mut self, index: usize) {
@@ -174,11 +183,19 @@ impl Workspace {
         };
         let cursor = cursor.clone();
         let revision = session.revision;
+        let task_revision = session.conversation.task_revision;
         let request = self.request(
             Command::History(key, Some(cursor.clone())),
             Pending::History(index),
         );
-        self.sessions[index].history = State::Paging(cursor, Read { request, revision });
+        self.sessions[index].history = State::Paging(
+            cursor,
+            Read {
+                request,
+                revision,
+                task_revision,
+            },
+        );
     }
 
     pub(super) fn fail_history(&mut self, index: usize, request: u64, error: String) {
@@ -217,6 +234,7 @@ impl Workspace {
             Read {
                 request: owner,
                 revision,
+                ..
             },
         ) = &session.history
         else {
@@ -256,11 +274,12 @@ impl Workspace {
         }
         if needs_page {
             let request = self.request(Command::History(key, None), Pending::History(index));
-            let State::Resuming(available, _) = std::mem::take(&mut self.sessions[index].history)
+            let State::Resuming(available, read) =
+                std::mem::take(&mut self.sessions[index].history)
             else {
                 unreachable!();
             };
-            self.sessions[index].history = State::Fetching(available, Read { request, revision });
+            self.sessions[index].history = State::Fetching(available, Read { request, ..read });
         }
     }
 
@@ -281,9 +300,17 @@ impl Workspace {
         }
         let revision = read.revision;
         let loaded = session.loaded();
-        session
-            .conversation
-            .history(session.scope.provider, &page.data, older || !loaded);
+        // The first page precedes live rows, but can still seed a missing plan.
+        // A live plan may have no transcript row (e.g. todo.updated).
+        let replay_tasks = !older
+            && (loaded || session.conversation.tasks.is_empty())
+            && session.conversation.task_revision == read.task_revision;
+        session.conversation.history_page(
+            session.scope.provider,
+            &page.data,
+            older || !loaded,
+            replay_tasks,
+        );
         if session.scope.provider == Provider::OpenCode {
             session.reconcile_shell_history(&mut self.services);
             for message in &page.data {

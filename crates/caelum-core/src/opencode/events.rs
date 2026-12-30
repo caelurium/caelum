@@ -31,11 +31,11 @@ pub(super) fn spawn_event_listener(
         let request = server.authenticate(server.event_client.get(url));
         let result = request.send();
         let Ok(response) = result else {
-            publish_disconnected(&server, &project_path, &approvals, &questions, &subscribers);
+            disconnect_checkout(&server, &project_path, &approvals, &questions, &subscribers);
             return;
         };
         if !response.status().is_success() {
-            publish_disconnected(&server, &project_path, &approvals, &questions, &subscribers);
+            disconnect_checkout(&server, &project_path, &approvals, &questions, &subscribers);
             return;
         }
 
@@ -45,7 +45,7 @@ pub(super) fn spawn_event_listener(
             &mut reader,
             || server.alive.load(Ordering::Acquire),
             |payload| {
-                let Ok(mut event) = parse_event(&payload, &project_path) else {
+                let Ok(mut event) = parse_event(payload, &project_path) else {
                     return;
                 };
 
@@ -105,6 +105,10 @@ pub(super) fn spawn_event_listener(
                     request_permission(server, &approvals, project_path, &subscribers, &event.data);
                 }
                 match event.event_type.as_str() {
+                    "location.shutdown" | "config.updated" => {
+                        // A location can reload its MCP servers without closing our stream.
+                        *server.mcp_registered.lock().unwrap() = false;
+                    }
                     "permission.replied" => {
                         if let (Some(session), Some(request)) = (
                             event.data["sessionID"].as_str(),
@@ -140,7 +144,7 @@ pub(super) fn spawn_event_listener(
                 publish_event(&subscribers, event);
             },
         );
-        publish_disconnected(&server, &project_path, &approvals, &questions, &subscribers);
+        disconnect_checkout(&server, &project_path, &approvals, &questions, &subscribers);
     });
     receiver
         .recv_timeout(SERVER_START_TIMEOUT)
@@ -170,16 +174,6 @@ fn matches_dir(server: &OpenCodeServer, directory: &str, path: &Path) -> bool {
     } else {
         directory_matches(directory, path)
     }
-}
-
-fn publish_disconnected(
-    server: &OpenCodeServer,
-    project_path: &Path,
-    approvals: &ApprovalBroker,
-    questions: &QuestionBroker,
-    subscribers: &EventSubscribers,
-) {
-    disconnect_checkout(server, project_path, approvals, questions, subscribers);
 }
 
 fn disconnect_checkout(

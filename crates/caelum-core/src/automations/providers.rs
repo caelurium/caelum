@@ -5,24 +5,25 @@ use std::{
     env,
     io::Read,
     path::{Path, PathBuf},
-    process::{Child, Command, ExitStatus, Stdio},
+    process::{Command, ExitStatus},
     sync::mpsc,
     thread,
     time::{Duration, Instant},
 };
 
 use super::{
+    executor::process::{configure_capture, kill_process_group, terminate},
     executor::{prepare_checkout, Outcome},
     AutomationProvider, Policy,
 };
 
-mod antigravity;
-mod opencode;
+pub(super) mod antigravity;
+pub(super) mod opencode;
 #[cfg(all(test, unix))]
 mod tests;
 
 pub(super) const PROVIDER_TIMEOUT: Duration = Duration::from_secs(20 * 60);
-const PREFLIGHT_TIMEOUT: Duration = Duration::from_secs(10);
+pub(super) const PREFLIGHT_TIMEOUT: Duration = Duration::from_secs(10);
 const READER_GRACE: Duration = Duration::from_secs(2);
 const STDOUT_LIMIT: usize = 16 * 1024 * 1024;
 const STDERR_LIMIT: usize = 256 * 1024;
@@ -77,14 +78,6 @@ pub(super) fn execute(
     }
 }
 
-pub(super) fn failed(message: impl Into<String>) -> Outcome {
-    Outcome {
-        result: Err(message.into()),
-        checkout: None,
-        session_id: None,
-    }
-}
-
 pub(super) fn failed_checkout(message: impl Into<String>, checkout: PathBuf) -> Outcome {
     Outcome {
         result: Err(message.into()),
@@ -119,19 +112,10 @@ pub(super) fn run(mut command: Command, timeout: Duration) -> Result<Captured, S
     if super::cancellation::requested() {
         return Err("Cancelled".into());
     }
-    command
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-    #[cfg(unix)]
-    {
-        use std::os::unix::process::CommandExt;
-        command.process_group(0);
-    }
+    configure_capture(&mut command);
     let mut child = command
         .spawn()
         .map_err(|error| format!("could not start provider process: {error}"))?;
-    #[cfg(unix)]
     let process_group = child.id() as i32;
     let stdout = child
         .stdout
@@ -170,10 +154,7 @@ pub(super) fn run(mut command: Command, timeout: Duration) -> Result<Captured, S
         }
     };
 
-    #[cfg(unix)]
-    if let Some(group) = rustix::process::Pid::from_raw(process_group) {
-        let _ = rustix::process::kill_process_group(group, rustix::process::Signal::KILL);
-    }
+    kill_process_group(process_group);
     let stdout = stdout_receiver
         .recv_timeout(READER_GRACE)
         .map_err(|_| "provider stdout did not close".to_owned())?;
@@ -195,17 +176,6 @@ pub(super) fn run(mut command: Command, timeout: Duration) -> Result<Captured, S
         stderr: stderr.bytes,
         stdout_truncated: stdout.truncated,
     })
-}
-
-fn terminate(child: &mut Child, process_group: i32) {
-    #[cfg(unix)]
-    if let Some(group) = rustix::process::Pid::from_raw(process_group) {
-        let _ = rustix::process::kill_process_group(group, rustix::process::Signal::KILL);
-    }
-    #[cfg(not(unix))]
-    let _ = process_group;
-    let _ = child.kill();
-    let _ = child.wait();
 }
 
 fn read_pipe(mut pipe: impl Read, limit: usize, mut output: Pipe) -> Pipe {
@@ -238,6 +208,18 @@ pub(super) fn stdout(captured: &Captured) -> Result<&str, String> {
     }
     std::str::from_utf8(&captured.stdout)
         .map_err(|error| format!("provider output was not valid UTF-8: {error}"))
+}
+
+pub(super) fn parse_version(text: &str) -> Option<semver::Version> {
+    text.split_whitespace().find_map(|token| {
+        let token = token.trim_start_matches('v');
+        token
+            .chars()
+            .next()
+            .is_some_and(|character| character.is_ascii_digit())
+            .then(|| semver::Version::parse(token).ok())
+            .flatten()
+    })
 }
 
 pub(super) fn stderr_tail(captured: &Captured) -> String {
@@ -368,6 +350,25 @@ pub(super) struct PreparedCheckout {
     pub(super) git_file: Vec<u8>,
 }
 
+impl PreparedCheckout {
+    fn finish(
+        self,
+        policy: Policy,
+        result: Result<String, String>,
+        session_id: Option<String>,
+    ) -> Outcome {
+        let verification = match policy {
+            Policy::ReadOnly => verify_checkout_unchanged(&self.root, &self.git_file),
+            Policy::WorktreeWrite => verify_git_metadata(&self.root, &self.git_file),
+        };
+        Outcome {
+            result: verification.and(result),
+            checkout: Some(self.checkout),
+            session_id,
+        }
+    }
+}
+
 fn read_git_pointer(checkout: &Path) -> Result<Vec<u8>, String> {
     let path = checkout.join(".git");
     let metadata = std::fs::symlink_metadata(&path)
@@ -388,11 +389,11 @@ pub(super) fn prepare_checkout_for_run(
 ) -> Result<PreparedCheckout, Outcome> {
     let primary = match repository_root(project) {
         Ok(primary) => primary,
-        Err(error) => return Err(failed(error)),
+        Err(error) => return Err(Outcome::failed(error)),
     };
     let checkout = match prepare_checkout(project, run_id, base_oid, repository, pull_request) {
         Ok(checkout) => checkout,
-        Err(error) => return Err(failed(error)),
+        Err(error) => return Err(Outcome::failed(error)),
     };
     let resolved = match std::fs::canonicalize(&checkout) {
         Ok(resolved) => resolved,
@@ -444,24 +445,7 @@ pub(super) fn verify_git_metadata(checkout: &Path, git_file: &[u8]) -> Result<()
 
 pub(super) fn verify_checkout_unchanged(checkout: &Path, git_file: &[u8]) -> Result<(), String> {
     verify_git_metadata(checkout, git_file)?;
-    let mut command = git_preflight_command(checkout);
-    command.args([
-        "status",
-        "--porcelain=v2",
-        "-z",
-        "--untracked-files=all",
-        "--ignored=matching",
-        "--no-renames",
-    ]);
-    let captured = run(command, PREFLIGHT_TIMEOUT)
-        .map_err(|error| format!("could not verify the read-only checkout: {error}"))?;
-    if !captured.status.success() {
-        return Err(format!(
-            "could not verify the read-only checkout: {}",
-            stderr_tail(&captured)
-        ));
-    }
-    if captured.stdout.is_empty() {
+    if super::executor::worktree::checkout_is_clean(checkout)? {
         Ok(())
     } else {
         Err("Read-only automation modified its managed checkout.".to_owned())

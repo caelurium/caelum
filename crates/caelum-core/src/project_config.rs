@@ -258,13 +258,15 @@ fn apply_defaults(
     value: &str,
     line_no: usize,
 ) -> Result<(), String> {
-    let parsed = parse_string(value, line_no)?;
-    let trimmed = parsed.trim();
+    let parse = || {
+        parse_string(value, line_no).map(|s| {
+            let trimmed = s.trim();
+            (!trimmed.is_empty()).then(|| trimmed.to_owned())
+        })
+    };
     match key {
         "provider" => {
-            if trimmed.is_empty() {
-                defaults.provider = None;
-            } else {
+            if let Some(trimmed) = parse()? {
                 defaults.provider = Some(match trimmed.to_ascii_lowercase().as_str() {
                     "codex" => Provider::Codex,
                     "opencode" => Provider::OpenCode,
@@ -275,11 +277,13 @@ fn apply_defaults(
                         ));
                     }
                 });
+            } else {
+                defaults.provider = None;
             }
         }
-        "model" => defaults.model = (!trimmed.is_empty()).then(|| trimmed.to_owned()),
-        "effort" => defaults.effort = (!trimmed.is_empty()).then(|| trimmed.to_owned()),
-        "agent" => defaults.agent = (!trimmed.is_empty()).then(|| trimmed.to_owned()),
+        "model" => defaults.model = parse()?,
+        "effort" => defaults.effort = parse()?,
+        "agent" => defaults.agent = parse()?,
         _ => {}
     }
     Ok(())

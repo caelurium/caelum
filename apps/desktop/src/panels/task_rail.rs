@@ -79,12 +79,26 @@ pub fn task_rail(s: &Workspace, k: &Kit, index: usize, padding: f32, split: bool
     let total = rail.total_count();
     let finished = rail.all_finished();
     let active = rail.active_step();
-    let summary_title = if finished {
-        "All steps completed".to_owned()
-    } else if let Some(step) = active {
-        step.title.clone()
+    let succeeded = done == total;
+    let (status, summary_title) = if let Some(step) = active {
+        (step.status, step.title.clone())
+    } else if succeeded {
+        (TaskStepStatus::Done, "All steps completed".to_owned())
     } else {
-        "Execution plan".to_owned()
+        let failed = rail
+            .steps
+            .iter()
+            .filter(|step| step.status == TaskStepStatus::Failed)
+            .count();
+        let skipped = total - done - failed;
+        match (failed, skipped) {
+            (0, _) => (TaskStepStatus::Skipped, format!("{skipped} skipped")),
+            (_, 0) => (TaskStepStatus::Failed, format!("{failed} failed")),
+            _ => (
+                TaskStepStatus::Failed,
+                format!("{failed} failed, {skipped} skipped"),
+            ),
+        }
     };
     let active_elapsed = active
         .and_then(|step| step.elapsed_ms(now, working))
@@ -96,19 +110,10 @@ pub fn task_rail(s: &Workspace, k: &Kit, index: usize, padding: f32, split: bool
         0.0
     };
 
-    let status = status_indicator(
-        if finished {
-            TaskStepStatus::Done
-        } else if rail.has_running_step() {
-            TaskStepStatus::InProgress
-        } else {
-            TaskStepStatus::Pending
-        },
-        k,
-    );
+    let status = status_indicator(status, k);
     let done_badge = text(format!("{done}/{total} done"))
         .font(k.ty.mono)
-        .color(if finished {
+        .color(if succeeded {
             k.c.success.fg
         } else {
             k.c.text_muted
@@ -121,7 +126,7 @@ pub fn task_rail(s: &Workspace, k: &Kit, index: usize, padding: f32, split: bool
         .font(k.ty.small_medium)
         .color(k.c.text_base)
         .truncate()
-        .help_when_truncated(summary_title)
+        .help_when_truncated(&summary_title)
         .grow(1.0)
         .min_w(0.0);
     let elapsed = active_elapsed.map(|value| text(value).font(k.ty.mono).color(k.c.text_faint));
@@ -137,7 +142,7 @@ pub fn task_rail(s: &Workspace, k: &Kit, index: usize, padding: f32, split: bool
                 .w_frac(progress_fraction)
                 .min_w(2.0)
                 .h_full()
-                .fill(if finished {
+                .fill(if succeeded {
                     k.c.success.fg
                 } else {
                     k.c.text_accent
@@ -190,7 +195,9 @@ pub fn task_rail(s: &Workspace, k: &Kit, index: usize, padding: f32, split: bool
     };
     let header_trigger = ui::inline_action(header, k)
         .key(format!("{prefix}-task-rail-toggle-{index}"))
-        .label(format!("Task rail: {done} of {total} done"))
+        .label(format!(
+            "Task rail: {done} of {total} done, {summary_title}"
+        ))
         .expanded(expanded)
         .on_press(move |s: &mut Workspace| {
             let l = live_mut(s);
@@ -212,7 +219,7 @@ pub fn task_rail(s: &Workspace, k: &Kit, index: usize, padding: f32, split: bool
         .gap(4.0)
         .child(header_trigger)
         .children(finished.then(|| {
-            quiet_button(&glyphs::CLOSE, "Dismiss completed plan")
+            quiet_button(&glyphs::CLOSE, "Dismiss plan")
                 .on_press(move |s: &mut Workspace| {
                     let l = live_mut(s);
                     let now = caelum_core::application::presentation::now();
@@ -271,11 +278,12 @@ fn step_row(
 ) -> El {
     let l = live(s);
     let can_steer = step.status == TaskStepStatus::Pending;
-    let steering_open = l
+    let steering = l
         .task_rail
         .steering
         .as_ref()
-        .is_some_and(|(i, id, _)| *i == index && id == &step.id);
+        .filter(|(i, id, _)| *i == index && id == &step.id);
+    let steering_open = steering.is_some();
     let elapsed = step.elapsed_ms(now, working).map(format_elapsed);
 
     let title_color = match step.status {
@@ -335,11 +343,7 @@ fn step_row(
         base_row.key(format!("{prefix}-task-step-{index}-{}", step.id))
     };
 
-    if !steering_open {
-        return row_el;
-    }
-
-    let Some((_, _, edit)) = l.task_rail.steering.as_ref() else {
+    let Some((_, _, edit)) = steering else {
         return row_el;
     };
     let can_send_note = !edit.text.trim().is_empty();

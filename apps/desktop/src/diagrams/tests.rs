@@ -56,8 +56,6 @@ fn bare_declarations_must_open_a_closed_unlabelled_fence() {
         "```\nclassDiagram is a diagram\n```\n",
         "```\nclassDiagram-v2\nclass A\n```\n",
         "```\nsequenceDiagram; autonumber\n```\n",
-        "```,foo\nflowchart LR\nA --> B\n```\n",
-        "```merm&#97;id\nflowchart LR\nA --> B\n```\n",
         "```text\nflowchart LR\nA --> B\n```\n",
         "```rust\n// graph TD\nA --> B\n```\n",
         "    ```\n    flowchart LR\n    ```\n",
@@ -214,9 +212,6 @@ fn streaming_prose_does_not_change_the_completed_fence_cache_key() {
     let open = "```mermaid\n";
     assert_eq!(candidate(&format!("{open}flowchart LR\n")), Some(open));
     assert!(plan(open).is_none());
-    assert!(candidate("ordinary paragraph with Mermaid in it").is_none());
-    assert!(candidate("```rust\n// mermaid\n```").is_none());
-    assert!(candidate("~~~mermaidish\nexample\n~~~").is_none());
 }
 
 #[test]

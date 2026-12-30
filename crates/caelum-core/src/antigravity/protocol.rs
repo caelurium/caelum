@@ -8,6 +8,7 @@ use caelum_protocol::{
     SessionHistoryPage,
 };
 use serde_json::{json, Value};
+use time::{format_description::well_known::Rfc3339, OffsetDateTime};
 
 use super::{metadata::SessionMetadataStore, SessionOptionState};
 
@@ -269,17 +270,21 @@ pub(crate) fn parse_available_commands(update: &Value) -> Vec<OpenCodeCommandInf
 }
 
 pub(super) fn prompt_blocks(prompt: &str) -> Vec<Value> {
-    let (body, attachments) = crate::application::split_context(prompt);
     let mut blocks = Vec::new();
+    let text = prompt_text(prompt, |mime, data| {
+        blocks.push(json!({"type": "image", "mimeType": mime, "data": data}));
+    });
+    blocks.insert(0, json!({ "type": "text", "text": text }));
+    blocks
+}
+
+pub(crate) fn prompt_text(prompt: &str, mut image: impl FnMut(&str, &str)) -> String {
+    let (body, attachments) = crate::application::split_context(prompt);
     let mut text = body.to_owned();
     for attachment in attachments {
         if attachment.kind == crate::application::AttachmentKind::Image {
             if let Some((mime, data)) = parse_data_url(&attachment.content) {
-                blocks.push(json!({
-                    "type": "image",
-                    "mimeType": mime,
-                    "data": data,
-                }));
+                image(mime, data);
                 continue;
             }
         }
@@ -291,8 +296,7 @@ pub(super) fn prompt_blocks(prompt: &str) -> Vec<Value> {
             attachment.path, attachment.content
         ));
     }
-    blocks.insert(0, json!({ "type": "text", "text": text }));
-    blocks
+    text
 }
 
 fn parse_data_url(url: &str) -> Option<(&str, &str)> {
@@ -332,63 +336,32 @@ pub(super) fn history_from_updates(
     project_path: Option<&Path>,
 ) -> SessionHistoryPage {
     let mut data: Vec<Value> = Vec::new();
-    let mut tool_positions: HashMap<String, usize> = HashMap::new();
-    let mut raw_tools: HashMap<String, Value> = HashMap::new();
+    let mut tool_positions: HashMap<&str, usize> = HashMap::new();
+    let mut plan_position = None;
     let mut counter: u64 = 0;
 
     for update in updates {
         let kind = update["sessionUpdate"].as_str().unwrap_or_default();
         match kind {
-            "user_message_chunk" => {
+            "user_message_chunk" | "agent_message_chunk" | "agent_thought_chunk" => {
+                let role = match kind {
+                    "user_message_chunk" => "user",
+                    "agent_message_chunk" => "assistant",
+                    _ => "reasoning",
+                };
                 let text = chunk_text(update);
                 if text.is_empty() {
                     continue;
                 }
-                if let Some(last) = data.last_mut().filter(|item| item["type"] == "user") {
-                    if let Some(existing) = last["text"].as_str().map(str::to_owned) {
-                        last["text"] = Value::String(format!("{existing}{text}"));
+                if let Some(last) = data.last_mut().filter(|item| item["type"] == role) {
+                    if let Value::String(existing) = &mut last["text"] {
+                        existing.push_str(&text);
                     }
                 } else {
                     counter += 1;
                     data.push(json!({
-                        "id": format!("acp-user-{counter}"),
-                        "type": "user",
-                        "text": text,
-                    }));
-                }
-            }
-            "agent_message_chunk" => {
-                let text = chunk_text(update);
-                if text.is_empty() {
-                    continue;
-                }
-                if let Some(last) = data.last_mut().filter(|item| item["type"] == "assistant") {
-                    if let Some(existing) = last["text"].as_str().map(str::to_owned) {
-                        last["text"] = Value::String(format!("{existing}{text}"));
-                    }
-                } else {
-                    counter += 1;
-                    data.push(json!({
-                        "id": format!("acp-assistant-{counter}"),
-                        "type": "assistant",
-                        "text": text,
-                    }));
-                }
-            }
-            "agent_thought_chunk" => {
-                let text = chunk_text(update);
-                if text.is_empty() {
-                    continue;
-                }
-                if let Some(last) = data.last_mut().filter(|item| item["type"] == "reasoning") {
-                    if let Some(existing) = last["text"].as_str().map(str::to_owned) {
-                        last["text"] = Value::String(format!("{existing}{text}"));
-                    }
-                } else {
-                    counter += 1;
-                    data.push(json!({
-                        "id": format!("acp-reasoning-{counter}"),
-                        "type": "reasoning",
+                        "id": format!("acp-{role}-{counter}"),
+                        "type": role,
                         "text": text,
                     }));
                 }
@@ -397,29 +370,13 @@ pub(super) fn history_from_updates(
                 let Some(tool_id) = update["toolCallId"].as_str().filter(|s| !s.is_empty()) else {
                     continue;
                 };
-                let raw_state = raw_tools
-                    .entry(tool_id.to_owned())
-                    .or_insert_with(|| Value::Object(serde_json::Map::new()));
-                super::tools::merge_raw_tool(raw_state, update);
-                let normalized =
-                    super::tools::normalize_tool(raw_state, project_path, Some(session_id));
-                let item = json!({
-                    "id": format!("acp-tool-{tool_id}"),
-                    "type": "tool",
-                    "toolCallId": tool_id,
-                    "name": normalized.name,
-                    "status": normalized.status,
-                    "input": normalized.input,
-                    "output": normalized.output,
-                    "error": normalized.error,
-                    "metadata": normalized.metadata,
+                // Keep the first event's position. Replayed intermediate states
+                // are never displayed, so defer parsing and diffing until the end.
+                let pos = tool_positions.entry(tool_id).or_insert_with(|| {
+                    data.push(Value::Null);
+                    data.len() - 1
                 });
-                if let Some(&pos) = tool_positions.get(tool_id) {
-                    data[pos] = item;
-                } else {
-                    tool_positions.insert(tool_id.to_owned(), data.len());
-                    data.push(item);
-                }
+                super::tools::merge_raw_tool(&mut data[*pos], update);
             }
             "plan" => {
                 if let Some(entries) = update["entries"].as_array() {
@@ -435,10 +392,10 @@ pub(super) fn history_from_updates(
                             "error": "",
                             "metadata": Value::Null,
                         });
-                        if let Some(&pos) = tool_positions.get("plan") {
+                        if let Some(pos) = plan_position {
                             data[pos] = item;
                         } else {
-                            tool_positions.insert("plan".into(), data.len());
+                            plan_position = Some(data.len());
                             data.push(item);
                         }
                     }
@@ -456,6 +413,22 @@ pub(super) fn history_from_updates(
             }
             _ => {}
         }
+    }
+
+    for (tool_id, pos) in tool_positions {
+        let tool = super::tools::normalize_tool(data[pos].take(), project_path, Some(session_id));
+        let mut item = json!({
+            "id": format!("acp-tool-{tool_id}"),
+            "type": "tool",
+            "toolCallId": tool_id,
+        });
+        item["name"] = tool.name.into();
+        item["status"] = tool.status.into();
+        item["input"] = tool.input.into();
+        item["output"] = tool.output.into();
+        item["error"] = tool.error.into();
+        item["metadata"] = tool.metadata;
+        data[pos] = item;
     }
 
     SessionHistoryPage {
@@ -484,46 +457,34 @@ fn parse_timestamp_ms(value: &Value) -> Option<u64> {
         return Some(ms);
     }
     let text = value.as_str()?;
-    let (date, rest) = text.split_once('T')?;
-    let mut d = date.split('-');
-    let year: i64 = d.next()?.parse().ok()?;
-    let month: u32 = d.next()?.parse().ok()?;
-    let day: u32 = d.next()?.parse().ok()?;
-    if !(1..=12).contains(&month) || !(1..=31).contains(&day) {
-        return None;
-    }
-    let time_part = rest.strip_suffix('Z').unwrap_or(rest);
-    let time_core = time_part.split(['+', '-']).next()?;
-    let mut t = time_core.split(':');
-    let hour: u64 = t.next()?.parse().ok()?;
-    let minute: u64 = t.next()?.parse().ok()?;
-    let sec_str = t.next()?;
-    let (sec, frac) = sec_str.split_once('.').unwrap_or((sec_str, ""));
-    let second: u64 = sec.parse().ok()?;
-    let millis: u64 = if frac.is_empty() {
-        0
-    } else {
-        let mut buf = frac.chars().take(3).collect::<String>();
-        while buf.len() < 3 {
-            buf.push('0');
-        }
-        buf.parse().ok()?
-    };
-    let days = days_from_civil(year, month, day);
-    let secs = days.checked_mul(86_400)? + (hour * 3600 + minute * 60 + second) as i64;
-    u64::try_from(secs)
-        .ok()?
-        .checked_mul(1000)?
-        .checked_add(millis)
+    let timestamp = OffsetDateTime::parse(text, &Rfc3339)
+        // Older sessions without an explicit offset were interpreted as UTC.
+        .or_else(|_| OffsetDateTime::parse(&format!("{text}Z"), &Rfc3339))
+        .ok()?;
+    u64::try_from(timestamp.unix_timestamp_nanos().div_euclid(1_000_000)).ok()
 }
 
-fn days_from_civil(year: i64, month: u32, day: u32) -> i64 {
-    let y = year - i64::from(month <= 2);
-    let era = if y >= 0 { y } else { y - 399 } / 400;
-    let yoe = (y - era * 400) as u64;
-    let m = u64::from(month);
-    let d = u64::from(day);
-    let doy = (153 * (if m > 2 { m - 3 } else { m + 9 }) + 2) / 5 + d - 1;
-    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
-    era * 146_097 + doe as i64 - 719_468
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn timestamps_apply_offsets_before_converting_to_epoch_milliseconds() {
+        for text in [
+            "1970-01-01T02:00:00.1234+02:00",
+            "1969-12-31T18:30:00.123-05:30",
+            "1970-01-01T00:00:00.123Z",
+            "1970-01-01T00:00:00.123",
+        ] {
+            assert_eq!(parse_timestamp_ms(&json!(text)), Some(123), "{text}");
+        }
+        for text in [
+            "2026-02-29T00:00:00Z",
+            "2026-01-01T24:00:00Z",
+            "2026-01-01T00:00:00+03:60",
+            "1969-12-31T23:59:59.999999Z",
+        ] {
+            assert_eq!(parse_timestamp_ms(&json!(text)), None, "{text}");
+        }
+    }
 }

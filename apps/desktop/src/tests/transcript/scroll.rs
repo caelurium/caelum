@@ -8,13 +8,7 @@ fn runtime() -> Runtime<Workspace> {
 }
 
 fn mounted(state: Workspace) -> Runtime<Workspace> {
-    let app = spec();
-    let mut rt = Runtime::new(state, app.view, (800.0, 948.0), Env::new(true, 2.0));
-    rt.poll = app.poll;
-    rt.on_key = app.on_key;
-    rt.set_font_families(app.families.0, app.families.1);
-    advance(&mut rt, 0.6);
-    rt
+    mount(state, (800.0, 948.0), 2.0, 0.6)
 }
 
 fn add_media_history(state: &mut Workspace) {

@@ -7,6 +7,8 @@ use super::{set_metadata, Conversation, Entry, EntryKind};
 use crate::application::subagents::{child_id, opencode_id};
 
 pub(super) mod codex;
+#[cfg(test)]
+mod tests;
 
 impl Conversation {
     /// The inbox and the live stream can deliver the same synthetic message.
@@ -64,7 +66,6 @@ impl Conversation {
                     entry.error = message.into();
                 } else {
                     entry.output = message.into();
-                    entry.history_output.clone_from(&entry.output);
                 }
             }
             set_report_time(entry, Some(at));
@@ -196,6 +197,19 @@ pub(super) fn report_order(entry: &Entry) -> (bool, Option<u64>) {
     (entry.complete(), observed_at(entry))
 }
 
+// Only the report travels to a new launch. Prompts, media and provider
+// metadata belong to the original entry, even when a page changes the join.
+struct Report {
+    index: usize,
+    call: Option<usize>,
+    child: String,
+    id: String,
+    status: String,
+    complete: bool,
+    at: Option<u64>,
+    output: String,
+}
+
 pub(super) fn reconcile(entries: &mut Vec<Entry>) {
     if entries
         .iter()
@@ -228,7 +242,8 @@ pub(super) fn reconcile(entries: &mut Vec<Entry>) {
                 return None;
             }
             let child = child_id(entry)?;
-            let mut report = entry.clone();
+            let mut at = observed_at(entry);
+            let mut output = String::new();
             let call = calls.get(child).and_then(|calls| {
                 // Delivery can replay an inbox result during the next run.
                 // Its original completion time still determines which calls it covers.
@@ -236,18 +251,16 @@ pub(super) fn reconcile(entries: &mut Vec<Entry>) {
                     .iter()
                     .find(|&&i| entries[i].metadata["subagentReport"] == entry.id)
                 {
-                    if entries[known].complete() && report.complete() {
-                        let at = observed_at(&entries[known]).or_else(|| observed_at(&report));
-                        set_report_time(&mut report, at);
-                        if report.output.is_empty() {
-                            report.output.clone_from(&entries[known].output);
+                    if entries[known].complete() && entry.complete() {
+                        at = observed_at(&entries[known]).or(at);
+                        if entry.output.is_empty() {
+                            output.clone_from(&entries[known].output);
                         }
                     }
-                    if observed_at(&report).is_none() {
+                    if at.is_none() {
                         return Some(known);
                     }
                 }
-                let at = observed_at(&report);
                 calls
                     .iter()
                     .copied()
@@ -257,56 +270,70 @@ pub(super) fn reconcile(entries: &mut Vec<Entry>) {
                     })
                     .max_by_key(|&i| (entries[i].started_at, i))
             });
-            Some((index, report, call))
+            Some(Report {
+                index,
+                call,
+                child: child.into(),
+                id: entry.metadata["subagentReport"]
+                    .as_str()
+                    .unwrap_or(&entry.id)
+                    .into(),
+                status: entry.status().into(),
+                complete: entry.complete(),
+                at,
+                output,
+            })
         })
         .collect();
-    for (index, entry, call) in &reports {
-        if entry.metadata["subagentReport"].is_string() && call.is_some_and(|call| call != *index) {
-            clear_report(&mut entries[*index]);
+    // Resolve every replay against the original outputs before moving any of
+    // them. Unmatched reports keep their output until the launch page arrives.
+    let mut consumed = HashSet::new();
+    for report in &mut reports {
+        let Some(call) = report.call else { continue };
+        let entry = &mut entries[report.index];
+        if !entry.output.is_empty() {
+            report.output = std::mem::take(&mut entry.output);
+        }
+        if entry.metadata["source"] == "subagent" {
+            consumed.insert(report.index);
+        }
+        if entry.metadata["subagentReport"].is_string() && call != report.index {
+            clear_report(entry);
         }
     }
-    reports.sort_by_key(|(index, entry, _)| (observed_at(entry), entry.complete(), *index));
-    let mut consumed = HashSet::new();
+    reports.sort_by_key(|report| (report.at, report.complete, report.index));
     let mut unmatched_progress = HashMap::new();
-    for (result, report, call) in reports {
-        let child = child_id(&report).unwrap();
-        let at = observed_at(&report);
-        if let Some(previous) = unmatched_progress.remove(child) {
+    for report in reports {
+        let at = report.at;
+        if let Some(previous) = unmatched_progress.remove(&report.child) {
             consumed.insert(previous);
         }
-        let Some(call) = call else {
-            if !report.complete() {
-                unmatched_progress.insert(child.to_owned(), result);
+        let Some(call) = report.call else {
+            if !report.complete {
+                unmatched_progress.insert(report.child, report.index);
             }
             continue;
         };
         let task = &mut entries[call];
-        if report.metadata["source"] == "subagent" {
-            consumed.insert(result);
-        }
-        let stale_progress = !report.complete() && task.complete() && !task.settled_by_parent();
+        let stale_progress = !report.complete && task.complete() && !task.settled_by_parent();
         let older_report = task.metadata["subagentReport"].is_string()
-            && report_order(task) > report_order(&report);
+            && report_order(task) > (report.complete, at);
         if stale_progress || older_report {
             continue;
         }
-        let report_id = report.metadata["subagentReport"]
-            .as_str()
-            .unwrap_or(&report.id);
-        task.set_progress(report.complete(), report.status().to_owned());
-        if !report.complete() {
+        task.set_progress(report.complete, report.status.clone());
+        if !report.complete {
             task.set_background();
         }
-        task.output.clone_from(&report.output);
-        task.history_output.clone_from(&task.output);
-        task.stream_output.clear();
-        task.metadata["status"] = report.status().into();
-        task.metadata["subagentReport"] = report_id.into();
+        task.output = report.output;
+        sync_report_output(task);
+        task.metadata["status"] = report.status.as_str().into();
+        task.metadata["subagentReport"] = report.id.into();
         set_report_time(task, at);
-        if !report.complete() {
+        if !report.complete {
             continue;
         }
-        for &earlier in &calls[child] {
+        for &earlier in &calls[&report.child] {
             if earlier == call {
                 continue;
             }
@@ -332,8 +359,8 @@ pub(super) fn reconcile(entries: &mut Vec<Entry>) {
             if !task.complete() && task.metadata["subagentReport"].is_string() {
                 clear_report(task);
             }
-            task.set_progress(true, report.status().to_owned());
-            task.metadata["status"] = report.status().into();
+            task.set_progress(true, report.status.clone());
+            task.metadata["status"] = report.status.as_str().into();
             task.metadata["ended"] = at.into();
         }
     }
@@ -345,10 +372,20 @@ pub(super) fn reconcile(entries: &mut Vec<Entry>) {
     });
 }
 
+fn sync_report_output(task: &mut Entry) {
+    // Only unfinished tasks accept deltas that need a replay prefix.
+    if task.complete() {
+        task.history_output = String::new();
+    } else {
+        task.history_output.clone_from(&task.output);
+    }
+    task.stream_output = String::new();
+}
+
 pub(super) fn clear_report(task: &mut Entry) {
-    task.output.clear();
-    task.history_output.clear();
-    task.stream_output.clear();
+    task.output = String::new();
+    task.history_output = String::new();
+    task.stream_output = String::new();
     let metadata = task.metadata.as_object_mut().unwrap();
     metadata.remove("subagentObservedAt");
     metadata.remove("subagentReport");

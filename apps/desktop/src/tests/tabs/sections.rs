@@ -30,17 +30,15 @@ fn switching_sections_preserves_the_interleaved_working_set_and_each_strip_order
     let mut rt = design_runtime("thread-tabs", (1512., 950.));
     let saved = [0, 4, 8, 3, 7, 9, 6].map(Local);
     assert_eq!(strip(&rt), PROJECTS);
-    for _ in 0..2 {
-        click(&mut rt, "nav-chats");
-        advance(&mut rt, 0.3);
-        assert_eq!(strip(&rt), CHATS);
-        assert!(rt.find("thread-switcher-trigger").is_none());
-        assert_eq!(live(&rt.state).app.open_tabs, saved);
-        click(&mut rt, "nav-chats");
-        advance(&mut rt, 0.3);
-        assert_eq!(strip(&rt), PROJECTS);
-        assert_eq!(live(&rt.state).app.open_tabs, saved);
-    }
+    click(&mut rt, "nav-chats");
+    advance(&mut rt, 0.3);
+    assert_eq!(strip(&rt), CHATS);
+    assert!(rt.find("thread-switcher-trigger").is_none());
+    assert_eq!(live(&rt.state).app.open_tabs, saved);
+    click(&mut rt, "nav-chats");
+    advance(&mut rt, 0.3);
+    assert_eq!(strip(&rt), PROJECTS);
+    assert_eq!(live(&rt.state).app.open_tabs, saved);
     assert_eq!(live(&rt.state).app.snapshot().open_tabs, saved);
 }
 

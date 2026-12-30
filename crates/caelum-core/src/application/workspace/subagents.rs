@@ -426,9 +426,7 @@ impl Workspace {
             session.title = task.description;
             session.origin = Some(origin);
             session.invalidate_history();
-            let index = self.sessions.len();
-            self.sessions.push(session);
-            index
+            self.push_session(session)
         };
         Some(index)
     }

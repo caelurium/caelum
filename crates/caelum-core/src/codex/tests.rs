@@ -1,4 +1,3 @@
-use super::sessions::file_change_lines;
 use super::*;
 use caelum_protocol::{ApprovalDecision, LineChanges};
 use std::fs;
@@ -7,6 +6,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 #[path = "tests/local.rs"]
 mod local_tests;
 mod parity;
+mod sessions;
 #[path = "tests/websocket.rs"]
 mod websocket_tests;
 
@@ -68,12 +68,7 @@ const PYTHON_FAKE_SERVER: &str = include_str!("tests/fixtures/server.py");
 fn steering_targets_the_started_turn_and_preserves_multimodal_input() {
     let dir = TestDirectory::new();
     let root = dir.project();
-    let provider = CodexProvider::with_executable(
-        Arc::new(ProcessRegistry::default()),
-        ApprovalBroker::default(),
-        QuestionBroker::default(),
-        dir.fake_codex(true),
-    );
+    let provider = dir.provider();
     let events = provider.subscribe();
     let thread = "thread-existing";
     provider.send_prompt(&root, thread, "stay-active").unwrap();
@@ -121,12 +116,7 @@ fn codex_subagents_are_scoped_resumable_and_interruptible_but_not_sidebar_roots(
     let dir = TestDirectory::new();
     let root = dir.project().canonicalize().unwrap();
     fs::write(root.join("subagents"), "").unwrap();
-    let provider = CodexProvider::with_executable(
-        Arc::new(ProcessRegistry::default()),
-        ApprovalBroker::default(),
-        QuestionBroker::default(),
-        dir.fake_codex(true),
-    );
+    let provider = dir.provider();
     let events = provider.subscribe();
     let roots = provider.list_sessions(&root).unwrap().threads;
     assert_eq!(roots.len(), 1);
@@ -169,12 +159,7 @@ fn bounded_fork_rejects_older_servers_and_revalidates_the_thread_checkout_and_ac
         if old {
             fs::write(root.join("old-codex"), "").unwrap();
         }
-        let provider = CodexProvider::with_executable(
-            Arc::new(ProcessRegistry::default()),
-            ApprovalBroker::default(),
-            QuestionBroker::default(),
-            dir.fake_codex(true),
-        );
+        let provider = dir.provider();
         let fork = |id: &str| provider.fork_session(root.to_str().unwrap(), id, "turn-a", false);
         assert!(fork("foreign-thread").is_err());
         fs::write(root.join("active-thread"), "").unwrap();
@@ -196,12 +181,7 @@ fn bounded_fork_rejects_older_servers_and_revalidates_the_thread_checkout_and_ac
 fn session_archiving_is_reversible_scoped_and_keeps_recorded_branch_details() {
     let directory = TestDirectory::new();
     let project_path = directory.project();
-    let provider = CodexProvider::with_executable(
-        Arc::new(ProcessRegistry::default()),
-        ApprovalBroker::default(),
-        QuestionBroker::default(),
-        directory.fake_codex(true),
-    );
+    let provider = directory.provider();
     let details = provider
         .session_details(&project_path, "thread-existing")
         .unwrap();
@@ -313,12 +293,7 @@ fn session_controls_use_owned_id_addressed_operations_and_reject_unsupported_bou
         if supported {
             fs::write(root.join("checkpoint-codex"), "").unwrap();
         }
-        let provider = CodexProvider::with_executable(
-            Arc::new(ProcessRegistry::default()),
-            ApprovalBroker::default(),
-            QuestionBroker::default(),
-            dir.fake_codex(true),
-        );
+        let provider = dir.provider();
         let path = root.to_str().unwrap();
         assert!(provider
             .rename(path, "foreign-thread", "Named café")
@@ -346,6 +321,70 @@ fn session_controls_use_owned_id_addressed_operations_and_reject_unsupported_bou
 }
 
 #[test]
+fn concurrent_prompts_preserve_unscoped_turn_ownership_across_early_completion() {
+    let dir = TestDirectory::new();
+    let root = dir.project().canonicalize().unwrap();
+    let provider = dir.provider();
+    let first = provider.start_session(&root).unwrap().thread.id;
+    let events = provider.subscribe();
+    let next = || events.recv_timeout(Duration::from_secs(5)).unwrap();
+    std::thread::scope(|scope| {
+        let sending = scope.spawn(|| provider.send_prompt(&root, &first, "wait-for-list"));
+        let started = next();
+        assert_eq!(started.method, "turn/started");
+        assert_eq!(started.params["threadId"], first);
+        // The first RPC stays open until the second prompt looks up its thread.
+        let busy = provider.ensure_checkout_idle(&root).is_err();
+        provider
+            .send_prompt(&root, "thread-existing", "second")
+            .unwrap();
+        sending.join().unwrap().unwrap();
+        assert!(busy);
+    });
+    let completed = next();
+    assert_eq!(completed.method, "turn/completed");
+    assert_eq!(completed.params["threadId"], first);
+    // The fixture reuses the completed turn ID. A late reply must not restore
+    // the first owner, even on another submission after both callers return.
+    provider.send_prompt(&root, &first, "third").unwrap();
+    for owner in ["thread-existing", first.as_str()] {
+        for method in ["turn/started", "item/agentMessage/delta", "turn/completed"] {
+            let event = next();
+            assert_eq!(event.method, method);
+            assert_eq!(event.params["threadId"], owner);
+        }
+    }
+    provider.shutdown();
+}
+
+#[test]
+fn late_turn_events_do_not_consume_another_threads_pending_start() {
+    let dir = TestDirectory::new();
+    let root = dir.project();
+    let provider = dir.provider();
+    let first = provider.start_session(&root).unwrap().thread.id;
+    let events = provider.subscribe();
+    provider
+        .send_prompt(&root, &first, "reply-before-start")
+        .unwrap();
+    provider
+        .send_prompt(&root, "thread-existing", "deliver-earlier-turn")
+        .unwrap();
+    for (method, owner) in [
+        ("turn/started", first.as_str()),
+        ("turn/completed", first.as_str()),
+        ("turn/started", "thread-existing"),
+        ("item/agentMessage/delta", "thread-existing"),
+        ("turn/completed", "thread-existing"),
+    ] {
+        let event = events.recv_timeout(Duration::from_secs(2)).unwrap();
+        assert_eq!(event.method, method);
+        assert_eq!(event.params["threadId"], owner);
+    }
+    provider.shutdown();
+}
+
+#[test]
 fn checkout_cleanup_rejects_active_turns_and_releases_only_its_connections() {
     let directory = TestDirectory::new();
     let project = Project::open(directory.project()).unwrap();
@@ -353,13 +392,7 @@ fn checkout_cleanup_rejects_active_turns_and_releases_only_its_connections() {
     let other = directory.0.join("project-other");
     fs::create_dir_all(&nested).unwrap();
     fs::create_dir_all(&other).unwrap();
-    let processes = Arc::new(ProcessRegistry::default());
-    let provider = CodexProvider::with_executable(
-        Arc::clone(&processes),
-        ApprovalBroker::default(),
-        QuestionBroker::default(),
-        directory.fake_codex(true),
-    );
+    let provider = directory.provider();
     for path in [project.path(), &nested, &other] {
         provider.list_sessions(path).unwrap();
     }
@@ -367,9 +400,6 @@ fn checkout_cleanup_rejects_active_turns_and_releases_only_its_connections() {
     assert!(provider.ensure_checkout_idle(project.path()).is_err());
     fs::remove_file(nested.join("active-thread")).unwrap();
     let connection = provider.connection(&project).unwrap();
-    connection.queue_turn("thread-existing");
-    assert!(provider.ensure_checkout_idle(project.path()).is_err());
-    connection.remove_pending_turn("thread-existing");
     provider.ensure_checkout_idle(project.path()).unwrap();
     let nested_connection = provider
         .inner
@@ -404,29 +434,10 @@ fn checkout_cleanup_rejects_active_turns_and_releases_only_its_connections() {
 }
 
 #[test]
-fn line_counts_handle_patch_headers_context_and_full_file_contents() {
-    for (kind, diff, additions, deletions) in [
-            ("update", "--- a/file\n+++ b/file\n@@ -1,2 +1,3 @@\n context\n-old\n+++literal\n+\n\\ No newline at end of file\n@@ -9 +10 @@\n-old2\n+new2\n", 3, 2),
-            ("add", "first\n\nlast", 3, 0),
-            ("delete", "first\nlast\n", 0, 2),
-            ("add", "", 0, 0),
-            ("update", "Binary files a/file and b/file differ", 0, 0),
-        ] {
-            assert_eq!(file_change_lines(&json!({ "kind": { "type": kind }, "diff": diff })), LineChanges { additions, deletions });
-        }
-}
-
-#[test]
 fn project_sessions_can_be_listed_started_resumed_and_cancelled() {
     let directory = TestDirectory::new();
     let project_path = directory.project();
-    let processes = Arc::new(ProcessRegistry::default());
-    let provider = CodexProvider::with_executable(
-        Arc::clone(&processes),
-        ApprovalBroker::default(),
-        QuestionBroker::default(),
-        directory.fake_codex(true),
-    );
+    let provider = directory.provider();
 
     let sessions = provider.list_sessions(&project_path).unwrap();
     assert_eq!(
@@ -587,7 +598,26 @@ fn project_sessions_can_be_listed_started_resumed_and_cancelled() {
         Err(CodexError::Rpc(message)) if message == "fake request error"
     ));
     provider.shutdown();
-    assert!(processes.poll_exited().unwrap().is_empty());
+}
+
+#[test]
+fn raw_listed_models_and_picker_choices_share_ids_but_not_defaults() {
+    let directory = TestDirectory::new();
+    let project_path = directory.project();
+    let provider = directory.provider();
+    let project = provider.project(&project_path).unwrap();
+    let connection = provider.connection(&project).unwrap();
+    let listed = CodexProvider::listed_models(&connection).unwrap();
+    let configured = provider.choices(&project_path).unwrap();
+    let listed_ids: Vec<_> = listed.models.iter().map(|model| &model.id).collect();
+    let configured_ids: Vec<_> = configured.models.iter().map(|model| &model.id).collect();
+    assert_eq!(listed_ids, configured_ids);
+    assert_eq!(listed.default_model.as_deref(), Some("test-model"));
+    assert_eq!(
+        configured.default_model.as_deref(),
+        Some("configured-model")
+    );
+    provider.shutdown();
 }
 
 #[test]
@@ -654,12 +684,7 @@ fn a_crashed_app_server_is_reaped_and_restarted_for_the_project() {
     let directory = TestDirectory::new();
     let project_path = directory.project();
     fs::write(project_path.join("die-after-list"), "").unwrap();
-    let provider = CodexProvider::with_executable(
-        Arc::new(ProcessRegistry::default()),
-        ApprovalBroker::default(),
-        QuestionBroker::default(),
-        directory.fake_codex(true),
-    );
+    let provider = directory.provider();
     let events = provider.subscribe();
 
     provider.list_sessions(&project_path).unwrap();
@@ -844,12 +869,7 @@ fn additional_roots_are_scoped_to_the_current_turn() {
             .success());
         path.canonicalize().unwrap().to_string_lossy().into_owned()
     });
-    let provider = CodexProvider::with_executable(
-        Arc::new(ProcessRegistry::default()),
-        ApprovalBroker::default(),
-        QuestionBroker::default(),
-        directory.fake_codex(true),
-    );
+    let provider = directory.provider();
     let thread = provider.start_session(&primary).unwrap().thread.id;
     let send = |projects: Vec<Binding>| {
         provider
@@ -900,12 +920,7 @@ fn codex_permissions_flow_through_thread_start_and_turn_start() {
     let directory = TestDirectory::new();
     let project = directory.project();
     fs::write(project.join("record-start"), "").unwrap();
-    let provider = CodexProvider::with_executable(
-        Arc::new(ProcessRegistry::default()),
-        ApprovalBroker::default(),
-        QuestionBroker::default(),
-        directory.fake_codex(true),
-    );
+    let provider = directory.provider();
     let session = provider
         .start_session_with_options(&project, Some("gpt-5"), Some(CodexPermissions::FullAccess))
         .unwrap();

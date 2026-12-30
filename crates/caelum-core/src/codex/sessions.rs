@@ -9,7 +9,7 @@ use caelum_protocol::{
     ProviderChoices, ProviderModelChoice, SessionDetails, SessionHistoryPage,
 };
 use serde_json::{json, Value};
-use std::{collections::HashSet, path::Path};
+use std::{collections::HashSet, path::Path, sync::Arc};
 
 fn session_info(project: &Project, thread: CodexThreadInfo, response: &Value) -> CodexSessionInfo {
     CodexSessionInfo {
@@ -69,10 +69,10 @@ impl CodexProvider {
         }
         connection.owned_thread(&project, source, true)?;
         let boundary = if before { "beforeTurnId" } else { "lastTurnId" };
-        let result = connection.request(
-            "thread/fork",
-            json!({"threadId":source,(boundary):turn,"excludeTurns":true,"cwd":project.path()}),
-        )?;
+        let mut params =
+            json!({"threadId":source,(boundary):turn,"excludeTurns":true,"cwd":project.path()});
+        self.configure_mcp(&project, &connection, &mut params);
+        let result = connection.request("thread/fork", params)?;
         let child = &result["thread"];
         let thread = thread_info(child)
             .filter(|t| {
@@ -167,6 +167,37 @@ impl CodexProvider {
     pub fn choices(&self, project_path: impl AsRef<Path>) -> Result<ProviderChoices, CodexError> {
         let project = self.project(project_path)?;
         let connection = self.connection(&project)?;
+        let mut choices = Self::listed_models(&connection)?;
+
+        if let Ok(config) = connection.request(
+            "config/read",
+            json!({ "cwd": project.path().to_string_lossy(), "includeLayers": false }),
+        ) {
+            if let Some(model) = config.pointer("/config/model").and_then(Value::as_str) {
+                choices.default_model = Some(model.to_owned());
+            }
+            if let Some(tier) = config["config"]["service_tier"].as_str() {
+                for model in &mut choices.models {
+                    if let Some(id) = model.service_tier_id(tier) {
+                        model.default_service_tier = Some(id.into());
+                    }
+                }
+            }
+            // Some app-server versions only expose the configured model's window.
+            if let Some(model) = choices.models.iter_mut().find(|m| {
+                Some(&m.id) == choices.default_model.as_ref() && m.context_window.is_none()
+            }) {
+                model.context_window = config["config"]["model_context_window"]
+                    .as_u64()
+                    .filter(|&n| n > 0);
+            }
+        }
+        Ok(choices)
+    }
+
+    pub(super) fn listed_models(
+        connection: &CodexConnection,
+    ) -> Result<ProviderChoices, CodexError> {
         let mut models = Vec::new();
         let mut default_model = None;
         let mut cursor: Option<String> = None;
@@ -236,31 +267,6 @@ impl CodexProvider {
                 None => break,
             }
         }
-
-        if let Ok(config) = connection.request(
-            "config/read",
-            json!({ "cwd": project.path().to_string_lossy(), "includeLayers": false }),
-        ) {
-            if let Some(model) = config.pointer("/config/model").and_then(Value::as_str) {
-                default_model = Some(model.to_owned());
-            }
-            if let Some(tier) = config["config"]["service_tier"].as_str() {
-                for model in &mut models {
-                    if let Some(id) = model.service_tier_id(tier) {
-                        model.default_service_tier = Some(id.into());
-                    }
-                }
-            }
-            // Some app-server versions only expose the configured model's window.
-            if let Some(model) = models
-                .iter_mut()
-                .find(|m| Some(&m.id) == default_model.as_ref() && m.context_window.is_none())
-            {
-                model.context_window = config["config"]["model_context_window"]
-                    .as_u64()
-                    .filter(|&n| n > 0);
-            }
-        }
         Ok(ProviderChoices {
             models,
             agents: Vec::new(),
@@ -319,6 +325,7 @@ impl CodexProvider {
         {
             params["historyMode"] = "paginated".into();
         }
+        self.configure_mcp(&project, &connection, &mut params);
         let response = connection.request("thread/start", params)?;
         if !in_checkout(&response["thread"], &project) {
             return Err(CodexError::ThreadNotInProject);
@@ -341,10 +348,9 @@ impl CodexProvider {
         }
         let project = self.project(project_path)?;
         let connection = self.connection_for_thread(&project, thread_id)?;
-        let response = connection.request(
-            "thread/resume",
-            json!({ "threadId": thread_id, "excludeTurns": true }),
-        )?;
+        let mut params = json!({ "threadId": thread_id, "excludeTurns": true });
+        self.configure_mcp(&project, &connection, &mut params);
+        let response = connection.request("thread/resume", params)?;
         if response.pointer("/thread/id").and_then(Value::as_str) != Some(thread_id)
             || !in_checkout(&response["thread"], &project)
         {
@@ -472,7 +478,7 @@ impl CodexProvider {
             options,
             projects,
         )?;
-        self.start_turn(&connection, thread_id, "turn/start", params)
+        self.start_turn(&connection, "turn/start", params)
     }
 
     pub(crate) fn run_command(
@@ -498,26 +504,18 @@ impl CodexProvider {
                 "review/start"
             }
         };
-        self.start_turn(&connection, thread_id, method, params)
-            .map(drop)
+        self.start_turn(&connection, method, params).map(drop)
     }
 
     fn start_turn(
         &self,
         connection: &CodexConnection,
-        thread_id: &str,
         method: &str,
         params: Value,
     ) -> Result<Option<String>, CodexError> {
         let _guard = self.guard_turn_start()?;
-        connection.queue_turn(thread_id);
-        match connection.request(method, params) {
-            Ok(result) => Ok(connection.complete_turn_start(thread_id, &result)),
-            Err(error) => {
-                connection.remove_pending_turn(thread_id);
-                Err(error)
-            }
-        }
+        let result = connection.request(method, params)?;
+        Ok(result["turn"]["id"].as_str().map(str::to_owned))
     }
 
     pub(crate) fn steer_prompt(
@@ -545,11 +543,11 @@ impl CodexProvider {
         Ok(())
     }
 
-    pub fn session_details(
+    fn session_details_base(
         &self,
         project_path: impl AsRef<Path>,
         thread_id: &str,
-    ) -> Result<SessionDetails, CodexError> {
+    ) -> Result<(Arc<CodexConnection>, SessionDetails), CodexError> {
         let project = self.project(project_path)?;
         let connection = self.connection_for_thread(&project, thread_id)?;
         let response = connection.request("thread/read", json!({ "threadId": thread_id }))?;
@@ -557,9 +555,35 @@ impl CodexProvider {
             .pointer("/thread/gitInfo/branch")
             .and_then(Value::as_str)
             .map(str::to_owned);
+        Ok((
+            connection,
+            SessionDetails {
+                branch,
+                branches: Vec::new(),
+                branch_is_current: false,
+                changes: None,
+            },
+        ))
+    }
 
+    /// Branch and ownership metadata for runtime discovery without reading turns.
+    pub(crate) fn session_details_without_changes(
+        &self,
+        project_path: impl AsRef<Path>,
+        thread_id: &str,
+    ) -> Result<SessionDetails, CodexError> {
+        self.session_details_base(project_path, thread_id)
+            .map(|(_, details)| details)
+    }
+
+    pub fn session_details(
+        &self,
+        project_path: impl AsRef<Path>,
+        thread_id: &str,
+    ) -> Result<SessionDetails, CodexError> {
+        let (connection, mut details) = self.session_details_base(project_path, thread_id)?;
         let response = connection.request("thread/turns/list", json!({ "threadId": thread_id, "limit": 1, "sortDirection": "desc", "itemsView": "full" })).ok();
-        let changes = response
+        details.changes = response
             .as_ref()
             .and_then(|response| response.pointer("/data/0/items"))
             .and_then(Value::as_array)
@@ -582,12 +606,7 @@ impl CodexProvider {
                 }
                 total
             });
-        Ok(SessionDetails {
-            branch,
-            branches: Vec::new(),
-            branch_is_current: false,
-            changes,
-        })
+        Ok(details)
     }
 
     pub fn set_session_archived(

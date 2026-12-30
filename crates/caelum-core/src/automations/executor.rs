@@ -21,14 +21,15 @@ use crate::executable;
 const RUN_TIMEOUT: Duration = Duration::from_secs(30 * 60);
 const MAX_PROMPT_BYTES: usize = 256 * 1024;
 
-pub(super) struct Outcome {
+#[derive(Clone, Debug)]
+pub(crate) struct Outcome {
     pub result: Result<String, String>,
     pub checkout: Option<PathBuf>,
     pub session_id: Option<String>,
 }
 
 impl Outcome {
-    fn failed(message: impl Into<String>) -> Self {
+    pub(crate) fn failed(message: impl Into<String>) -> Self {
         Self {
             result: Err(message.into()),
             checkout: None,

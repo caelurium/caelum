@@ -63,7 +63,6 @@ fn growing_composer_leaves_transcript_space_and_all_controls_reachable() {
                     "{size:?}, inspector={inspector}: {e:?}"
                 );
             }
-            assert!(rt.find("expand-composer").is_none());
             assert!(rt.find("queued-messages").is_some());
             assert!(element(&rt, "composer-context-0").rect[3] <= 180.1);
             let grown = element(&rt, "composer-editor").rect[3];
@@ -91,6 +90,44 @@ fn growing_composer_leaves_transcript_space_and_all_controls_reachable() {
             }
         }
     }
+}
+
+#[test]
+fn queued_preview_skips_blank_lines_without_showing_attachment_markup() {
+    use crate::panels::queued_preview;
+
+    assert_eq!(
+        queued_preview("\n \t\n  Review this  \nMore"),
+        "Review this"
+    );
+    assert_eq!(
+        queued_preview("\n\n<caelum-image-context>\nexample\n</caelum-image-context>"),
+        "<caelum-image-context>"
+    );
+    assert_eq!(
+        queued_preview("\n\n<caelum-image-context>\n{\"images\":[{}]}\n</caelum-image-context>"),
+        "<caelum-image-context>"
+    );
+    let context = r#"
+
+<caelum-file-context>
+{"version":1,"files":[{"id":"f","path":"a.rs","content":"fn main() {}","truncated":false}]}
+</caelum-file-context>"#;
+    assert_eq!(queued_preview(context), "Attached context");
+    let image = r#"
+
+<caelum-image-context>
+{"images":[{"kind":"image","id":"i","path":"a.png","content":"data:image/png;base64,AAAA","truncated":false}],"version":1}
+</caelum-image-context>"#;
+    assert_eq!(queued_preview(image), "Attached context");
+    assert_eq!(
+        queued_preview(&format!("{context}{image}")),
+        "Attached context"
+    );
+    assert_eq!(
+        queued_preview(&format!("\n\n  Inspect this{image}")),
+        "Inspect this"
+    );
 }
 
 #[test]
@@ -135,7 +172,6 @@ fn idle_composer_keeps_one_bar_and_a_smaller_transcript_reservation() {
     advance(&mut rt, 0.3);
     let composer = element(&rt, "message-composer").rect;
     let editor = element(&rt, "composer-editor").rect;
-    assert!(rt.find("composer-bottom-rail").is_none());
     assert!(rt.find("composer-branch").is_none());
     assert!(rt.find("composer-target").is_some());
     assert!(

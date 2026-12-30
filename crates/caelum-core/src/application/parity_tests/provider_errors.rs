@@ -11,14 +11,8 @@ fn failed(at: u64) -> Event {
     )
 }
 
-fn codex(method: &str, mut params: serde_json::Value) -> Event {
-    params["threadId"] = "session-1".into();
-    Event::Codex(caelum_protocol::CodexEvent {
-        project_path: "/project".into(),
-        method: method.into(),
-        params,
-        request_id: None,
-    })
+fn codex(method: &str, params: serde_json::Value) -> Event {
+    codex_event("session-1", method, params)
 }
 
 #[test]

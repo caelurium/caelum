@@ -1,7 +1,7 @@
 use std::{
     fs,
     path::{Path, PathBuf},
-    process::{Command, Output},
+    process::Command,
     thread,
     time::Duration,
 };
@@ -10,6 +10,7 @@ use serde_json::Value;
 use tempfile::TempDir;
 
 use super::{execute_with, prepare_checkout, worktree, Policy};
+use crate::automations::tests::{git_command, git_output};
 
 const THREAD_ID: &str = "11111111-1111-1111-1111-111111111111";
 
@@ -90,6 +91,22 @@ impl TestRepo {
     fn git(&self, args: &[&str]) -> String {
         git_text(&self.root, args)
     }
+
+    fn clone_contributor(&self, prefix: &str) -> PathBuf {
+        let root = self._temp.path();
+        let remote = root.join(format!("{prefix}remote.git"));
+        let remote = remote.to_str().unwrap();
+        git_output(root, &["init", "--bare", "-q", remote]);
+        self.git(&["remote", "add", "origin", remote]);
+        self.git(&["push", "-q", "origin", "HEAD:refs/heads/main"]);
+
+        let name = format!("{prefix}contributor");
+        git_output(root, &["clone", "-q", remote, &name]);
+        let contributor = root.join(name);
+        git_output(&contributor, &["config", "user.email", "test@example.com"]);
+        git_output(&contributor, &["config", "user.name", "Test"]);
+        contributor
+    }
 }
 
 struct CheckoutGuard {
@@ -122,27 +139,6 @@ impl Drop for CheckoutGuard {
     }
 }
 
-fn git_command(directory: &Path) -> Command {
-    let mut command = Command::new("git");
-    command
-        .current_dir(directory)
-        .env("GIT_CONFIG_NOSYSTEM", "1")
-        .env("GIT_CONFIG_GLOBAL", "/dev/null")
-        .env("GIT_TERMINAL_PROMPT", "0");
-    command
-}
-
-fn git_output(directory: &Path, args: &[&str]) -> Output {
-    let output = git_command(directory).args(args).output().expect("run Git");
-    assert!(
-        output.status.success(),
-        "git {:?} failed: {}",
-        args,
-        String::from_utf8_lossy(&output.stderr)
-    );
-    output
-}
-
 fn git_text(directory: &Path, args: &[&str]) -> String {
     String::from_utf8_lossy(&git_output(directory, args).stdout)
         .trim()
@@ -173,7 +169,11 @@ fn write_fake_server(directory: &Path, scenario: &str) -> PathBuf {
         complete()"#
         }
         "timeout" => {
-            r#"        subprocess.Popen(["/bin/sh", "-c", "sleep 1; echo leaked > \"$1\"", "sh", os.path.join(directory, "leaked")])
+            r#"        import fcntl
+        with open(os.path.join(directory, "starting"), "w") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            subprocess.Popen(["sleep", "30"], stdout=lock)
+        os.rename(lock.name, os.path.join(directory, "started"))
         time.sleep(30)"#
         }
         "request" => {
@@ -245,39 +245,39 @@ fn prepares_detached_checkout_at_verified_commit_without_hooks_or_filters() {
 }
 
 #[test]
+fn cancelled_verification_skips_filter_discovery() {
+    let error = thread::spawn(|| {
+        let token = crate::automations::cancellation::Token::default();
+        token.cancel();
+        token.install();
+        let root = tempfile::tempdir().unwrap();
+        worktree::checkout_is_clean(&root.path().join("missing")).unwrap_err()
+    })
+    .join()
+    .unwrap();
+    assert_eq!(error, "Cancelled");
+}
+
+#[test]
 fn rejects_tracked_symlinks_in_the_managed_checkout() {
     let repo = TestRepo::new();
     std::os::unix::fs::symlink("/etc/passwd", repo.root.join("escape")).unwrap();
     repo.git(&["add", "-A"]);
     repo.git(&["commit", "-qm", "add symlink"]);
 
+    let before = git_text(&repo.root, &["worktree", "list", "--porcelain"]);
     let error = prepare_checkout(&repo.root, "run-symlink", None, None, None).unwrap_err();
     assert!(error.contains("symlink"), "{error}");
+    assert_eq!(
+        git_text(&repo.root, &["worktree", "list", "--porcelain"]),
+        before
+    );
 }
 
 #[test]
 fn fetches_an_unmerged_pull_request_head_without_writing_refs_or_fetch_head() {
     let repo = TestRepo::new();
-    let remote = repo._temp.path().join("remote.git");
-    let output = git_command(repo._temp.path())
-        .args(["init", "--bare", "-q"])
-        .arg(&remote)
-        .output()
-        .unwrap();
-    assert!(output.status.success());
-    repo.git(&["remote", "add", "origin", remote.to_str().unwrap()]);
-    repo.git(&["push", "-q", "origin", "HEAD:refs/heads/main"]);
-
-    let contributor = repo._temp.path().join("contributor");
-    let output = git_command(repo._temp.path())
-        .args(["clone", "-q"])
-        .arg(&remote)
-        .arg(&contributor)
-        .output()
-        .unwrap();
-    assert!(output.status.success());
-    git_output(&contributor, &["config", "user.email", "test@example.com"]);
-    git_output(&contributor, &["config", "user.name", "Test"]);
+    let contributor = repo.clone_contributor("");
     fs::write(contributor.join("pull-request.txt"), "unmerged\n").unwrap();
     git_output(&contributor, &["add", "-A"]);
     git_output(&contributor, &["commit", "-qm", "pull request head"]);
@@ -306,26 +306,7 @@ fn fetches_an_unmerged_pull_request_head_without_writing_refs_or_fetch_head() {
 #[test]
 fn event_base_fetch_validates_origin_and_rejects_a_force_pushed_head() {
     let repo = TestRepo::new();
-    let remote = repo._temp.path().join("event-remote.git");
-    let output = git_command(repo._temp.path())
-        .args(["init", "--bare", "-q"])
-        .arg(&remote)
-        .output()
-        .unwrap();
-    assert!(output.status.success());
-    repo.git(&["remote", "add", "origin", remote.to_str().unwrap()]);
-    repo.git(&["push", "-q", "origin", "HEAD:refs/heads/main"]);
-
-    let contributor = repo._temp.path().join("event-contributor");
-    let output = git_command(repo._temp.path())
-        .args(["clone", "-q"])
-        .arg(&remote)
-        .arg(&contributor)
-        .output()
-        .unwrap();
-    assert!(output.status.success());
-    git_output(&contributor, &["config", "user.email", "test@example.com"]);
-    git_output(&contributor, &["config", "user.name", "Test"]);
+    let contributor = repo.clone_contributor("event-");
     fs::write(contributor.join("first.txt"), "first\n").unwrap();
     git_output(&contributor, &["add", "-A"]);
     git_output(&contributor, &["commit", "-qm", "first head"]);
@@ -386,10 +367,9 @@ fn event_base_fetch_validates_origin_and_rejects_a_force_pushed_head() {
 #[test]
 fn rejects_invalid_bases_and_unsafe_roots() {
     let repo = TestRepo::new();
-    for base in ["deadbeef", &"0".repeat(40)] {
-        let error = prepare_checkout(&repo.root, "run", Some(base), None, None).unwrap_err();
-        assert!(!error.is_empty());
-    }
+    let error = prepare_checkout(&repo.root, "run", Some("deadbeef"), None, None).unwrap_err();
+    assert!(error.contains("full commit ID"));
+    assert!(prepare_checkout(&repo.root, "run", Some(&"0".repeat(40)), None, None).is_err());
     let tree = repo.git(&["rev-parse", "HEAD^{tree}"]);
     assert!(prepare_checkout(&repo.root, "run", Some(&tree), None, None).is_err());
     let unsafe_root = repo.root.join("managed");
@@ -713,7 +693,7 @@ fn timeout_reaps_the_entire_codex_process_group() {
         Policy::WorktreeWrite,
         None,
         Some(&fake),
-        Duration::from_millis(200),
+        Duration::from_secs(1),
     );
     let checkout = outcome.checkout.clone().expect("managed checkout");
     let _guard = CheckoutGuard::new(&repo.root, &checkout);
@@ -722,8 +702,12 @@ fn timeout_reaps_the_entire_codex_process_group() {
         .result
         .as_ref()
         .is_err_and(|error| error.contains("timed out")));
-    thread::sleep(Duration::from_millis(1_500));
-    assert!(!repo._temp.path().join("leaked").exists());
+    // Only the grandchild holds the lock after spawn. A timeout before
+    // it even started must not count as a successful process-group kill.
+    let lock = fs::File::open(repo._temp.path().join("started")).expect("grandchild started");
+    crate::automations::tests::wait_until("grandchild exit", Duration::from_secs(2), || {
+        lock.try_lock().is_ok()
+    });
 }
 
 #[test]
@@ -739,7 +723,10 @@ fn missing_executable_and_empty_prompt_do_not_create_checkouts() {
         Some(&missing),
         Duration::from_secs(1),
     );
-    assert!(outcome.result.is_err());
+    assert!(outcome
+        .result
+        .unwrap_err()
+        .contains("Codex executable was not found"));
     assert!(outcome.checkout.is_none());
 
     let outcome = execute_with(
@@ -751,6 +738,9 @@ fn missing_executable_and_empty_prompt_do_not_create_checkouts() {
         None,
         Duration::from_secs(1),
     );
-    assert!(outcome.result.is_err());
+    assert!(outcome
+        .result
+        .unwrap_err()
+        .contains("prompt cannot be empty"));
     assert!(outcome.checkout.is_none());
 }

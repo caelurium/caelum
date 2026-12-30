@@ -1,8 +1,5 @@
-/target/
-**/target/
-
+target/
 node_modules/
-**/node_modules/
 apps/desktop/dist/
 apps/desktop/dist-profile/
 apps/desktop/profile-results/

@@ -1,7 +1,8 @@
-use caelum_core::application::TurnLatencyBreakdown;
+use caelum_core::application::{TurnLatencyBreakdown, presentation::duration};
 use rune::{Color, El, col, row, text};
 use rune_kit::Kit;
 
+use super::breakdown::{legend_row, track};
 use crate::live::{live, live_mut};
 use crate::{Workspace, ui};
 
@@ -84,11 +85,11 @@ pub fn disclosure(
 }
 
 fn breakdown_view(breakdown: &TurnLatencyBreakdown, k: &Kit, width: f32) -> El {
-    let active_label = caelum_core::application::presentation::duration(breakdown.active_ms);
+    let active_label = duration(breakdown.active_ms);
     let subtitle = if breakdown.user_wait_ms > 0 {
         format!(
             "{active_label} active · {} waiting on user",
-            caelum_core::application::presentation::duration(breakdown.user_wait_ms)
+            duration(breakdown.user_wait_ms)
         )
     } else {
         format!("{active_label} active")
@@ -105,23 +106,23 @@ fn breakdown_view(breakdown: &TurnLatencyBreakdown, k: &Kit, width: f32) -> El {
                 .px(8.0)
                 .gap(6.0)
                 .child(segmented_bar(breakdown, k))
-                .child(phase_row(
+                .child(legend_row(
                     "Thinking / Reasoning",
-                    breakdown.thinking_ms,
+                    duration(breakdown.thinking_ms),
                     breakdown.phase_percent(breakdown.thinking_ms),
                     k.alpha(k.c.text_accent, 0.52),
                     k,
                 ))
-                .child(phase_row(
+                .child(legend_row(
                     "Tool execution",
-                    breakdown.tools_ms,
+                    duration(breakdown.tools_ms),
                     breakdown.phase_percent(breakdown.tools_ms),
                     k.c.warning.fg,
                     k,
                 ))
-                .child(phase_row(
+                .child(legend_row(
                     "Response generation",
-                    breakdown.generation_ms,
+                    duration(breakdown.generation_ms),
                     breakdown.phase_percent(breakdown.generation_ms),
                     k.c.text_accent,
                     k,
@@ -151,11 +152,9 @@ fn breakdown_view(breakdown: &TurnLatencyBreakdown, k: &Kit, width: f32) -> El {
                     )
                     .child(
                         row().w(52.0).justify_end().child(
-                            text(caelum_core::application::presentation::duration(
-                                tool.duration_ms,
-                            ))
-                            .font(k.ty.mono)
-                            .color(k.c.text_base),
+                            text(duration(tool.duration_ms))
+                                .font(k.ty.mono)
+                                .color(k.c.text_base),
                         ),
                     ),
             );
@@ -167,15 +166,7 @@ fn breakdown_view(breakdown: &TurnLatencyBreakdown, k: &Kit, width: f32) -> El {
 }
 
 fn segmented_bar(breakdown: &TurnLatencyBreakdown, k: &Kit) -> El {
-    let mut bar = row()
-        .w_full()
-        .h(8.0)
-        .radius(4.0)
-        .fill(k.c.layer_03)
-        .border(1.0, k.alpha(k.c.text_base, 0.05))
-        .clip_rounded(4.0)
-        .role("progressbar")
-        .label("Turn latency breakdown");
+    let mut bar = track("Turn latency breakdown", k);
 
     if breakdown.active_ms == 0 {
         return bar;
@@ -197,42 +188,6 @@ fn segmented_bar(breakdown: &TurnLatencyBreakdown, k: &Kit) -> El {
         }
     }
     bar
-}
-
-fn phase_row(label: &str, ms: u64, pct: u64, color: Color, k: &Kit) -> El {
-    row()
-        .w_full()
-        .center_y()
-        .gap(8.0)
-        .child(
-            rune::el()
-                .size(7.0, 7.0)
-                .radius(3.5)
-                .fill(color)
-                .a11y_hidden(),
-        )
-        .child(
-            text(label)
-                .font(k.ty.small)
-                .color(k.c.text_base)
-                .truncate()
-                .grow(1.0)
-                .min_w(0.0),
-        )
-        .child(
-            row().w(52.0).justify_end().child(
-                text(caelum_core::application::presentation::duration(ms))
-                    .font(k.ty.mono)
-                    .color(k.c.text_muted),
-            ),
-        )
-        .child(
-            row().w(32.0).justify_end().child(
-                text(format!("{pct}%"))
-                    .font(k.ty.mono)
-                    .color(k.c.text_faint),
-            ),
-        )
 }
 
 fn wait_row(wait_ms: u64, k: &Kit) -> El {
@@ -257,7 +212,7 @@ fn wait_row(wait_ms: u64, k: &Kit) -> El {
         )
         .child(
             row().w(52.0).justify_end().child(
-                text(caelum_core::application::presentation::duration(wait_ms))
+                text(duration(wait_ms))
                     .font(k.ty.mono)
                     .color(k.c.text_faint),
             ),

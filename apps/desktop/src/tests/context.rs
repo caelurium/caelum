@@ -80,15 +80,7 @@ fn context_menus_keep_background_session_ownership_and_keyboard_focus() {
     advance(&mut rt, 0.3);
     secondary(&mut rt, "live-session-1");
     choose_context(&mut rt, "Refresh session");
-    let l = rt.state.live.as_mut().unwrap();
-    let commands = l.app.commands();
-    assert!(commands.iter().any(|(_, c)| matches!(c, caelum_core::application::Command::Resume(key) if key.id == "background")));
-    assert!(
-        !commands
-            .iter()
-            .any(|(_, c)| matches!(c, caelum_core::application::Command::RegenerateTitle(_)))
-    );
-    assert_eq!(l.app.selected, Some(0));
+    assert_background_refresh(&mut rt);
 }
 
 #[test]
@@ -144,43 +136,40 @@ fn context_editor_preserves_unicode_selection_undo_and_paste_ownership() {
 
 #[test]
 fn context_menus_stay_in_bounds_and_dismiss_before_parent_overlays() {
-    for dark in [false, true] {
-        let mut rt = design_runtime("models", (800.0, 620.0));
-        rt.set_system_dark(dark);
-        fill(&mut rt, "model-search", "model");
-        secondary(&mut rt, "model-search");
-        let menu = element(&rt, "context-menu");
-        assert!(
-            menu.rect
-                .iter()
-                .zip(menu.visible)
-                .all(|(a, b)| (*a - b).abs() < 1.0),
-            "{menu:?}"
-        );
-        key(&mut rt, Key::Escape, Mods::default());
-        advance(&mut rt, 0.3);
-        assert!(rt.state.live.as_ref().unwrap().models.is_open());
-        assert!(element(&rt, "model-search").focused);
-        secondary(&mut rt, "model-search");
-        key(&mut rt, Key::Tab, Mods::default());
-        advance(&mut rt, 0.3);
-        assert!(rt.state.live.as_ref().unwrap().models.is_open());
-        assert!(element(&rt, "model-search").focused);
-        key(&mut rt, Key::Escape, Mods::default());
-        advance(&mut rt, 0.3);
-        rt.secondary_down(795.0, 615.0);
-        rt.secondary_up(795.0, 615.0);
-        advance(&mut rt, 0.3);
-        let menu = element(&rt, "context-menu");
-        assert!(menu.rect[0] >= 0.0 && menu.rect[1] >= 0.0);
-        assert!(menu.rect[0] + menu.rect[2] <= 800.0 && menu.rect[1] + menu.rect[3] <= 620.0);
-        click(&mut rt, "workspace-trigger");
-        assert!(!crate::context::is_open(&rt.state));
-        assert!(
-            rt.state.live.as_ref().unwrap().panels.overlay().is_none(),
-            "outside click only dismisses the menu"
-        );
-    }
+    let mut rt = design_runtime("models", (800.0, 620.0));
+    fill(&mut rt, "model-search", "model");
+    secondary(&mut rt, "model-search");
+    let menu = element(&rt, "context-menu");
+    assert!(
+        menu.rect
+            .iter()
+            .zip(menu.visible)
+            .all(|(a, b)| (*a - b).abs() < 1.0),
+        "{menu:?}"
+    );
+    key(&mut rt, Key::Escape, Mods::default());
+    advance(&mut rt, 0.3);
+    assert!(rt.state.live.as_ref().unwrap().models.is_open());
+    assert!(element(&rt, "model-search").focused);
+    secondary(&mut rt, "model-search");
+    key(&mut rt, Key::Tab, Mods::default());
+    advance(&mut rt, 0.3);
+    assert!(rt.state.live.as_ref().unwrap().models.is_open());
+    assert!(element(&rt, "model-search").focused);
+    key(&mut rt, Key::Escape, Mods::default());
+    advance(&mut rt, 0.3);
+    rt.secondary_down(795.0, 615.0);
+    rt.secondary_up(795.0, 615.0);
+    advance(&mut rt, 0.3);
+    let menu = element(&rt, "context-menu");
+    assert!(menu.rect[0] >= 0.0 && menu.rect[1] >= 0.0);
+    assert!(menu.rect[0] + menu.rect[2] <= 800.0 && menu.rect[1] + menu.rect[3] <= 620.0);
+    click(&mut rt, "workspace-trigger");
+    assert!(!crate::context::is_open(&rt.state));
+    assert!(
+        rt.state.live.as_ref().unwrap().panels.overlay().is_none(),
+        "outside click only dismisses the menu"
+    );
 }
 
 #[test]

@@ -4,11 +4,10 @@ use caelum_protocol::{CodexEvent, ProviderChoices};
 use serde_json::{json, Value};
 
 use super::{transport::publish_event, CodexError, CodexProvider};
+use crate::session_title;
 
 const MAX_TURNS: usize = 12;
 const MAX_TURN_CHARS: usize = 400;
-const MAX_EXCERPT_CHARS: usize = 3_600;
-const MAX_TITLE_CHARS: usize = 80;
 
 pub(crate) fn thread_title(name: Option<String>, preview: String) -> String {
     name.filter(|v| !v.is_empty()).unwrap_or(preview)
@@ -46,17 +45,14 @@ impl CodexProvider {
         let excerpt = format_excerpt(data)
             .ok_or_else(|| CodexError::Protocol("No conversation messages to title".into()))?;
 
-        let model = self
-            .choices(project.path())
+        let model = Self::listed_models(&connection)
             .ok()
             .and_then(|choices| fast_model(&choices));
         let path_str = project.path().to_string_lossy().into_owned();
         let cmd = self
             .side_command(&path_str, thread_id)
             .map_err(CodexError::Transport)?;
-        let prompt = format!(
-            "Generate a concise, descriptive session title (3 to 7 words, no quotes, no trailing punctuation, no markdown, single line) that captures the current topic of this conversation. Reply with ONLY the title.\n\nConversation:\n{excerpt}"
-        );
+        let prompt = session_title::prompt(&excerpt);
         let raw = crate::side_questions::run_codex_prompt(
             &self.inner.processes,
             cmd,
@@ -120,21 +116,7 @@ fn format_excerpt(turns_desc: &[Value]) -> Option<String> {
             messages.push(format!("{label}: {capped}"));
         }
     }
-    let mut lines = Vec::new();
-    let mut total = 0usize;
-    for line in messages.into_iter().rev().take(MAX_TURNS) {
-        let len = line.chars().count();
-        if total > 0 && total + len + 1 > MAX_EXCERPT_CHARS {
-            break;
-        }
-        total += len + 1;
-        lines.push(line);
-    }
-    if lines.is_empty() {
-        return None;
-    }
-    lines.reverse();
-    Some(lines.join("\n"))
+    session_title::excerpt(messages.into_iter().rev().take(MAX_TURNS))
 }
 
 fn user_message_text(item: &Value) -> String {
@@ -166,37 +148,7 @@ fn fast_model(choices: &ProviderChoices) -> Option<String> {
 }
 
 fn sanitize_title(raw: &str) -> Option<String> {
-    let line = raw.lines().map(str::trim).find(|line| !line.is_empty())?;
-    let stripped = line
-        .trim_start_matches(['#', '-', '*', ' '])
-        .trim_start_matches("Title:")
-        .trim_start_matches("title:")
-        .trim()
-        .trim_matches(['"', '\'', '`'])
-        .trim();
-    let mut collapsed = String::new();
-    let mut last_space = false;
-    for ch in stripped.chars() {
-        if ch.is_control() || ch.is_whitespace() {
-            if !last_space && !collapsed.is_empty() {
-                collapsed.push(' ');
-                last_space = true;
-            }
-        } else {
-            collapsed.push(ch);
-            last_space = false;
-        }
-    }
-    let cleaned = collapsed
-        .trim()
-        .trim_end_matches(['.', '!', '?', ':', ';'])
-        .trim();
-    if cleaned.is_empty() {
-        return None;
-    }
-    let truncated: String = cleaned.chars().take(MAX_TITLE_CHARS).collect();
-    let final_title = truncated.trim();
-    (!final_title.is_empty()).then(|| final_title.to_owned())
+    session_title::sanitize(raw, &['.', '!', '?', ':', ';'])
 }
 
 #[cfg(test)]
@@ -257,5 +209,6 @@ mod tests {
             Some("Fix VM Codex Titles")
         );
         assert_eq!(sanitize_title("   "), None);
+        assert_eq!(sanitize_title("Review?").as_deref(), Some("Review"));
     }
 }

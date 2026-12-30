@@ -336,6 +336,7 @@ impl OpenCodeServer {
             password,
             alive: Arc::new(AtomicBool::new(true)),
             orchestrator_checked: AtomicBool::new(false),
+            mcp_registered: Mutex::default(),
             prices: Mutex::default(),
             session_ids: Mutex::new(HashSet::new()),
             pending_permission_ids: Mutex::new(HashSet::new()),
@@ -360,6 +361,17 @@ impl OpenCodeServer {
         query: &[(&str, String)],
         body: Option<Value>,
     ) -> Result<Value, OpenCodeError> {
+        self.request_json_timeout(method, path, query, body, REQUEST_TIMEOUT)
+    }
+
+    pub(super) fn request_json_timeout(
+        &self,
+        method: Method,
+        path: &str,
+        query: &[(&str, String)],
+        body: Option<Value>,
+        timeout: Duration,
+    ) -> Result<Value, OpenCodeError> {
         if self.attachment.as_ref().is_some_and(|live| {
             !live.load(Ordering::Acquire) || !self.alive.load(Ordering::Acquire)
         }) {
@@ -372,6 +384,7 @@ impl OpenCodeServer {
             request = request.json(&body);
         }
         let response = request
+            .timeout(timeout)
             .send()
             .map_err(|error| OpenCodeError::Request(error.to_string()))?;
         let status = response.status();

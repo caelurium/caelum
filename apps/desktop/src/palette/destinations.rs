@@ -102,7 +102,7 @@ pub(super) fn view(s: &Workspace, k: &Kit, state: &State) -> El {
         let mut provider_tabs = ui::segmented_track();
         for provider in available {
             provider_tabs = provider_tabs.child(
-                ui::segment(ui::provider_name(provider), launch_provider == provider, k)
+                ui::segment(provider.name(), launch_provider == provider, k)
                     .on_press(move |s: &mut Workspace| {
                         live_mut(s).panels.launch_provider = provider
                     })

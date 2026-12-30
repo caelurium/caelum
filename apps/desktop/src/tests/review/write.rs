@@ -100,7 +100,6 @@ fn review_and_conversation_editors_stay_in_their_own_columns_and_retain_their_dr
     advance(&mut rt, 0.3);
     for key in [
         "review-split-right",
-        "back-to-session",
         "split-toggle-orientation",
         "review-file-list",
     ] {

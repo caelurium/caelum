@@ -117,6 +117,9 @@ impl RecoveryPreview {
         }
         for session in &mut state.sessions {
             change(&mut session.scope.project);
+            for binding in session.projects.iter_mut().flatten() {
+                change(&mut binding.worktree);
+            }
             for prior in Arc::make_mut(&mut session.previous_threads) {
                 change(&mut prior.key.scope.project);
             }
@@ -139,6 +142,12 @@ impl RecoveryPreview {
             change(root);
         }
         let p = &mut state.preferences;
+        for group in p.project_groups.values_mut() {
+            change(&mut group.worktree);
+            for binding in &mut group.projects {
+                change(&mut binding.worktree);
+            }
+        }
         for project in p.pinned_projects.iter_mut().chain(&mut p.project_order) {
             change(project);
         }
@@ -226,6 +235,15 @@ fn local_paths(state: &Snapshot) -> BTreeSet<&str> {
                 .filter(|s| !s.unbound)
                 .map(|s| &s.scope.project),
         )
+        .chain(
+            state
+                .sessions
+                .iter()
+                .flat_map(|s| s.projects.iter().flatten().map(|b| &b.worktree)),
+        )
+        .chain(state.preferences.project_groups.values().flat_map(|group| {
+            std::iter::once(&group.worktree).chain(group.projects.iter().map(|b| &b.worktree))
+        }))
         .chain(&state.home.project)
         .chain(state.project_roots.keys())
         .chain(state.project_roots.values())

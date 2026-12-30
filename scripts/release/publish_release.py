@@ -25,32 +25,28 @@ def asset_names(tag: str, linux: bool = True, *, intel: bool = False) -> set[str
     return names
 
 
-def release_has_intel(tag: str) -> bool:
-    """Published historical releases retain their immutable asset contract."""
+def has_release_contract(tag: str, path: str, expected: object, error: str) -> bool:
+    """Read the original asset contract from the tag, including during recovery."""
     if not re.fullmatch(r"v\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?", tag):
         raise SystemExit(f"Invalid release tag: {tag!r}")
-    path = "scripts/release/macos-architectures.json"
-    present = subprocess.check_output(["git", "ls-tree", "--name-only", tag, "--", path], text=True).strip()
-    if not present:
-        return True
-    architectures = json.loads(subprocess.check_output(["git", "show", f"{tag}:{path}"], text=True))
-    if architectures != ["aarch64"]:
-        raise SystemExit("Unknown macOS release architectures")
-    return False
-
-
-def release_has_linux(tag: str) -> bool:
-    """The immutable release commit owns its asset contract, including recovery."""
-    if not re.fullmatch(r"v\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?", tag):
-        raise SystemExit(f"Invalid release tag: {tag!r}")
-    path = "scripts/release/asset-layout.json"
     present = subprocess.check_output(["git", "ls-tree", "--name-only", tag, "--", path], text=True).strip()
     if not present:
         return False
-    layout = json.loads(subprocess.check_output(["git", "show", f"{tag}:{path}"], text=True))
-    if layout != {"version": 1, "linux_desktop": True}:
-        raise SystemExit("Unknown release asset layout")
+    if json.loads(subprocess.check_output(["git", "show", f"{tag}:{path}"], text=True)) != expected:
+        raise SystemExit(error)
     return True
+
+
+def release_has_intel(tag: str) -> bool:
+    return not has_release_contract(
+        tag, "scripts/release/macos-architectures.json", ["aarch64"], "Unknown macOS release architectures",
+    )
+
+
+def release_has_linux(tag: str) -> bool:
+    return has_release_contract(
+        tag, "scripts/release/asset-layout.json", {"version": 1, "linux_desktop": True}, "Unknown release asset layout",
+    )
 
 
 def gh(*args: str) -> str:

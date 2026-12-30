@@ -3,7 +3,6 @@
 
 use super::{ssh, Access, NativeTarget};
 use crate::remote::boat::checkout_quote as quote;
-use base64::{engine::general_purpose::STANDARD, Engine};
 use std::{
     fs,
     io::Write,
@@ -93,17 +92,16 @@ impl AutomationSession {
             .and_then(Path::to_str)
             .ok_or("Invalid automation VM file path.")?;
         let script = format!(
-            "umask 077; mkdir -p -- {} && base64 -d > {}",
+            "umask 077; mkdir -p -- {} && cat > {}",
             quote(parent),
             quote(path)
         );
-        let payload = STANDARD.encode(bytes);
         let output = self.runtime.block_on(run(
             &self.access,
             &script,
             Duration::from_secs(30),
             1024,
-            Some(payload.as_bytes()),
+            Some(bytes),
         ))?;
         if output.code != 0 {
             return Err(format!(

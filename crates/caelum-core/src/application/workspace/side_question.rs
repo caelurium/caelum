@@ -50,6 +50,9 @@ impl Session {
 
     pub fn edit_side_question(&mut self) {
         if !self.generating_side_answer() {
+            if !self.side_draft.is_empty() || !self.side_attachments.is_empty() {
+                self.note_draft_edit();
+            }
             self.side_question = State::Editing;
         }
     }

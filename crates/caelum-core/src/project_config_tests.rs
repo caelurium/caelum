@@ -6,6 +6,8 @@ fn parses_defaults_worktree_setup_and_runner_presets() {
     let raw = r#"
 # Project-wide Caelum configuration
 [defaults]
+future_options = ["one", "two"]
+future_flag = true
 provider = "opencode"
 model = "claude-sonnet-4"
 effort = "high"
@@ -69,7 +71,6 @@ fn fingerprint_changes_when_setup_commands_change() {
 
     assert!(empty.setup_fingerprint().is_none());
     assert_ne!(a.setup_fingerprint(), b.setup_fingerprint());
-    assert_eq!(a.setup_fingerprint(), a.setup_fingerprint());
 }
 
 #[test]

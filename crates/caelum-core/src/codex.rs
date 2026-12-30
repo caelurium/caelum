@@ -1,5 +1,5 @@
 use std::{
-    collections::{HashMap, HashSet, VecDeque},
+    collections::{HashMap, HashSet},
     path::{Path, PathBuf},
     process::Command,
     sync::{
@@ -48,6 +48,7 @@ type EventSubscribers = Arc<Mutex<Vec<Sender<CodexEvent>>>>;
 #[derive(Clone)]
 pub struct CodexProvider {
     inner: Arc<ProviderInner>,
+    pub(crate) mcp: crate::desktop::Mcp,
 }
 
 struct ProviderInner {
@@ -169,12 +170,13 @@ struct CodexConnection {
     next_id: AtomicU64,
     alive: Arc<AtomicBool>,
     thread_ids: Mutex<HashSet<String>>,
-    pending_turns: Mutex<VecDeque<String>>,
-    turn_threads: Mutex<HashMap<String, String>>,
+    turn_start: Mutex<()>,
+    turns: Mutex<transport::TurnOwnership>,
 }
 
 struct PendingRequest {
     reply: Sender<Result<Value, CodexError>>,
+    starts_turn: bool,
     observe_thread: Option<String>,
 }
 
@@ -184,6 +186,17 @@ struct ReaderContext {
     approvals: ApprovalBroker,
     questions: QuestionBroker,
     project: Project,
+}
+
+pub(crate) fn initialize_params() -> Value {
+    json!({
+        "capabilities": { "experimentalApi": true },
+        "clientInfo": {
+            "name": "caelum",
+            "title": "Caelum",
+            "version": env!("CARGO_PKG_VERSION")
+        }
+    })
 }
 
 impl CodexProvider {
@@ -220,6 +233,7 @@ impl CodexProvider {
         executable: Option<PathBuf>,
     ) -> Self {
         Self {
+            mcp: Default::default(),
             inner: Arc::new(ProviderInner {
                 remote: None,
                 executable,
@@ -273,11 +287,7 @@ impl CodexProvider {
             let Some(connection) = slot.current() else {
                 continue;
             };
-            let starting = !connection
-                .pending_turns
-                .lock()
-                .unwrap_or_else(|p| p.into_inner())
-                .is_empty();
+            let starting = connection.turn_start.try_lock().is_err();
             if starting
                 || Self::list_sessions_on(
                     &self.project(&path)?,
@@ -358,6 +368,37 @@ impl CodexProvider {
         slot.connect(|alive| self.connect(project, alive))
     }
 
+    fn configure_mcp(&self, project: &Project, connection: &CodexConnection, params: &mut Value) {
+        let Some((command, state)) = self.mcp.launch(project) else {
+            return;
+        };
+        let Some(cwd) = project.path().to_str() else {
+            return;
+        };
+        // Respect the effective checkout configuration, including disabled servers.
+        let Ok(response) = connection.request_timeout(
+            "config/read",
+            json!({"cwd": cwd, "includeLayers": false}),
+            Duration::from_secs(2),
+        ) else {
+            return;
+        };
+        let Some(config) = response["config"].as_object() else {
+            return;
+        };
+        if config
+            .get("mcp_servers")
+            .is_some_and(|servers| !servers.is_object() || servers.get("caelum").is_some())
+        {
+            return;
+        }
+        // App-server treats dotted keys as thread-local overrides. Never send
+        // the user's other servers (which may contain credentials) back to it.
+        params["config"]["mcp_servers.caelum"] = json!({
+            "command": command, "args": ["mcp"], "env": {"CAELUM_STATE": state}
+        });
+    }
+
     fn connect(
         &self,
         project: &Project,
@@ -408,8 +449,8 @@ impl CodexProvider {
             next_id: AtomicU64::new(1),
             alive,
             thread_ids: Mutex::new(HashSet::new()),
-            pending_turns: Mutex::default(),
-            turn_threads: Mutex::default(),
+            turn_start: Mutex::default(),
+            turns: Mutex::default(),
         });
 
         let handle = spawn_reader(
@@ -429,14 +470,7 @@ impl CodexProvider {
         let init_result = connection
             .request_timeout(
                 "initialize",
-                json!({
-                    "capabilities": { "experimentalApi": true },
-                    "clientInfo": {
-                        "name": "caelum",
-                        "title": "Caelum",
-                        "version": env!("CARGO_PKG_VERSION")
-                    }
-                }),
+                initialize_params(),
                 if project.is_remote() {
                     REQUEST_TIMEOUT
                 } else {

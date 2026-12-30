@@ -3,6 +3,7 @@ use super::{
     worker::Cancellation,
     Progress, RELEASES_URL,
 };
+use crate::hex as sha256_hex;
 use caelum_protocol::{UpdateCheck, UpdateStatus};
 use reqwest::Client;
 use sha2::{Digest, Sha256};
@@ -187,16 +188,6 @@ fn checksum(manifest: &str, name: &str) -> Result<String, String> {
     Ok(hash.to_ascii_lowercase())
 }
 
-fn sha256_hex(bytes: &[u8]) -> String {
-    use std::fmt::Write as _;
-
-    let mut encoded = String::with_capacity(bytes.len() * 2);
-    for byte in bytes {
-        write!(encoded, "{byte:02x}").expect("writing to a String cannot fail");
-    }
-    encoded
-}
-
 struct Transfer<W> {
     output: W,
     hash: Sha256,
@@ -235,4 +226,4 @@ impl<W: Write> Transfer<W> {
 }
 
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;

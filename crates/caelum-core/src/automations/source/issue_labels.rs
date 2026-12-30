@@ -71,7 +71,7 @@ pub(super) fn poll(
                 base_oid: None,
             });
         }
-        check_descending(&times, previous_oldest)?;
+        super::check_descending("issue event", &times, previous_oldest)?;
         previous_oldest = *times.last().expect("non-empty issue event page");
         if reached_watermark || events.len() < PAGE_SIZE {
             return Ok(occurrences);
@@ -80,19 +80,6 @@ pub(super) fn poll(
     Err(format!(
         "GitHub returned more than {MAX_PAGES} pages of issue events; refusing to return a partial event set"
     ))
-}
-
-fn check_descending(times: &[i64], previous_oldest: i64) -> Result<(), String> {
-    if times.windows(2).any(|pair| pair[0] < pair[1]) {
-        return Err("GitHub returned issue events in an unexpected order".into());
-    }
-    if times
-        .first()
-        .is_some_and(|newest| *newest > previous_oldest)
-    {
-        return Err("GitHub returned issue event pages in an unexpected order".into());
-    }
-    Ok(())
 }
 
 fn label_name(event: &Value) -> Option<&str> {

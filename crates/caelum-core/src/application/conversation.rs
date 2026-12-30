@@ -47,6 +47,7 @@ pub struct Conversation {
     pub context_window: Option<u64>,
     pub usage_model: Option<String>,
     pub tasks: TaskRail,
+    pub(super) task_revision: u64,
     handoff_prefix: Option<String>,
     usage_at: u64,
     step: Option<opencode::Step>,
@@ -126,10 +127,20 @@ impl Conversation {
     }
 
     pub fn history(&mut self, provider: Provider, data: &[Value], older: bool) {
+        self.history_page(provider, data, older, !older);
+    }
+
+    pub(super) fn history_page(
+        &mut self,
+        provider: Provider,
+        data: &[Value],
+        prepend: bool,
+        replay_tasks: bool,
+    ) {
         self.touch_rows();
         match provider {
-            Provider::Codex => self.codex_history_usage(data, older),
-            Provider::OpenCode => self.opencode_history_usage(data, older),
+            Provider::Codex => self.codex_history_usage(data, prepend),
+            Provider::OpenCode => self.opencode_history_usage(data, prepend),
             Provider::Antigravity => antigravity::apply_history_usage(self, data),
         }
         let entries = match provider {
@@ -153,14 +164,16 @@ impl Conversation {
                 .collect(),
             Provider::Antigravity => antigravity::history_entries(data),
         };
-        reconciliation::merge_history(self, provider, entries, older);
-        if !older {
-            for entry in &self.entries {
-                self.tasks.apply_entry(entry, entry.started_at);
+        // Only incoming plans are updates. Replaying the merged transcript on
+        // an unrelated message can undo a newer, rowless todo.updated event.
+        if replay_tasks {
+            for entry in &entries {
+                self.apply_task_entry(entry, entry.started_at);
             }
         }
+        reconciliation::merge_history(self, provider, entries, prepend);
         if provider == Provider::OpenCode {
-            let timings = self.output_history.update(data, older);
+            let timings = self.output_history.update(data, prepend);
             for entry in &mut self.entries {
                 if let Some(&(start, end)) = timings.get(&entry.id) {
                     set_output_duration(entry, start, end);
@@ -177,7 +190,7 @@ impl Conversation {
                 .and_then(Value::as_u64)
                 .or(entry.started_at)
                 .unwrap_or_else(super::presentation::now);
-            self.tasks.apply_entry(&entry, Some(at));
+            self.apply_task_entry(&entry, Some(at));
         }
         if entry.kind() == EntryKind::Assistant {
             self.note_turn_output(&entry.id);
@@ -207,8 +220,7 @@ impl Conversation {
         let index = match self.entries.iter().rposition(|entry| entry.id == id) {
             Some(index) => index,
             None => {
-                self.entries
-                    .push(Entry::new(id, kind, String::new(), false));
+                self.entries.push(Entry::streaming(id, kind));
                 self.entries.len() - 1
             }
         };

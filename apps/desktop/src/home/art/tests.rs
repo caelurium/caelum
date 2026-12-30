@@ -80,7 +80,7 @@ impl Draw {
         }
     }
 
-    fn frame(&mut self, rt: &mut Runtime<Workspace>) -> Vec<u8> {
+    fn render(&mut self, rt: &mut Runtime<Workspace>, readback: bool) {
         let mut encoder = self.gpu.device.create_command_encoder(&Default::default());
         self.renderer
             .upload_images(&self.gpu.device, &self.gpu.queue, &mut rt.images);
@@ -96,8 +96,14 @@ impl Draw {
             rt,
             ui: &mut self.renderer,
         });
-        self.target.copy(&mut encoder);
+        if readback {
+            self.target.copy(&mut encoder);
+        }
         self.renderer.submit(&self.gpu.queue, encoder);
+    }
+
+    fn frame(&mut self, rt: &mut Runtime<Workspace>) -> Vec<u8> {
+        self.render(rt, true);
         self.target.read(&self.gpu.device)
     }
 
@@ -118,11 +124,18 @@ fn gpu_home_animates_without_commits_and_stops_for_motion_theme_and_navigation()
     let app = crate::spec();
     let mut state = crate::evaluation::design();
     crate::home::scene(&mut state, "home");
+    let (wake, redraw) = mpsc::channel();
+    state.live.as_mut().unwrap().media = crate::media::State::new(std::sync::Arc::new(move || {
+        let _ = wake.send(());
+    }));
     let mut rt = Runtime::new(state, app.view, (800.0, 620.0), Env::new(true, 2.0));
     rt.track_marks = true;
     rt.poll = app.poll;
-    advance(&mut rt, 1.0);
-    // Finish the artwork redraw before counting the shader's idle frames.
+    rt.frame(0.0);
+    // Image::wait can return before the cache signals its final redraw.
+    redraw
+        .recv_timeout(std::time::Duration::from_secs(10))
+        .unwrap();
     crate::live::live(&rt.state)
         .home
         .background
@@ -132,7 +145,7 @@ fn gpu_home_animates_without_commits_and_stops_for_motion_theme_and_navigation()
         .image
         .wait()
         .unwrap();
-    advance(&mut rt, 0.1);
+    advance(&mut rt, 1.0);
     let mut draw = Draw::new();
     assert!(!draw.compositor.draws_own());
     let before = draw.frame(&mut rt);
@@ -140,14 +153,13 @@ fn gpu_home_animates_without_commits_and_stops_for_motion_theme_and_navigation()
     assert!(draw.compositor.animating());
     let commits = rt.stats.commits;
 
-    let mut travelled = 0;
-    for frame in 0..30 {
-        advance(&mut rt, 0.1);
-        let pixels = draw.frame(&mut rt);
-        if frame == 1 {
-            travelled = travelled_ink(&before, &pixels, PIXEL_SIZE.0 as usize);
-        }
-    }
+    // Motion caps steps at 100 ms. Sample 200 ms of movement, then keep
+    // polling for the full three seconds without reading back unused frames.
+    advance(&mut rt, 0.1);
+    draw.render(&mut rt, false);
+    advance(&mut rt, 0.1);
+    let travelled = travelled_ink(&before, &draw.frame(&mut rt), PIXEL_SIZE.0 as usize);
+    advance(&mut rt, 2.8);
     let after = draw.frame(&mut rt);
     assert_eq!(
         rt.stats.commits, commits,
@@ -176,7 +188,7 @@ fn gpu_home_animates_without_commits_and_stops_for_motion_theme_and_navigation()
     rt.update(|s, _| crate::home::destination_picker(s));
     advance(&mut rt, 0.3);
     assert!(rt.find("project-picker").is_some());
-    draw.frame(&mut rt);
+    draw.render(&mut rt, false);
     assert!(
         draw.compositor.animating(),
         "opening the picker paused Home"
@@ -198,7 +210,7 @@ fn gpu_home_animates_without_commits_and_stops_for_motion_theme_and_navigation()
     rt.set_system_reduced_motion(false);
     rt.update(|s, _| s.live.as_mut().unwrap().app.preferences.theme = "light".into());
     advance(&mut rt, 1.0);
-    draw.frame(&mut rt);
+    draw.render(&mut rt, false);
     assert!(!draw.compositor.animating());
     assert!(!draw.compositor.draws_own());
     assert!(rt.find("home-ascii").is_none());
@@ -214,14 +226,14 @@ fn gpu_home_animates_without_commits_and_stops_for_motion_theme_and_navigation()
 
     rt.update(|s, _| s.live.as_mut().unwrap().app.preferences.theme = "dark".into());
     advance(&mut rt, 1.0);
-    draw.frame(&mut rt);
+    draw.render(&mut rt, false);
     assert!(draw.compositor.animating());
     assert!(draw.compositor.draws_own());
     rt.update(|s, _| {
         s.live.as_mut().unwrap().panels.screen = crate::panels::Screen::Conversation;
     });
     advance(&mut rt, 1.0);
-    draw.frame(&mut rt);
+    draw.render(&mut rt, false);
     assert!(!draw.compositor.animating());
     assert!(!draw.compositor.draws_own());
     assert!(rt.find("home-ascii").is_none());

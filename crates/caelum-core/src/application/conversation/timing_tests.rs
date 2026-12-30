@@ -291,6 +291,59 @@ fn steering_does_not_restart_the_original_prompt_timer_after_reopening() {
 }
 
 #[test]
+fn antigravity_live_user_chunks_form_one_row_before_and_after_replay() {
+    for optimistic in [false, true] {
+        let mut conversation = Conversation::default();
+        if optimistic {
+            conversation.optimistic("local".into(), "Hello world".into());
+        }
+        for text in ["Hello ", "world"] {
+            conversation.apply(
+                Provider::Antigravity,
+                "user_message_chunk",
+                &json!({"content":{"type":"text","text":text}}),
+            );
+        }
+        assert_eq!(conversation.entries.len(), 1);
+        assert_eq!(conversation.entries[0].text, "Hello world");
+        conversation.settle();
+        assert!(conversation.entries[0].complete());
+        conversation.history(
+            Provider::Antigravity,
+            &[json!({"id":"acp-user-1","type":"user","text":"Hello world"})],
+            false,
+        );
+        assert_eq!(conversation.entries.len(), 1);
+        assert_eq!(conversation.entries[0].id, "acp-user-1");
+    }
+}
+
+#[test]
+fn antigravity_consumes_wire_echo_and_streams_only_extra_context() {
+    let file = crate::application::Attachment::new("notes".into(), "details".into(), None, false);
+    let prompt = crate::application::composer::with_context("Review", &[file]);
+    let mut conversation = Conversation::default();
+    conversation.optimistic("local".into(), prompt.clone());
+    let chunk = |text: &str| json!({"content":{"type":"text","text":text}});
+    for text in ["Review", "\n\nAttached context (notes):\ndetails"] {
+        conversation.apply(Provider::Antigravity, "user_message_chunk", &chunk(text));
+    }
+    assert_eq!(conversation.entries.len(), 1);
+    assert_eq!(conversation.entries[0].text, prompt);
+
+    for chunks in [vec!["Review", "Extra context"], vec!["ReviewExtra context"]] {
+        let mut conversation = Conversation::default();
+        conversation.optimistic("local".into(), "Review".into());
+        for text in chunks {
+            conversation.apply(Provider::Antigravity, "user_message_chunk", &chunk(text));
+        }
+        assert_eq!(conversation.entries.len(), 2);
+        assert_eq!(conversation.entries[0].text, "Review");
+        assert_eq!(conversation.entries[1].text, "Extra context");
+    }
+}
+
+#[test]
 fn antigravity_history_reconciliation_adopts_live_chunks_without_duplicating() {
     let mut conversation = Conversation::default();
     conversation.begin_turn(Some("Auto".into()), 1_000);

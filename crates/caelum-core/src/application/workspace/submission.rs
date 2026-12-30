@@ -388,6 +388,9 @@ impl Workspace {
         origin: Origin,
     ) -> bool {
         if !self.sessions[index].can_send() || !self.validate_prompt(index, &prompt) {
+            if matches!(origin, Origin::Queue) {
+                self.sessions[index].queue.insert(0, prompt);
+            }
             return false;
         }
         let attempt = self.attempt(index, prompt, origin);
@@ -643,17 +646,7 @@ impl Workspace {
             Err(error) => {
                 session.conversation.settle();
                 session.conversation.remove_pending_user(&attempt.entry_id);
-                let now = crate::application::presentation::now();
-                if matches!(attempt.intent, Intent::Continue)
-                    && super::auto_resume::classify_retryable_error(&error, now).is_some()
-                {
-                    session.queue.insert(0, attempt.prompt);
-                    self.schedule_auto_resume(index, &error, now);
-                } else {
-                    session.pause_queue();
-                    session.recover_prompt(attempt);
-                    session.error = Some(error);
-                }
+                self.fail_attempt(index, attempt, error, true);
             }
         }
     }
@@ -693,21 +686,26 @@ impl Workspace {
                     session.conversation.set_working(false);
                 }
                 let had_optimistic = session.conversation.remove_pending_user(&attempt.entry_id);
-                let now = crate::application::presentation::now();
-                if had_optimistic
-                    && matches!(attempt.intent, Intent::Continue)
-                    && super::auto_resume::classify_retryable_error(&error, now).is_some()
-                {
-                    session.queue.insert(0, attempt.prompt);
-                    self.schedule_auto_resume(index, &error, now);
-                } else {
-                    if had_optimistic {
-                        session.recover_prompt(attempt);
-                    }
-                    session.pause_queue();
-                    session.error = Some(error);
-                }
+                self.fail_attempt(index, attempt, error, had_optimistic);
             }
+        }
+    }
+
+    fn fail_attempt(&mut self, index: usize, attempt: Attempt, error: String, recover: bool) {
+        let session = &mut self.sessions[index];
+        let now = crate::application::presentation::now();
+        if recover
+            && matches!(attempt.intent, Intent::Continue)
+            && super::auto_resume::classify_retryable_error(&error, now).is_some()
+        {
+            session.queue.insert(0, attempt.prompt);
+            self.schedule_auto_resume(index, &error, now);
+        } else {
+            if recover {
+                session.recover_prompt(attempt);
+            }
+            session.pause_queue();
+            session.error = Some(error);
         }
     }
 

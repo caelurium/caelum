@@ -5,7 +5,7 @@
 Run in a fresh process, without parallel tests:
 
 ```sh
-nix develop -c cargo test --locked -p caelum-desktop transcript_residency_profile -- --ignored --nocapture --test-threads=1
+nix develop -c cargo test --locked --profile dev -p caelum-desktop transcript_residency_profile -- --ignored --nocapture --test-threads=1
 ```
 
 The profile mounts an 800×948 headless window at scale 2, switches through

@@ -61,7 +61,10 @@ desktop session's `PATH`, which can differ from an interactive shell's `PATH`.
 Install the Ubuntu packages listed by the
 [Linux workflow](../.github/workflows/linux-desktop.yml), or use `nix develop`.
 The [development commands](development.md#commands) cover running and checking the
-app; `make check` wraps desktop tests in `dbus-run-session`.
+app; `make check` wraps desktop tests in `dbus-run-session`. On Linux,
+`nix develop -c make check` supplies the session bus configuration, OpenSSH
+and Mesa's software Vulkan driver for headless testing. Set `VK_DRIVER_FILES`
+or `VK_ICD_FILENAMES` to test a specific driver.
 
 AppImages are packaged on native Ubuntu 22.04 runners with locked Cargo
 dependencies. `make app` on that baseline runs the same

@@ -6,6 +6,26 @@ With `CAELUM_STATE` or `CAELUM_RUNE_STATE`, replace the state file's extension
 with `api.json`. This owner-only file is replaced at startup and removed on exit.
 The token grants access to all workspace sessions. Browser origins are rejected.
 
+## MCP in local sessions
+
+With the desktop API running and the [CLI installed](cli.md#install), Caelum
+offers `caelum mcp` over stdio to local interactive sessions. It looks for an
+executable beside the running binary first, then on `PATH` and in the usual
+provider install directories. The adapter receives the absolute `CAELUM_STATE`
+path and reads the current API token itself on each call.
+
+* Antigravity receives `caelum` in `mcpServers` on ACP `session/new` and
+  `session/load`. Catalogue probes keep an empty list.
+* [Codex](codex.md#protocol-behavior) uses a thread-local override.
+* [OpenCode](opencode.md#cross-session-tools) registers the server at runtime
+  for the checkout. Other clients using the same location share its tools.
+
+These tools can read and prompt sessions across the desktop workspace.
+Caelum skips automatic setup when the API or CLI is unavailable, and never
+forwards the desktop server to SSH or VM providers.
+
+## HTTP examples
+
 ```sh
 record="$HOME/.caelum/workspace-v1.api.json"
 api() {
@@ -39,8 +59,8 @@ for runtime events and API mutations. Refresh the relevant resource on change.
 
 ## Multiple projects in one session
 
-Choose a primary project, then click **Add projects** beside the machine
-selector on Home, in a new draft or in an existing conversation. From Home,
+Choose a primary project, then open **Add (+) → Add projects** in the composer
+on Home, in a new draft or in an existing conversation. From Home,
 this moves your prompt and attachments to an unsent session tab. Choose
 **Add Nova…** for an open checkout or **Open another folder…** for a local
 repository. Choose access or create a writable worktree with its own base

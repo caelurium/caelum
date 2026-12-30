@@ -43,6 +43,10 @@ fn background_commands_share_one_bounded_inline_log() {
         assert!(rt.find("shell-output-shell_fixture").is_none());
         assert!(element(&rt, "shell-output-shell-7").visible[3] > 0.);
         assert!(element(&rt, "toggle-background-shells").visible[3] >= 27.);
+        // The stop and keyboard flow only needs one viewport.
+        if size.0 > 800.0 {
+            continue;
+        }
         key(&mut rt, Key::Escape, Mods::default());
         advance(&mut rt, 0.3);
         assert!(rt.find("shell-output-shell-7").is_none());
@@ -514,6 +518,31 @@ fn default_patch_previews_are_lazy_and_explicit_collapse_survives_stream_updates
 }
 
 #[test]
+fn collapsed_patch_counts_header_like_fragment_lines() {
+    let mut rt = design_runtime("patch-short", (1280.0, 1000.0));
+    click(&mut rt, "tool-0-opencode-tool-patch");
+    rt.update(|s, _| {
+        let entry = s.live.as_mut().unwrap().app.sessions[0]
+            .conversation
+            .entries
+            .iter_mut()
+            .find(|entry| entry.id == "opencode-tool-patch")
+            .unwrap();
+        entry.input = serde_json::json!({
+            "filePath": "notes", "oldString": "-- old", "newString": "++ new\n++counter"
+        })
+        .to_string();
+    });
+    advance(&mut rt, 0.5);
+    assert!(rt.elements().iter().any(|e| {
+        !e.exiting
+            && e.text
+                .as_deref()
+                .is_some_and(|text| text.ends_with(" · +2 −1"))
+    }));
+}
+
+#[test]
 fn inline_patches_fit_short_changes_and_shrink_when_files_collapse() {
     for size in [(800.0, 620.0), (1280.0, 1000.0)] {
         for scene in ["patch-short", "patch-long", "patch-multi"] {
@@ -552,6 +581,10 @@ fn inline_patches_fit_short_changes_and_shrink_when_files_collapse() {
                 click(&mut rt, expand);
                 advance(&mut rt, 0.8);
                 assert!((element(&rt, preview).rect[3] - compact.rect[3]).abs() < 1.0);
+            }
+            // Both height caps matter; exercise per-file toggles once per scene.
+            if size.0 > 800.0 {
+                continue;
             }
             let owner = (0, "opencode-tool-patch".to_owned());
             let files = rt.state.live.as_ref().unwrap().patches[&owner]

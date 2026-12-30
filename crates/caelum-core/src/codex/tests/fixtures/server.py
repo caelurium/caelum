@@ -62,6 +62,7 @@ def thread(thread_id):
 class Client(BaseHTTPRequestHandler):
     protocol_version = 'HTTP/1.1'
     disable_nagle_algorithm = True
+    waiting_start = None
 
     def do_GET(self):
         auth = self.headers.get('Authorization', '')
@@ -127,6 +128,12 @@ class Client(BaseHTTPRequestHandler):
             return
         if rid is None:
             return
+        if (root / 'requests.log').exists():
+            with (root / 'requests.log').open('a') as log:
+                log.write(method + '\n')
+        if method in ('thread/start', 'thread/resume', 'thread/fork') and (cwd / 'record-mcp').exists():
+            with (cwd / 'mcp.jsonl').open('a') as log:
+                log.write(json.dumps([method, params.pop('config', None)]) + '\n')
         if method == 'initialize':
             assert params['capabilities']['experimentalApi'] is True
             if (root / f'reject-{os.getpid()}').exists():
@@ -159,6 +166,10 @@ class Client(BaseHTTPRequestHandler):
                 data.append(thread('thread-existing'))
                 self.event('thread/status/changed', threadId='thread-existing', status={'type': 'active'})
             reply(data=data, nextCursor=None)
+            if self.waiting_start:
+                self.event('turn/completed', turn={'id': 'turn-1', 'status': 'completed'})
+                self.waiting_start(turn={'id': 'turn-1', 'status': 'inProgress'})
+                self.waiting_start = None
             if (cwd / 'die-after-list').exists():
                 (cwd / 'die-after-list').unlink()
                 os._exit(0)
@@ -231,6 +242,10 @@ class Client(BaseHTTPRequestHandler):
         elif method == 'config/read':
             assert params['cwd'] == str(project)
             config = {'model': 'configured-model', 'model_context_window': 96000}
+            if (project / 'config-unavailable').exists():
+                return error('config unavailable')
+            if (project / 'mcp-servers.json').exists():
+                config['mcp_servers'] = json.loads((project / 'mcp-servers.json').read_text())
             if (project / 'fast-config').exists():
                 config['service_tier'] = 'fast'
             reply(config=config)
@@ -292,6 +307,13 @@ class Client(BaseHTTPRequestHandler):
         elif method == 'turn/start':
             (cwd / 'turn-request.json').write_text(json.dumps(params))
             prompt = params['input'][0]['text']
+            if prompt == 'never-reply':
+                return self.event('test/waiting')
+            if prompt == 'reply-before-start':
+                return reply(turn={'id': 'earlier', 'status': 'inProgress'})
+            if prompt == 'deliver-earlier-turn':
+                self.event('turn/started', turn={'id': 'earlier'})
+                self.event('turn/completed', turn={'id': 'earlier', 'status': 'completed'})
             if prompt == 'rpc-error':
                 return error('fake request error')
             if params.get('model'):
@@ -332,6 +354,9 @@ class Client(BaseHTTPRequestHandler):
                     pending.pop(q, None)
                     self.event('serverRequest/resolved', threadId=tid, requestId=q)
             self.event('turn/started', turn={'id': 'turn-1'})
+            if prompt == 'wait-for-list':
+                self.waiting_start = reply
+                return
             self.event('item/agentMessage/delta', threadId=tid, itemId='item-1', delta='Hello from Codex')
             status = 'failed' if prompt == 'Fail the task' else 'completed'
             self.event('turn/completed', turn={'id': 'turn-1', 'status': status})

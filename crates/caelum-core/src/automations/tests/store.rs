@@ -1,10 +1,7 @@
 use std::path::Path;
 
 use crate::automations::{
-    model::{
-        now_ms, AutomationProvider, AutomationSpec, ExecutionTarget, Policy, Trigger,
-        MAX_RUNS_PER_DEFINITION,
-    },
+    model::{now_ms, AutomationSpec, Trigger, MAX_RUNS_PER_DEFINITION},
     store::{IncomingEvent, Store},
 };
 
@@ -12,14 +9,8 @@ use super::TempDirectory;
 
 fn spec(name: &str, trigger: Trigger) -> AutomationSpec {
     AutomationSpec {
-        name: name.into(),
         prompt: "Inspect the repository.".into(),
-        trigger,
-        policy: Policy::ReadOnly,
-        provider: AutomationProvider::Codex,
-        target: ExecutionTarget::LocalWorktree,
-        model: None,
-        effort: None,
+        ..super::engine::spec(name, trigger)
     }
 }
 
@@ -28,7 +19,7 @@ fn spec(name: &str, trigger: Trigger) -> AutomationSpec {
 fn storage_database_lock_and_sidecars_are_owner_only() {
     use std::os::unix::fs::PermissionsExt;
 
-    let directory = TempDirectory::new("store-permissions");
+    let directory = TempDirectory::storage("store-permissions");
     let mut store = Store::open(directory.database()).expect("open store");
     let definition = store
         .save_definition(
@@ -62,7 +53,7 @@ fn storage_database_lock_and_sidecars_are_owner_only() {
 
 #[test]
 fn definitions_are_deduplicated_and_single_owner() {
-    let directory = TempDirectory::new("store-crud");
+    let directory = TempDirectory::storage("store-crud");
     let mut store = Store::open(directory.database()).expect("open store");
     let second = Store::open(directory.database());
     assert!(second.is_err());
@@ -98,7 +89,7 @@ fn definitions_are_deduplicated_and_single_owner() {
 
 #[test]
 fn cron_firing_is_coalesced_and_idempotent() {
-    let directory = TempDirectory::new("store-cron");
+    let directory = TempDirectory::storage("store-cron");
     let mut store = Store::open(directory.database()).expect("open store");
     let now = now_ms();
     let due = now - 120_000;
@@ -128,7 +119,7 @@ fn cron_firing_is_coalesced_and_idempotent() {
 
 #[test]
 fn events_advance_the_cursor_and_never_duplicate_runs() {
-    let directory = TempDirectory::new("store-events");
+    let directory = TempDirectory::storage("store-events");
     let mut store = Store::open(directory.database()).expect("open store");
     let now = now_ms();
     let definition = store
@@ -197,7 +188,7 @@ fn events_advance_the_cursor_and_never_duplicate_runs() {
 
 #[test]
 fn changing_an_event_trigger_resets_the_cursor_and_queued_runs() {
-    let directory = TempDirectory::new("store-trigger-change");
+    let directory = TempDirectory::storage("store-trigger-change");
     let mut store = Store::open(directory.database()).expect("open store");
     let now = now_ms();
     let definition = store
@@ -255,7 +246,7 @@ fn changing_an_event_trigger_resets_the_cursor_and_queued_runs() {
 
 #[test]
 fn failure_and_late_completion_preserve_artifacts_without_rewriting_status() {
-    let directory = TempDirectory::new("store-finish");
+    let directory = TempDirectory::storage("store-finish");
     let mut store = Store::open(directory.database()).expect("open store");
     let now = now_ms();
     let definition = store
@@ -305,7 +296,7 @@ fn failure_and_late_completion_preserve_artifacts_without_rewriting_status() {
 
 #[test]
 fn recovery_and_deadlines_fail_closed() {
-    let directory = TempDirectory::new("store-recovery");
+    let directory = TempDirectory::storage("store-recovery");
     let database = directory.database();
     let now = now_ms();
     let id;
@@ -338,7 +329,7 @@ fn recovery_and_deadlines_fail_closed() {
 
 #[test]
 fn model_and_effort_persist_from_definition_to_run() {
-    let directory = TempDirectory::new("store-model");
+    let directory = TempDirectory::storage("store-model");
     let mut store = Store::open(directory.database()).expect("open store");
     let now = now_ms();
     let mut specification = spec("model", Trigger::Manual);
@@ -354,15 +345,14 @@ fn model_and_effort_persist_from_definition_to_run() {
         .expect("definition");
     assert_eq!(loaded.spec.model.as_deref(), Some("provider/model"));
     assert_eq!(loaded.spec.effort.as_deref(), Some("high"));
-    assert_eq!(run.model.as_deref(), Some("provider/model"));
-    assert_eq!(run.effort.as_deref(), Some("high"));
-    assert_eq!(run.view().model.as_deref(), Some("provider/model"));
-    assert_eq!(run.view().effort.as_deref(), Some("high"));
+    let view = run.view();
+    assert_eq!(view.model, loaded.spec.model);
+    assert_eq!(view.effort, loaded.spec.effort);
 }
 
 #[test]
 fn a_large_event_batch_keeps_the_running_attempt_and_its_result_visible() {
-    let directory = TempDirectory::new("store-backlog");
+    let directory = TempDirectory::storage("store-backlog");
     let mut store = Store::open(directory.database()).unwrap();
     let definition = store
         .save_definition(
@@ -406,7 +396,7 @@ fn a_large_event_batch_keeps_the_running_attempt_and_its_result_visible() {
 
 #[test]
 fn cancelling_newer_queued_runs_cannot_prune_a_just_finished_attempt() {
-    let directory = TempDirectory::new("store-long-running");
+    let directory = TempDirectory::storage("store-long-running");
     let mut store = Store::open(directory.database()).unwrap();
     let definition = store
         .save_definition("project", None, spec("manual", Trigger::Manual), None, 0)
@@ -430,7 +420,7 @@ fn cancelling_newer_queued_runs_cannot_prune_a_just_finished_attempt() {
 
 #[test]
 fn run_history_is_bounded_per_definition() {
-    let directory = TempDirectory::new("store-history");
+    let directory = TempDirectory::storage("store-history");
     let mut store = Store::open(directory.database()).expect("open store");
     let now = now_ms();
     let definition = store
@@ -472,4 +462,90 @@ fn run_history_is_bounded_per_definition() {
         store.runs("project").unwrap().len(),
         MAX_RUNS_PER_DEFINITION
     );
+}
+
+fn checkout_store(label: &str, ids: &[&str], block: Option<&str>) -> (TempDirectory, Store) {
+    let directory = TempDirectory::new(label);
+    let mut store = Store::open(directory.database()).expect("open store");
+    let definition = store
+        .save_definition("project", None, spec("manual", Trigger::Manual), None, 0)
+        .expect("save");
+    let connection = rusqlite::Connection::open(directory.database()).expect("open fixture db");
+    for (index, id) in ids.iter().enumerate() {
+        let checkout = format!("/fixture/checkout-{index}");
+        connection
+            .execute(
+                "INSERT INTO automation_runs (id, definition_id, project, name, prompt, policy,
+                 provider, target, trigger, status, detail, checkout, terminal, manual, created_ms)
+                 VALUES (?1, ?2, 'project', 'Run', '', 'read_only', 'codex', 'local_worktree',
+                 'Manual', 'succeeded', 'ok', ?3, 1, 1, ?4)",
+                rusqlite::params![id, definition.id, checkout, index as i64],
+            )
+            .expect("insert run fixture");
+    }
+    connection
+        .execute(
+            "INSERT INTO automation_checkouts (run_id, definition_id, project, name, root)
+             SELECT id, definition_id, project, name, checkout FROM automation_runs",
+            [],
+        )
+        .expect("insert checkout fixture");
+    if let Some(id) = block {
+        connection
+            .execute_batch(&format!(
+                "CREATE TRIGGER block_checkout_delete BEFORE DELETE ON automation_checkouts
+                 WHEN OLD.run_id = '{id}' BEGIN SELECT RAISE(ABORT, 'blocked'); END;"
+            ))
+            .expect("install delete blocker");
+    }
+    (directory, store)
+}
+
+#[test]
+fn forgetting_checkouts_batches_exact_ids_and_keeps_history() {
+    let special = "run '\"\\\n%_é') --";
+    let ids = ["run-1", "run-2", special, "run-4"];
+    let (_directory, mut store) = checkout_store("store-forget-checkouts", &ids, None);
+    store.forget_checkouts(&[]).expect("empty forget");
+    let removed = ["run-1", special, "outside", "run-1"].map(str::to_owned);
+    store.forget_checkouts(&removed).expect("forget checkouts");
+    let runs = store.runs("project").unwrap();
+    let checkout = |id: &str| {
+        runs.iter()
+            .find(|r| r.id == id)
+            .unwrap()
+            .checkout
+            .as_deref()
+    };
+    assert_eq!(runs.len(), 4);
+    assert!(runs.iter().all(|run| run.status == "succeeded"));
+    assert_eq!(checkout("run-1"), None);
+    assert_eq!(checkout(special), None);
+    assert_eq!(checkout("run-2"), Some(Path::new("/fixture/checkout-1")));
+    assert_eq!(checkout("run-4"), Some(Path::new("/fixture/checkout-3")));
+    let mut retained: Vec<_> = store
+        .retained()
+        .unwrap()
+        .into_iter()
+        .map(|r| r.id)
+        .collect();
+    retained.sort();
+    assert_eq!(retained, ["run-2", "run-4"]);
+}
+
+#[test]
+fn forgetting_checkouts_rolls_back_when_cleanup_fails() {
+    let (_directory, mut store) = checkout_store(
+        "store-forget-rollback",
+        &["run-1", "run-2", "run-3"],
+        Some("run-2"),
+    );
+    let error = store
+        .forget_checkouts(&["run-1".into(), "run-2".into()])
+        .expect_err("delete should fail");
+    assert!(error.contains("blocked"), "{error}");
+    let runs = store.runs("project").unwrap();
+    assert_eq!(runs.len(), 3);
+    assert!(runs.iter().all(|run| run.checkout.is_some()));
+    assert_eq!(store.retained().unwrap().len(), 3);
 }

@@ -97,7 +97,7 @@ pub(super) fn poll(
                 base_oid: Some(commit),
             });
         }
-        check_descending(&times, previous_oldest)?;
+        super::check_descending("review comment", &times, previous_oldest)?;
         previous_oldest = *times.last().expect("non-empty review comment page");
         if reached_watermark || comments.len() < PAGE_SIZE {
             return Ok(occurrences);
@@ -122,19 +122,6 @@ fn since_parameter(since_ms: i64) -> Option<String> {
             time.second()
         )
     })
-}
-
-fn check_descending(times: &[i64], previous_oldest: i64) -> Result<(), String> {
-    if times.windows(2).any(|pair| pair[0] < pair[1]) {
-        return Err("GitHub returned review comments in an unexpected order".into());
-    }
-    if times
-        .first()
-        .is_some_and(|newest| *newest > previous_oldest)
-    {
-        return Err("GitHub returned review comment pages in an unexpected order".into());
-    }
-    Ok(())
 }
 
 fn pull_request_number(value: &Value, repository: &str) -> Result<u64, String> {

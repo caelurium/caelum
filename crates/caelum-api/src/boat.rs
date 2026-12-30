@@ -22,6 +22,19 @@ pub(super) fn machines(app: &Workspace) -> impl Iterator<Item = Value> {
     machines.into_values()
 }
 
+pub(super) fn is_host(app: &Workspace, selector: &str) -> bool {
+    // Registered IDs take precedence over display names. Keep unknown Boat
+    // selectors on the Boat route unless a saved SSH name actually matches.
+    selector.starts_with("boat:")
+        && (!app
+            .remote
+            .saved
+            .ssh_machines
+            .values()
+            .any(|m| m.name == selector)
+            || roots(app, selector).next().is_some())
+}
+
 fn roots<'a>(app: &'a Workspace, host: &'a str) -> impl Iterator<Item = (&'a str, &'a str)> {
     app.remote
         .saved
