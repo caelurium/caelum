@@ -10,6 +10,7 @@ mod entry;
 mod excerpt;
 #[cfg(test)]
 mod fetch_tests;
+mod invocation;
 mod overlap;
 mod progress;
 #[cfg(test)]
@@ -19,16 +20,16 @@ mod turn_context;
 mod turn_summary;
 
 pub use activity::{activity, Activity, ActivityKind};
-pub use entry::{entry_duration, entry_outcome, entry_timing};
+pub use entry::{entry_duration, entry_outcome, entry_timing, ToolResult};
 pub(in crate::application) use excerpt::message_head;
 pub use excerpt::{excerpt, latest_assistant_message, latest_message};
+use invocation::{hide_shell_ids, Invocation};
 pub use overlap::{EditOverlap, EditOverlaps};
 pub use progress::TurnPreview;
 pub use tool_hint::{command_action, is_web_fetch, running_step, tool_action, Fetch};
 pub(crate) use tool_hint::{fetch_url, tool_detail, tool_diagnostic};
 pub use turn_context::{completed_at, relative, steering, turn_prompt, turn_start};
 pub(crate) use turn_summary::count_patch;
-use turn_summary::patch_text;
 pub use turn_summary::{
     managed_turn_files, turn_files, turn_summary, TurnCheck, TurnFile, TurnSummary,
 };
@@ -311,6 +312,12 @@ pub struct Tool {
     pub timing: String,
 }
 
+pub struct ToolHeading {
+    pub name: String,
+    pub summary: String,
+    pub command: Option<String>,
+}
+
 pub(super) fn tool_label(entry: &Entry) -> &str {
     match entry.kind() {
         EntryKind::Reasoning => {
@@ -338,6 +345,39 @@ pub(super) fn tool_label(entry: &Entry) -> &str {
 }
 
 impl Tool {
+    /// Native previews need only the patch and its fallback file label.
+    pub fn patch_preview(entry: &Entry) -> Option<(String, String)> {
+        if tool_label(entry) != "Patch" {
+            return None;
+        }
+        let call = Invocation::parse(entry);
+        let patch = call.patch(None);
+        if patch.is_empty() {
+            return None;
+        }
+        let path = call
+            .paths()
+            .into_iter()
+            .next()
+            .unwrap_or_else(|| call.name.into());
+        Some((path, patch))
+    }
+
+    /// Context previews and command copying need neither the patch nor the live streams.
+    pub fn heading(entry: &Entry) -> ToolHeading {
+        let mut call = Invocation::parse(entry);
+        call.heading(&call.paths(), None)
+    }
+
+    pub fn mcp_arguments(entry: &Entry) -> String {
+        let call = Invocation::parse(entry);
+        if call.name == "MCP" {
+            call.arguments().0
+        } else {
+            String::new()
+        }
+    }
+
     pub fn from_entry(entry: &Entry, now: u64) -> Self {
         Self::render(entry, now, None)
     }
@@ -350,70 +390,17 @@ impl Tool {
     }
 
     fn render(entry: &Entry, now: u64, changes: Option<&mut LineChanges>) -> Self {
-        let name = tool_label(entry).to_owned();
-        let action = entry.name == "commandExecution" && name != "Run";
-        let mut input = if action {
-            Value::Null
-        } else {
-            tool_hint::input(entry).unwrap_or_else(|| Value::String(entry.input.clone()))
-        };
-        if name == "Run" {
-            match &mut input {
-                Value::Object(fields) => {
-                    fields.remove("id");
-                }
-                Value::String(text) => *text = hide_shell_ids(text),
-                _ => {}
-            }
-        }
-        let details = tool_hint::details(entry, &name, &input);
-        let mut paths = Vec::new();
-        if action && name == "Read" {
-            collect_paths(&entry.metadata["commandActions"], &mut paths);
-        } else if entry.name == "imageView" && !entry.input.is_empty() {
-            paths.push(entry.input.clone());
-        } else if name != "Fetch" {
-            collect_paths(&input, &mut paths);
-        }
-        paths.sort();
-        paths.dedup();
-        let timing = entry_timing(entry, now);
-        let patch = if name == "Patch" {
-            patch_text(&input, changes)
-        } else {
-            String::new()
-        };
-        let (summary, command) = if action {
-            tool_hint::action_heading(entry)
-        } else {
-            let summary = tool_hint::summary(entry, &input, &paths);
-            if matches!(name.as_str(), "Read" | "Run" | "Code" | "Patch") {
-                trim_tool_input(&mut input, &name, &patch, &summary);
-            }
-            tool_hint::heading(&name, summary)
-        };
-        let fetch = if name == "Fetch" {
-            Fetch::from_input(&input.take())
-        } else {
-            None
-        };
-        let input = match input {
-            Value::Null => String::new(),
-            Value::String(text) => text,
-            value => serde_json::to_string_pretty(&value).unwrap_or_default(),
-        };
-        let state = entry_outcome(entry);
-        let visible = |text: &str| {
-            if state == Outcome::Failure && tool_diagnostic(text) {
-                String::new()
-            } else if name == "Run" {
-                hide_shell_ids(text)
-            } else {
-                text.to_owned()
-            }
-        };
-        let output = visible(&entry.output);
-        let error = visible(&entry.error);
+        let mut call = Invocation::parse(entry);
+        let details = call.details();
+        let paths = call.paths();
+        let patch = call.patch(changes);
+        let ToolHeading {
+            name,
+            summary,
+            command,
+        } = call.heading(&paths, Some(&patch));
+        let (input, fetch) = call.arguments();
+        let result = ToolResult::for_label(entry, &name);
         Self {
             name,
             summary,
@@ -423,107 +410,12 @@ impl Tool {
             paths,
             patch,
             input,
-            output,
-            error,
-            outcome: state,
+            output: result.output.into_owned(),
+            error: result.error.into_owned(),
+            outcome: result.outcome,
             details,
-            timing,
+            timing: entry_timing(entry, now),
         }
-    }
-}
-
-fn hide_shell_ids(text: &str) -> String {
-    static SHELL_ID: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
-    SHELL_ID
-        .get_or_init(|| {
-            regex::Regex::new(r#"(?i)(<shell\b[^>]*?)\s+id\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)"#)
-                .expect("shell ID regex")
-        })
-        .replace_all(text, "$1")
-        .into_owned()
-}
-
-fn trim_tool_input(input: &mut Value, name: &str, patch: &str, summary: &str) {
-    match input {
-        Value::Object(fields) => {
-            fields.retain(|key, value| {
-                if matches!(
-                    key.as_str(),
-                    "path"
-                        | "filePath"
-                        | "file_path"
-                        | "filename"
-                        | "cwd"
-                        | "workdir"
-                        | "background"
-                ) {
-                    return false;
-                }
-                if name == "Read" && matches!(key.as_str(), "offset" | "limit") && value.is_u64() {
-                    return false;
-                }
-                if name == "Patch"
-                    && !patch.is_empty()
-                    && matches!(
-                        key.as_str(),
-                        "patch"
-                            | "patchText"
-                            | "diff"
-                            | "oldString"
-                            | "old_string"
-                            | "newString"
-                            | "new_string"
-                    )
-                {
-                    return false;
-                }
-                !(matches!(key.as_str(), "command" | "cmd" | "code" | "description")
-                    && value.as_str() == Some(summary)
-                    && (matches!(name, "Run" | "Code") || summary.chars().count() <= 180))
-            });
-            if fields.is_empty() {
-                *input = Value::Null;
-            }
-        }
-        Value::Array(values) => {
-            for value in values.iter_mut() {
-                trim_tool_input(value, name, patch, summary);
-            }
-            values.retain(|v| !v.is_null());
-            if values.is_empty() {
-                *input = Value::Null;
-            }
-        }
-        Value::String(value)
-            if (name == "Patch" && !patch.is_empty())
-                || (value == summary
-                    && (matches!(name, "Run" | "Code") || summary.chars().count() <= 180)) =>
-        {
-            *input = Value::Null
-        }
-        _ => {}
-    }
-}
-
-fn collect_paths(input: &Value, out: &mut Vec<String>) {
-    match input {
-        Value::Object(map) => {
-            for (key, value) in map {
-                if matches!(key.as_str(), "path" | "filePath" | "file_path" | "filename") {
-                    if let Some(path) = value.as_str() {
-                        out.push(path.into());
-                    }
-                } else if value.is_array() || value.is_object() {
-                    collect_paths(value, out);
-                }
-            }
-        }
-        Value::Array(values) => {
-            for value in values {
-                collect_paths(value, out);
-            }
-        }
-        _ => {}
     }
 }
 

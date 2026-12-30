@@ -154,14 +154,14 @@ impl Live {
             if self.patch_inputs.unchanged(key, position, entry) {
                 continue;
             }
-            let tool = Tool::from_entry(entry, 0);
-            if tool.patch.is_empty() {
-                changed |= self.patches.remove(key).is_some();
+            if let Some((path, patch)) = Tool::patch_preview(entry) {
+                changed |= self
+                    .patches
+                    .entry(key.clone())
+                    .or_default()
+                    .patch(&path, &patch);
             } else {
-                changed |= self.patches.entry(key.clone()).or_default().patch(
-                    tool.paths.first().map(String::as_str).unwrap_or("Patch"),
-                    &tool.patch,
-                );
+                changed |= self.patches.remove(key).is_some();
             }
 
             self.patch_inputs.remember(key, position, entry);

@@ -370,8 +370,24 @@ fn long_tool_output_preserves_copy_selection_scrolling_and_expansion_anchor() {
     assert!((element(&rt, toggle).rect[1] - toggle_y).abs() < 1.0);
     click(&mut rt, toggle);
     assert_eq!(element(&rt, text).text.as_deref(), Some(preview.as_str()));
+    // A late update can change only the hidden tail. Copy the new, sanitized value.
+    rt.update(|s, _| {
+        let entry = s.live.as_mut().unwrap().app.sessions[0]
+            .conversation
+            .entries
+            .iter_mut()
+            .find(|e| e.id == "opencode-tool-run")
+            .unwrap();
+        entry
+            .output
+            .push_str(r#"<shell id="sh_internal">done</shell>"#);
+    });
+    assert_eq!(element(&rt, text).text.as_deref(), Some(preview.as_str()));
     click(&mut rt, copy);
-    assert_eq!(clipboard.text().unwrap().as_str(), raw);
+    assert_eq!(
+        clipboard.text().unwrap().as_str(),
+        format!("{raw}<shell>done</shell>")
+    );
 }
 
 #[test]

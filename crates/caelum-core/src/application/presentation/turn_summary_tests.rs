@@ -64,6 +64,24 @@ fn recorded_patch_headers_provide_paths_and_exact_counts() {
 }
 
 #[test]
+fn nested_tool_paths_are_summary_hints_but_not_confirmed_writes() {
+    let edit = tool(
+        "edit",
+        "edit",
+        json!({"arguments": [{"file_path": "z.rs"}, {"path": "a.rs"}, {"path": "z.rs"}]}),
+    );
+    assert!(written_paths(&edit).is_empty());
+    let files = turn_files(&[edit]);
+    assert_eq!(
+        files,
+        [
+            TurnFile::path_only("a.rs".into()),
+            TurnFile::path_only("z.rs".into())
+        ]
+    );
+}
+
+#[test]
 fn fragment_and_native_edits_keep_header_like_content_on_the_recorded_path() {
     let files = turn_files(&[
         tool(

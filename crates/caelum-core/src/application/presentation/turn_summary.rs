@@ -2,7 +2,7 @@
 use caelum_protocol::LineChanges;
 use serde_json::Value;
 
-use super::{entry_outcome, entry_visible, outcome, Entry, EntryKind, Outcome, Tool};
+use super::{entry_outcome, entry_visible, outcome, Entry, EntryKind, Invocation, Outcome};
 use crate::remote::{Line, Speaker, ToolState};
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -179,12 +179,14 @@ fn collect_edits(entry: &Entry, files: &mut Vec<TurnFile>) {
         return;
     }
 
-    let (mut patches, mut paths) = edit_data(entry);
+    let parsed = serde_json::from_str(&entry.input).ok();
+    let (mut patches, mut paths) = edit_data(entry, parsed.as_ref());
     if patches.is_empty() && paths.is_empty() {
-        let tool = Tool::from_entry(entry, 0);
-        paths = tool.paths;
-        if !tool.patch.trim().is_empty() {
-            patches.push(tool.patch);
+        let call = Invocation::with_json(entry, || parsed);
+        paths = call.paths();
+        let patch = call.patch(None);
+        if !patch.trim().is_empty() {
+            patches.push(patch);
         }
     }
     patches.sort();
@@ -209,11 +211,11 @@ fn collect_edits(entry: &Entry, files: &mut Vec<TurnFile>) {
     }
 }
 
-fn edit_data(entry: &Entry) -> (Vec<String>, Vec<String>) {
+fn edit_data(entry: &Entry, input: Option<&Value>) -> (Vec<String>, Vec<String>) {
     let mut patches = Vec::new();
     let mut paths = Vec::new();
-    if let Ok(input) = serde_json::from_str::<Value>(&entry.input) {
-        gather_edit_value(&input, None, &mut patches, &mut paths);
+    if let Some(input) = input {
+        gather_edit_value(input, None, &mut patches, &mut paths);
     } else if looks_like_patch(&entry.input) {
         patches.push(entry.input.clone());
     }
@@ -234,7 +236,8 @@ pub(super) fn written_paths(entry: &Entry) -> Vec<String> {
     {
         return Vec::new();
     }
-    let (patches, mut paths) = edit_data(entry);
+    let parsed = serde_json::from_str(&entry.input).ok();
+    let (patches, mut paths) = edit_data(entry, parsed.as_ref());
     if paths.is_empty() {
         for patch in patches {
             paths.extend(parse_patch(&patch, None).into_iter().map(|file| file.path));

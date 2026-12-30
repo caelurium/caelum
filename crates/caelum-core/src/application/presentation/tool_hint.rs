@@ -93,7 +93,7 @@ pub fn command_action(entry: &Entry) -> Option<&'static str> {
     (!actions.is_empty()).then_some(label)
 }
 
-pub(super) fn input(entry: &Entry) -> Option<Value> {
+pub(super) fn input(entry: &Entry, json: impl FnOnce() -> Option<Value>) -> Option<Value> {
     // Don't interpret a numeric query or an MCP argument named "command"
     // as a different kind of invocation.
     match entry.name.as_str() {
@@ -102,12 +102,14 @@ pub(super) fn input(entry: &Entry) -> Option<Value> {
         name if is_web_fetch(name) && is_http_url(entry.input.trim()) => {
             Some(Value::String(entry.input.clone()))
         }
-        _ => serde_json::from_str(&entry.input).ok(),
+        _ => json(),
     }
 }
 
 pub(super) fn preview_input(entry: &Entry) -> Option<Value> {
-    (entry.input.len() <= 8192).then(|| input(entry)).flatten()
+    (entry.input.len() <= 8192)
+        .then(|| input(entry, || serde_json::from_str(&entry.input).ok()))
+        .flatten()
 }
 
 fn mcp_target(entry: &Entry) -> String {
@@ -145,7 +147,7 @@ fn action_targets(entry: &Entry, root: Option<&str>) -> String {
 pub(super) fn action_heading(entry: &Entry) -> (String, Option<String>) {
     let command = (!entry.input.is_empty()).then(|| {
         let inner = shell_body(&entry.input);
-        super::hide_shell_ids(inner.as_deref().unwrap_or(&entry.input))
+        super::hide_shell_ids(inner.as_deref().unwrap_or(&entry.input)).into_owned()
     });
     (action_targets(entry, None), command)
 }
@@ -423,7 +425,7 @@ pub fn running_step(entry: &Entry, root: &str) -> String {
             let command = super::hide_shell_ids(
                 &command[..command.floor_char_boundary(command.len().min(1024))],
             );
-            return tool_action(&entry.name, Some(&heading(label, command).0));
+            return tool_action(&entry.name, Some(&heading(label, command.into_owned()).0));
         }
     }
     entry_action(entry, input.as_ref(), root)
