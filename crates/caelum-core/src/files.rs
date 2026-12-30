@@ -2,277 +2,25 @@ use std::{
     fs::{self, File},
     io::Read,
     path::{Component, Path, PathBuf},
-    time::{Duration, Instant},
 };
 
-use caelum_protocol::{
-    ProjectDirectoryListing, ProjectEntryKind, ProjectFileContent, ProjectFileEntry,
-    ProjectSearchMatch, ProjectSearchMode, ProjectSearchResults,
-};
+use caelum_protocol::ProjectFileContent;
 use thiserror::Error;
 
 use crate::projects::{Project, ProjectError};
 
+mod directory;
 pub(crate) mod preview;
+mod search;
+
+pub(crate) use directory::directory_page;
+pub use directory::list_directory;
+pub use search::search_project;
+pub(crate) use search::PathMatches;
 
 pub const DEFAULT_DIRECTORY_PAGE_SIZE: usize = 200;
 pub const MAX_DIRECTORY_PAGE_SIZE: usize = 500;
 pub const MAX_TEXT_FILE_BYTES: usize = 1024 * 1024;
-
-/// Bounded, ignore-aware search. File search uses fuzzy path matching; content
-/// search is a case-insensitive literal search with editor-ready coordinates.
-pub fn search_project(
-    project_path: impl AsRef<Path>,
-    query: &str,
-    mode: ProjectSearchMode,
-    include_ignored: bool,
-) -> Result<ProjectSearchResults, FileBrowserError> {
-    const MAX_RESULTS: usize = 200;
-    let project = Project::open(project_path)?;
-    let query = match mode {
-        ProjectSearchMode::Files => query.trim(),
-        ProjectSearchMode::Content => query,
-    };
-    if query.chars().count() > 256 {
-        return Err(FileBrowserError::QueryTooLong);
-    }
-    let mut result = ProjectSearchResults {
-        matches: Vec::new(),
-        truncated: false,
-        skipped: 0,
-    };
-    if query.trim().is_empty() && mode == ProjectSearchMode::Content {
-        return Ok(result);
-    }
-    let pattern = (mode == ProjectSearchMode::Content)
-        .then(|| {
-            regex::RegexBuilder::new(&regex::escape(query))
-                .case_insensitive(true)
-                .build()
-                .map_err(|_| FileBrowserError::QueryTooLong)
-        })
-        .transpose()?;
-    let query_lower = (mode == ProjectSearchMode::Files).then(|| query.to_lowercase());
-    let mut walker = ignore::WalkBuilder::new(project.path());
-    walker
-        .hidden(false)
-        .follow_links(false)
-        .require_git(false)
-        .git_ignore(!include_ignored)
-        .git_exclude(!include_ignored)
-        .git_global(!include_ignored)
-        .ignore(!include_ignored)
-        .filter_entry(|entry| entry.file_name() != ".git");
-    let started = Instant::now();
-    let mut bytes_read = 0;
-    let mut ranked = Vec::new();
-    for (visited, entry) in walker.build().enumerate() {
-        if visited >= 50_000
-            || bytes_read >= 32 * MAX_TEXT_FILE_BYTES
-            || started.elapsed() > Duration::from_secs(2)
-        {
-            result.truncated = true;
-            break;
-        }
-        let entry = match entry {
-            Ok(entry) => entry,
-            Err(_) => {
-                result.skipped += 1;
-                continue;
-            }
-        };
-        if !entry.file_type().is_some_and(|kind| kind.is_file()) {
-            continue;
-        }
-        let Some(path) = entry
-            .path()
-            .strip_prefix(project.path())
-            .ok()
-            .and_then(Path::to_str)
-        else {
-            result.skipped += 1;
-            continue;
-        };
-        let path: std::borrow::Cow<'_, str> = if std::path::MAIN_SEPARATOR == '/' {
-            std::borrow::Cow::Borrowed(path)
-        } else {
-            std::borrow::Cow::Owned(path.replace(std::path::MAIN_SEPARATOR, "/"))
-        };
-        if mode == ProjectSearchMode::Files {
-            if let Some(score) = path_score_lower(&path, query_lower.as_deref().unwrap_or_default())
-            {
-                ranked.push((score, path.into_owned()));
-            }
-            continue;
-        }
-        let file = match read_bounded_text_file(entry.path(), &path) {
-            Ok(file) => file,
-            Err(FileBrowserError::NotTextFile(_)) => continue,
-            Err(_) => {
-                result.skipped += 1;
-                continue;
-            }
-        };
-        bytes_read += file.content.len();
-        result.truncated |= file.truncated;
-        let pattern = pattern.as_ref().expect("content mode builds regex");
-        for (index, line) in file.content.lines().enumerate() {
-            if let Some(found) = pattern.find(line) {
-                if result.matches.len() == MAX_RESULTS {
-                    result.truncated = true;
-                    return Ok(result);
-                }
-                let before = &line[..found.start()];
-                result.matches.push(ProjectSearchMatch {
-                    path: path.as_ref().to_owned(),
-                    line: Some(index + 1),
-                    column: Some(before.encode_utf16().count() + 1),
-                    preview: Some(
-                        line.chars()
-                            .skip(before.chars().count().saturating_sub(60))
-                            .take(240)
-                            .collect(),
-                    ),
-                });
-            }
-        }
-    }
-    if mode == ProjectSearchMode::Files {
-        ranked.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
-        result.truncated |= ranked.len() > MAX_RESULTS;
-        result.matches = ranked
-            .into_iter()
-            .take(MAX_RESULTS)
-            .map(|(_, path)| ProjectSearchMatch {
-                path,
-                line: None,
-                column: None,
-                preview: None,
-            })
-            .collect();
-    }
-    Ok(result)
-}
-
-pub(crate) fn path_score(path: &str, query: &str) -> Option<i64> {
-    path_score_lower(path, &query.to_lowercase())
-}
-
-fn path_score_lower(path: &str, query: &str) -> Option<i64> {
-    let path = path.to_lowercase();
-    let mut remaining = path.chars().enumerate();
-    let mut gaps = 0;
-    let mut previous = None;
-    for character in query.chars() {
-        let (index, _) = remaining.find(|(_, value)| *value == character)?;
-        gaps += previous.map_or(index, |previous| index - previous - 1);
-        previous = Some(index);
-    }
-    let name = path.rsplit('/').next().unwrap_or(&path);
-    Some(
-        if name == query {
-            10_000
-        } else if name.starts_with(query) {
-            5_000
-        } else if name.contains(query) {
-            2_000
-        } else {
-            0
-        } - gaps as i64
-            - path.len() as i64,
-    )
-}
-
-/// Read one directory level of an opened project. Child directories are loaded on demand.
-pub fn list_directory(
-    project_path: impl AsRef<Path>,
-    relative_path: &str,
-    offset: usize,
-    limit: usize,
-) -> Result<ProjectDirectoryListing, FileBrowserError> {
-    let project = Project::open(project_path)?;
-    let path = resolve_project_path(&project, relative_path, true)?;
-    if !path.is_dir() {
-        return Err(FileBrowserError::NotDirectory(relative_path.to_owned()));
-    }
-
-    let mut entries = Vec::new();
-    for entry in fs::read_dir(&path).map_err(|source| FileBrowserError::ReadDirectory {
-        path: path.clone(),
-        source,
-    })? {
-        let entry = entry.map_err(|source| FileBrowserError::ReadDirectoryEntry {
-            path: path.clone(),
-            source,
-        })?;
-        let name = entry.file_name().to_string_lossy().into_owned();
-        if name == ".git" {
-            continue;
-        }
-
-        let file_type = entry
-            .file_type()
-            .map_err(|source| FileBrowserError::ReadEntry {
-                path: entry.path(),
-                source,
-            })?;
-        let (kind, size_bytes) = if file_type.is_dir() {
-            (ProjectEntryKind::Directory, None)
-        } else if file_type.is_symlink() {
-            (ProjectEntryKind::Symlink, None)
-        } else if file_type.is_file() {
-            let metadata = entry
-                .metadata()
-                .map_err(|source| FileBrowserError::ReadEntry {
-                    path: entry.path(),
-                    source,
-                })?;
-            (ProjectEntryKind::File, Some(metadata.len()))
-        } else {
-            continue;
-        };
-
-        entries.push(ProjectFileEntry {
-            path: join_relative_path(relative_path, &name),
-            name,
-            kind,
-            size_bytes,
-        });
-    }
-
-    Ok(directory_page(entries, relative_path, offset, limit))
-}
-
-pub(crate) fn directory_page(
-    mut entries: Vec<ProjectFileEntry>,
-    relative_path: &str,
-    offset: usize,
-    limit: usize,
-) -> ProjectDirectoryListing {
-    entries.sort_by(|left, right| {
-        entry_order(left.kind)
-            .cmp(&entry_order(right.kind))
-            .then_with(|| left.name.to_lowercase().cmp(&right.name.to_lowercase()))
-            .then_with(|| left.name.cmp(&right.name))
-    });
-
-    let total = entries.len();
-    let page_size = limit.clamp(1, MAX_DIRECTORY_PAGE_SIZE);
-    let page = entries
-        .into_iter()
-        .skip(offset)
-        .take(page_size)
-        .collect::<Vec<_>>();
-    let next_offset =
-        (offset.saturating_add(page.len()) < total).then_some(offset.saturating_add(page.len()));
-
-    ProjectDirectoryListing {
-        path: relative_path.to_owned(),
-        entries: page,
-        total,
-        next_offset,
-    }
-}
 
 pub fn read_image(project_path: impl AsRef<Path>, relative_path: &str) -> Result<String, String> {
     use rustix::fs::{open, Mode, OFlags};
@@ -338,27 +86,20 @@ fn bounded_bytes(
     display_path: &str,
     limit: usize,
 ) -> Result<(Vec<u8>, u64), FileBrowserError> {
-    let metadata = fs::metadata(path).map_err(|source| FileBrowserError::ReadFile {
+    let read_error = |source| FileBrowserError::ReadFile {
         path: path.to_path_buf(),
         source,
-    })?;
+    };
+    let metadata = fs::metadata(path).map_err(read_error)?;
     if !metadata.is_file() {
         return Err(FileBrowserError::NotFile(display_path.to_owned()));
     }
 
-    let file = File::open(path).map_err(|source| FileBrowserError::ReadFile {
-        path: path.to_path_buf(),
-        source,
-    })?;
+    let file = File::open(path).map_err(read_error)?;
     let capacity = (metadata.len() as usize).min(limit) + 1;
     let mut bytes = Vec::with_capacity(capacity);
     let mut limited = file.take((limit + 1) as u64);
-    limited
-        .read_to_end(&mut bytes)
-        .map_err(|source| FileBrowserError::ReadFile {
-            path: path.to_path_buf(),
-            source,
-        })?;
+    limited.read_to_end(&mut bytes).map_err(read_error)?;
 
     Ok((bytes, metadata.len()))
 }
@@ -421,22 +162,6 @@ pub(crate) fn validate_relative_path(path: &str) -> Result<(), FileBrowserError>
     Ok(())
 }
 
-fn join_relative_path(parent: &str, name: &str) -> String {
-    if parent.is_empty() {
-        name.to_owned()
-    } else {
-        format!("{}/{name}", parent.trim_end_matches('/'))
-    }
-}
-
-fn entry_order(kind: ProjectEntryKind) -> u8 {
-    match kind {
-        ProjectEntryKind::Directory => 0,
-        ProjectEntryKind::File => 1,
-        ProjectEntryKind::Symlink => 2,
-    }
-}
-
 #[derive(Debug, Error)]
 pub enum FileBrowserError {
     #[error("Search queries must be at most 256 characters")]
@@ -481,6 +206,8 @@ pub enum FileBrowserError {
 mod tests {
     use super::*;
     use crate::test_support::TestDirectory;
+    use caelum_protocol::{ProjectEntryKind, ProjectSearchMode};
+    use std::time::Duration;
 
     impl TestDirectory {
         fn project(&self) -> PathBuf {

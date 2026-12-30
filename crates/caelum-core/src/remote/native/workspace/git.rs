@@ -178,24 +178,15 @@ impl Access {
                         &[0],
                     )
                     .await?;
-                let mut ranked: Vec<_> = data
+                let mut paths = files::PathMatches::<&str>::new(query);
+                for path in data
                     .split(|b| *b == 0)
                     .filter(|p| !p.is_empty())
                     .filter_map(|p| std::str::from_utf8(p).ok())
-                    .filter_map(|p| files::path_score(p, query.trim()).map(|s| (s, p)))
-                    .collect();
-                ranked.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(b.1)));
-                result.truncated = ranked.len() > 200;
-                result.matches = ranked
-                    .into_iter()
-                    .take(200)
-                    .map(|(_, p)| ProjectSearchMatch {
-                        path: p.into(),
-                        line: None,
-                        column: None,
-                        preview: None,
-                    })
-                    .collect();
+                {
+                    paths.consider(path);
+                }
+                paths.finish(&mut result);
             }
             ProjectSearchMode::Content if !query.trim().is_empty() => {
                 let script = content_search(&self.root, query);
