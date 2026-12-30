@@ -98,6 +98,12 @@ pub(super) fn split_many(s: &mut Workspace) {
 
 pub(super) fn show(s: &mut Workspace, name: &str) -> bool {
     match name {
+        "math" | "vercel-math" => {
+            if name == "vercel-math" {
+                scene(s, "vercel");
+            }
+            math(s);
+        }
         "external-session" => external_session(s),
         "overlapping-edits" | "overlapping-edits-many" => {
             overlapping_edits(s, name.ends_with("-many"))
@@ -109,6 +115,30 @@ pub(super) fn show(s: &mut Workspace, name: &str) -> bool {
         _ => return false,
     }
     true
+}
+
+fn math(s: &mut Workspace) {
+    use caelum_core::application::{Entry, EntryKind};
+
+    let prompt = r"How does Euler’s formula describe a rotation by $\pi$ radians?";
+    let reply = r"For $z=a+bi$, rotation keeps the radius \(\sqrt{a^2+b^2}\) fixed. Multiplying by a point on the unit circle changes only the angle:
+
+$$
+e^{i\theta} = \cos\theta + i\sin\theta
+$$
+
+At $\theta=\pi$, Euler’s identity $e^{i\pi}+1=0$ gives a multiplier of $-1$. In matrix form:
+
+```math
+R(\pi) = \begin{pmatrix}-1 & 0 \\ 0 & -1\end{pmatrix}
+```";
+    scene(s, "empty");
+    let session = &mut crate::live::live_mut(s).app.sessions[0];
+    session.title = "Rotations in the complex plane".into();
+    session.conversation.entries = vec![
+        Entry::new("prompt".into(), EntryKind::User, prompt.into(), true),
+        Entry::new("reply".into(), EntryKind::Assistant, reply.into(), true),
+    ];
 }
 
 pub(super) fn overlapping_edits(s: &mut Workspace, many: bool) {

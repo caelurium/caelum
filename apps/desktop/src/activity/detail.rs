@@ -1,7 +1,7 @@
 use crate::{Workspace, copy_feedback, theme, ui};
 use caelum_core::application::presentation::{Fetch, Outcome, Tool};
 use rune::{El, Icon, col, text};
-use rune_kit::{Kit, Markdown, ScrollBar, glyphs};
+use rune_kit::{Kit, ScrollBar, glyphs};
 
 pub(super) fn glyph(name: &str) -> &'static Icon {
     match name {
@@ -78,10 +78,9 @@ pub(crate) fn fetch_markdown(k: &Kit, value: &str) -> El {
             .heading_font(level, k.ty.ui_medium)
             .heading_margin(level, 6., 4.);
     }
-    Markdown::new(value)
+    ui::markdown::document(value)
         .selectable(true)
         .wrap_anywhere(true)
-        .scroll_wide(true)
         .render(&style)
 }
 
