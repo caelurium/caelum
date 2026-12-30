@@ -134,23 +134,25 @@ pub(super) fn apply_event(conversation: &mut Conversation, method: &str, data: &
                 return;
             };
             let id = format!("acp-tool-{tool_id}");
-            let previous = conversation
+            let mut raw = Value::Null;
+            if let Some(entry) = conversation
                 .entries
-                .iter()
-                .rfind(|e| e.previous_thread.is_none() && e.id == id);
-            let mut raw = previous
-                .and_then(|e| e.metadata.get("acp"))
-                .cloned()
-                .unwrap_or_else(|| json!({}));
-            // A late output-only update must not resurrect a launch interrupted
-            // by cancellation or by losing the previous ACP connection.
-            if let Some(entry) = previous.filter(|e| e.complete()) {
-                raw["status"] = json!(entry.status());
+                .iter_mut()
+                .rfind(|e| e.previous_thread.is_none() && e.id == id)
+            {
+                // put() replaces this row with the merged invocation below.
+                if let Some(acp) = entry.metadata.get_mut("acp") {
+                    raw = acp.take();
+                }
+                // A late output-only update must not resurrect an interrupted launch.
+                if entry.complete() {
+                    raw["status"] = entry.status().into();
+                }
             }
             crate::antigravity::tools::merge_raw_tool(&mut raw, data);
             let project_path = data["_projectPath"].as_str().map(Path::new);
             let normalized = crate::antigravity::tools::normalize_tool(
-                &raw,
+                raw,
                 project_path,
                 data["sessionId"].as_str(),
             );

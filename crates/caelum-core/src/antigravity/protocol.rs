@@ -336,8 +336,8 @@ pub(super) fn history_from_updates(
     project_path: Option<&Path>,
 ) -> SessionHistoryPage {
     let mut data: Vec<Value> = Vec::new();
-    let mut tool_positions: HashMap<String, usize> = HashMap::new();
-    let mut raw_tools: HashMap<String, Value> = HashMap::new();
+    let mut tool_positions: HashMap<&str, usize> = HashMap::new();
+    let mut plan_position = None;
     let mut counter: u64 = 0;
 
     for update in updates {
@@ -370,29 +370,13 @@ pub(super) fn history_from_updates(
                 let Some(tool_id) = update["toolCallId"].as_str().filter(|s| !s.is_empty()) else {
                     continue;
                 };
-                let raw_state = raw_tools
-                    .entry(tool_id.to_owned())
-                    .or_insert_with(|| Value::Object(serde_json::Map::new()));
-                super::tools::merge_raw_tool(raw_state, update);
-                let normalized =
-                    super::tools::normalize_tool(raw_state, project_path, Some(session_id));
-                let item = json!({
-                    "id": format!("acp-tool-{tool_id}"),
-                    "type": "tool",
-                    "toolCallId": tool_id,
-                    "name": normalized.name,
-                    "status": normalized.status,
-                    "input": normalized.input,
-                    "output": normalized.output,
-                    "error": normalized.error,
-                    "metadata": normalized.metadata,
+                // Keep the first event's position. Replayed intermediate states
+                // are never displayed, so defer parsing and diffing until the end.
+                let pos = tool_positions.entry(tool_id).or_insert_with(|| {
+                    data.push(Value::Null);
+                    data.len() - 1
                 });
-                if let Some(&pos) = tool_positions.get(tool_id) {
-                    data[pos] = item;
-                } else {
-                    tool_positions.insert(tool_id.to_owned(), data.len());
-                    data.push(item);
-                }
+                super::tools::merge_raw_tool(&mut data[*pos], update);
             }
             "plan" => {
                 if let Some(entries) = update["entries"].as_array() {
@@ -408,10 +392,10 @@ pub(super) fn history_from_updates(
                             "error": "",
                             "metadata": Value::Null,
                         });
-                        if let Some(&pos) = tool_positions.get("plan") {
+                        if let Some(pos) = plan_position {
                             data[pos] = item;
                         } else {
-                            tool_positions.insert("plan".into(), data.len());
+                            plan_position = Some(data.len());
                             data.push(item);
                         }
                     }
@@ -429,6 +413,22 @@ pub(super) fn history_from_updates(
             }
             _ => {}
         }
+    }
+
+    for (tool_id, pos) in tool_positions {
+        let tool = super::tools::normalize_tool(data[pos].take(), project_path, Some(session_id));
+        let mut item = json!({
+            "id": format!("acp-tool-{tool_id}"),
+            "type": "tool",
+            "toolCallId": tool_id,
+        });
+        item["name"] = tool.name.into();
+        item["status"] = tool.status.into();
+        item["input"] = tool.input.into();
+        item["output"] = tool.output.into();
+        item["error"] = tool.error.into();
+        item["metadata"] = tool.metadata;
+        data[pos] = item;
     }
 
     SessionHistoryPage {
