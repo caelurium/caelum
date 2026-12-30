@@ -180,34 +180,7 @@ impl Live {
                 crate::shells::refresh(self, index);
                 changed = true;
             }
-            let review = if self.review_visible() {
-                self.panels.review.clone()
-            } else {
-                crate::monitor::delivery_review(self)
-            };
-            if connected && let Some(key) = review {
-                let now = std::time::Instant::now();
-                let last = self
-                    .review_refresh
-                    .as_ref()
-                    .filter(|(previous, _)| previous == &key);
-                let due = last.is_some_and(|(_, at)| now.duration_since(*at).as_secs() >= 30);
-                if due || (last.is_none() && !self.review_visible()) {
-                    let task = caelum_core::application::Task::Details {
-                        project: key.0.clone(),
-                        url: key.1.clone(),
-                    };
-                    if !self.app.services.busy(&task) {
-                        self.app.task(task);
-                    }
-                }
-                if due || last.is_none() {
-                    self.review_refresh = Some((key, now));
-                }
-                tx.wake_after(std::time::Duration::from_secs(30));
-            } else {
-                self.review_refresh = None;
-            }
+            self.poll_review(connected, tx);
             for (id, command) in self.app.commands() {
                 if let caelum_core::application::Command::RecordUsage(record) = &command {
                     self.spend.invalidate(record);
@@ -328,4 +301,87 @@ impl Live {
         changed |= crate::updates::poll(self, tx);
         changed
     }
+
+    fn poll_review(&mut self, connected: bool, tx: &mut Tx) {
+        use crate::state::wake::REVIEW_REFRESH;
+
+        let visible = self.review_visible();
+        let review = if !connected {
+            None
+        } else if visible {
+            self.panels
+                .review
+                .as_ref()
+                .map(|(p, u)| (p.as_str(), u.as_str()))
+        } else {
+            crate::monitor::delivery_review(self)
+        };
+        let Some((project, url)) = review else {
+            if self.review_refresh.take().is_some() {
+                tx.cancel_wake(REVIEW_REFRESH);
+            }
+            return;
+        };
+        let deadline = self
+            .review_refresh
+            .as_ref()
+            .filter(|((p, u), _)| p == project && u == url)
+            .map(|(_, due)| *due);
+        if let Some(due) = deadline
+            && tx.clock() < due
+        {
+            tx.wake_at_key(REVIEW_REFRESH, due);
+            return;
+        }
+
+        let key = (project.to_owned(), url.to_owned());
+        // Opening a review already requests details. The delivery monitor doesn't.
+        if deadline.is_some() || !visible {
+            let task = caelum_core::application::Task::Details {
+                project: key.0.clone(),
+                url: key.1.clone(),
+            };
+            if !self.app.services.busy(&task) {
+                self.app.task(task);
+            }
+        }
+        let due = tx.clock() + 30.;
+        self.review_refresh = Some((key, due));
+        tx.wake_at_key(REVIEW_REFRESH, due);
+    }
+}
+
+#[test]
+fn review_refresh_survives_motion_and_cancels_on_disconnect() {
+    use caelum_core::application::{Command, Task};
+
+    let mut state = crate::evaluation::design();
+    let l = super::live_mut(&mut state);
+    l.panels.screen = crate::panels::Screen::Review;
+    l.panels.review = Some(("/projects/caelum".into(), "pr-1".into()));
+    let mut rt = rune::Runtime::new(
+        (state, true),
+        |_, _| rune::col(),
+        (800., 620.),
+        rune::Env::default(),
+    );
+    rt.poll = Some(|(state, connected), _, tx| {
+        super::live_mut(state).poll_review(*connected, tx);
+        false
+    });
+    rt.frame(0.);
+    for _ in 0..120 {
+        rt.frame(1. / 120.);
+    }
+    assert_eq!(rt.wake_deadline(), Some(30.));
+    assert!(super::live_mut(&mut rt.state.0).app.commands().is_empty());
+    rt.frame(30. - rt.clock());
+    let commands = super::live_mut(&mut rt.state.0).app.commands();
+    assert!(
+        matches!(commands.as_slice(), [(_, Command::Task(Task::Details { url, .. }))] if url == "pr-1")
+    );
+    assert_eq!(rt.wake_deadline(), Some(60.));
+    rt.state.1 = false;
+    rt.frame(0.);
+    assert_eq!(rt.wake_deadline(), None);
 }

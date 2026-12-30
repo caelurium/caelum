@@ -19,7 +19,7 @@ mod turn_context;
 mod turn_summary;
 
 pub use activity::{activity, Activity, ActivityKind};
-pub use entry::{entry_duration, entry_outcome};
+pub use entry::{entry_duration, entry_outcome, entry_timing};
 pub(in crate::application) use excerpt::message_head;
 pub use excerpt::{excerpt, latest_assistant_message, latest_message};
 pub use overlap::{EditOverlap, EditOverlaps};
@@ -377,13 +377,7 @@ impl Tool {
         }
         paths.sort();
         paths.dedup();
-        let elapsed = entry_duration(entry).or_else(|| {
-            entry
-                .started_at
-                .filter(|_| !entry.complete())
-                .map(|start| now.saturating_sub(start))
-        });
-        let timing = elapsed.map(duration).unwrap_or_default();
+        let timing = entry_timing(entry, now);
         let patch = if name == "Patch" {
             patch_text(&input, changes)
         } else {
