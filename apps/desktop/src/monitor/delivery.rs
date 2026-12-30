@@ -13,7 +13,7 @@ fn pull_request<'a>(l: &'a Live, project: &str) -> Option<&'a GitHubPullRequest>
     l.app.services.branch_pull_request(project, branch)
 }
 
-pub(crate) fn delivery_review(l: &Live) -> Option<(String, String)> {
+pub(crate) fn delivery_review(l: &Live) -> Option<(&str, &str)> {
     let prefs = &l.app.preferences.monitor;
     if !prefs.visible
         || prefs.selected != MonitorKind::Delivery
@@ -24,7 +24,7 @@ pub(crate) fn delivery_review(l: &Live) -> Option<(String, String)> {
     }
     let project = checkouts::displayed_project(l)?;
     let pr = pull_request(l, project)?;
-    Some((project.to_owned(), pr.url.clone()))
+    Some((project, &pr.url))
 }
 
 pub(super) fn view(l: &Live, k: &Kit, prefs: &MonitorPreferences) -> El {
