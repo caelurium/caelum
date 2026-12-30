@@ -8,6 +8,7 @@ use std::{
 
 use caelum_protocol::CodexEvent;
 use serde_json::{json, Value};
+use tokio_tungstenite::tungstenite::Utf8Bytes;
 
 use super::requests::{handle_server_request, request_question};
 use super::{
@@ -238,14 +239,14 @@ impl CodexConnection {
     }
 }
 
-pub(super) type Messages = Box<dyn Iterator<Item = io::Result<String>> + Send>;
+pub(super) type Messages = tokio::sync::mpsc::Receiver<io::Result<Utf8Bytes>>;
 pub(super) struct Writer {
     pub tx: tokio::sync::mpsc::Sender<super::websocket::Outgoing>,
     pub stop: tokio::sync::watch::Sender<bool>,
     pub live: std::sync::Arc<std::sync::atomic::AtomicBool>,
 }
 
-pub(super) fn spawn_reader(reader: Messages, context: ReaderContext) -> thread::JoinHandle<()> {
+pub(super) fn spawn_reader(mut reader: Messages, context: ReaderContext) -> thread::JoinHandle<()> {
     thread::spawn(move || {
         let ReaderContext {
             connection,
@@ -258,7 +259,7 @@ pub(super) fn spawn_reader(reader: Messages, context: ReaderContext) -> thread::
         let writer = &connection.writer;
         let alive = &connection.alive;
         let mut transport_error = None;
-        for message in reader {
+        while let Some(message) = reader.blocking_recv() {
             if !alive.load(Ordering::Acquire) {
                 break;
             }

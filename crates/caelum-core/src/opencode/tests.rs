@@ -122,13 +122,21 @@ impl Drop for ServiceHome {
 
 #[test]
 fn sse_reader_handles_comments_multiline_data_and_final_unterminated_frame() {
-    let input = b": keepalive\nevent: ignored\ndata: {\ndata: \"type\":\"session.text.delta\"}\n\ndata: final";
+    let input = b": keepalive\nevent: ignored\ndata: {\ndata: \"type\":\"session.text.delta\"}\n\ndata\r\n\r\ndata:\ndata:  spaced\ndata:\n\ndata: final";
     let mut reader = BufReader::new(&input[..]);
     let mut frames = Vec::new();
 
-    read_sse_frames(&mut reader, || true, |frame| frames.push(frame)).unwrap();
+    read_sse_frames(&mut reader, || true, |frame| frames.push(frame.to_owned())).unwrap();
 
-    assert_eq!(frames, ["{\n\"type\":\"session.text.delta\"}", "final"]);
+    assert_eq!(
+        frames,
+        [
+            "{\n\"type\":\"session.text.delta\"}",
+            "",
+            "\n spaced\n",
+            "final"
+        ]
+    );
 }
 
 #[test]

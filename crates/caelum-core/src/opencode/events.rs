@@ -45,7 +45,7 @@ pub(super) fn spawn_event_listener(
             &mut reader,
             || server.alive.load(Ordering::Acquire),
             |payload| {
-                let Ok(mut event) = parse_event(&payload, &project_path) else {
+                let Ok(mut event) = parse_event(payload, &project_path) else {
                     return;
                 };
 
