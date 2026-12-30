@@ -1,5 +1,6 @@
 //! Canonical entry outcome and elapsed-time helpers.
-use super::{outcome, Entry, Outcome};
+use super::{hide_shell_ids, outcome, tool_diagnostic, tool_label, Entry, Outcome};
+use std::borrow::Cow;
 
 pub(super) fn failed_exit(entry: &Entry) -> Option<i64> {
     entry.metadata["exitCode"]
@@ -19,6 +20,37 @@ pub fn entry_outcome(entry: &Entry) -> Outcome {
         Outcome::Failure
     } else {
         outcome(entry.status(), entry.complete())
+    }
+}
+
+/// Live tool streams can change independently of the invocation and its timing.
+pub struct ToolResult<'a> {
+    pub outcome: Outcome,
+    pub output: Cow<'a, str>,
+    pub error: Cow<'a, str>,
+}
+
+impl<'a> ToolResult<'a> {
+    pub fn from_entry(entry: &'a Entry) -> Self {
+        Self::for_label(entry, tool_label(entry))
+    }
+
+    pub(super) fn for_label(entry: &'a Entry, name: &str) -> Self {
+        let outcome = entry_outcome(entry);
+        let visible = |text: &'a str| {
+            if outcome == Outcome::Failure && tool_diagnostic(text) {
+                Cow::Borrowed("")
+            } else if name == "Run" {
+                hide_shell_ids(text)
+            } else {
+                Cow::Borrowed(text)
+            }
+        };
+        Self {
+            outcome,
+            output: visible(&entry.output),
+            error: visible(&entry.error),
+        }
     }
 }
 

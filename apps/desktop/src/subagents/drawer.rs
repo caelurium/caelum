@@ -8,7 +8,7 @@ use crate::{
 };
 use caelum_core::application::{
     Entry, Session,
-    presentation::{Outcome, Tool, completed_at, entry_outcome, entry_timing, now},
+    presentation::{Outcome, ToolResult, completed_at, entry_timing, now},
     subagents,
 };
 use rune::{El, ScrollSpec, Tx, col, row, text};
@@ -362,19 +362,7 @@ fn row_item<'a>(
                 .model
                 .clone()
         });
-    // Only failed calls need Tool's diagnostic filtering. Avoid pretty-printing
-    // the launch input and copying the entire report for every other row.
-    let outcome = entry_outcome(entry);
-    let (timing, error, output) = if outcome == Outcome::Failure {
-        let tool = Tool::from_entry(entry, current_now);
-        (tool.timing, tool.error, Cow::Owned(tool.output))
-    } else {
-        (
-            entry_timing(entry, current_now),
-            entry.error.clone(),
-            Cow::Borrowed(entry.output.as_str()),
-        )
-    };
+    let result = ToolResult::from_entry(entry);
     Some(RowItem {
         owner_index: index,
         depth,
@@ -386,10 +374,10 @@ fn row_item<'a>(
         model,
         session_id: task.session_id,
         child_index,
-        outcome,
-        timing,
-        error,
-        output,
+        outcome: result.outcome,
+        timing: entry_timing(entry, current_now),
+        error: result.error.into_owned(),
+        output: result.output,
         needs_input,
         at: completed_at(entry)
             .or_else(|| entry.metadata["subagentObservedAt"].as_u64())

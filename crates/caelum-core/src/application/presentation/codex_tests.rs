@@ -398,7 +398,7 @@ fn codex_file_change_scopes_each_hunk_once_in_provider_order() {
     );
     assert_eq!(Tool::from_entry(&entries[0], 0).patch, tool.patch);
     assert_eq!((counts.additions, counts.deletions), (4, 4));
-    assert!(patch_text(
+    assert!(turn_summary::patch_text(
         &json!([{"path":"empty","diff":""},{"path":"missing"}]),
         None
     )

@@ -1,5 +1,8 @@
 use crate::{Workspace, copy_feedback, theme, ui};
-use caelum_core::application::presentation::{Fetch, Outcome, Tool};
+use caelum_core::application::{
+    Entry,
+    presentation::{Fetch, Outcome, Tool, ToolResult},
+};
 use rune::{El, Icon, col, text};
 use rune_kit::{Kit, ScrollBar, glyphs};
 
@@ -171,6 +174,25 @@ impl Part {
             Self::Error => &tool.error,
             Self::Output if tool.output == tool.error => "",
             Self::Output => &tool.output,
+        }
+    }
+
+    pub(super) fn latest(self, entry: &Entry) -> String {
+        match self {
+            Self::Command => Tool::heading(entry).command.unwrap_or_default(),
+            Self::Arguments => {
+                let input = Tool::mcp_arguments(entry);
+                if input == "{}" { String::new() } else { input }
+            }
+            Self::Error => ToolResult::from_entry(entry).error.into_owned(),
+            Self::Output => {
+                let result = ToolResult::from_entry(entry);
+                if result.output == result.error {
+                    String::new()
+                } else {
+                    result.output.into_owned()
+                }
+            }
         }
     }
 }

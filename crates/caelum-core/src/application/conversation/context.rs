@@ -564,14 +564,14 @@ fn item_labels(entry: &Entry) -> (String, String) {
             single_line_excerpt(entry.text.trim(), 64),
         ),
         EntryKind::Tool => {
-            let tool = crate::application::presentation::Tool::from_entry(entry, 0);
-            let summary = single_line_excerpt(tool.summary.trim(), 64);
+            let heading = crate::application::presentation::Tool::heading(entry);
+            let summary = single_line_excerpt(heading.summary.trim(), 64);
             let preview = if !summary.is_empty() {
                 summary
             } else {
                 single_line_excerpt(entry.output.trim(), 64)
             };
-            (tool.name, preview)
+            (heading.name, preview)
         }
         EntryKind::Status => ("Status".into(), single_line_excerpt(entry.text.trim(), 64)),
     }

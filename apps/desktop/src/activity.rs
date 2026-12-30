@@ -9,14 +9,17 @@ use caelum_core::application::{
     presentation::{Outcome, Tool, now},
 };
 use rune::{El, col, icon, row, text};
-use rune_kit::{ButtonVariant, Kit, ScrollBar};
+use rune_kit::{ButtonVariant, Kit};
 
 mod background;
 mod detail;
 pub(crate) use background::background;
 pub(crate) mod group;
+mod output;
+mod patch;
 use detail::Part;
 pub(crate) use detail::{fetch_markdown, fetch_url};
+pub(crate) use output::{output_font, output_rail};
 
 fn toggle<T: Eq + std::hash::Hash>(set: &mut std::collections::HashSet<T>, key: T) {
     if !set.remove(&key) {
@@ -307,172 +310,13 @@ pub fn tool(
     } else if expanded && !presentation.details.is_empty() {
         content = content.child(ui::caption(presentation.details.join(" · "), k).pl(27.0));
     }
-    if !expanded
-        && presentation.outcome == Outcome::Running
-        && matches!(presentation.name.as_str(), "Run" | "Code")
-        && !presentation.output.is_empty()
-    {
-        let recent = presentation
-            .output
-            .lines()
-            .rev()
-            .take(3)
-            .collect::<Vec<_>>()
-            .into_iter()
-            .rev()
-            .collect::<Vec<_>>()
-            .join("\n");
-        content = content.child(
-            output_rail(
-                col().w_full().max_h(60.0).clip_rounded(0.0).child(
-                    text(recent)
-                        .font(output_font(k))
-                        .color(k.c.text_muted)
-                        .wrap_anywhere(),
-                ),
-                k.c.border_muted,
-            )
-            .pl(27.0),
-        );
+    if !expanded {
+        content = content.children(output::recent(&presentation, k));
     }
-    if !presentation.patch.is_empty() {
-        let owner = key;
-        if preview && live(s).patches.contains_key(&owner) {
-            let edit = owner.clone();
-            let keyboard = owner.clone();
-            let file_owner = owner.clone();
-            let copy = presentation.patch.clone();
-            let key = crate::code_view::source_key(&index.to_string(), &row_id);
-            let full_key = format!("{row_id}:patch-full");
-            let full = live(s).expanded.contains(&(index, full_key.clone()));
-            let (height, expandable) =
-                crate::code_view::inline_height(&live(s).patches[&owner].diff, full);
-            content = content.child(
-                col()
-                    .w_full()
-                    .h(height + 2.0)
-                    .min_h(0.0)
-                    .padding(1.0)
-                    .key(format!("patch-preview-{index}-{row_id}"))
-                    .radius(k.radius.md)
-                    .clip_rounded(k.radius.md)
-                    .border(1.0, k.c.border_weak)
-                    .child(
-                        crate::code_view::patch(
-                            k,
-                            move |s: &Workspace| &live(s).patches[&owner].diff,
-                            move |s: &mut Workspace| {
-                                &mut s
-                                    .live
-                                    .as_mut()
-                                    .unwrap()
-                                    .patches
-                                    .get_mut(&edit)
-                                    .unwrap()
-                                    .diff
-                            },
-                        )
-                        .key(format!("tool-{key}"))
-                        .header_actions({
-                            let kit = k.clone();
-                            move |s, file| {
-                                let copy = copy.clone();
-                                let path = live(s).patches[&file_owner].diff.files()[file]
-                                    .path()
-                                    .to_owned();
-                                row()
-                                    .gap(2.0)
-                                    .child(
-                                        quiet_button(&ui::EXTERNAL, "Open file")
-                                            .on_press(
-                                                move |s: &mut Workspace, tx: &mut rune::Tx| {
-                                                    panels::open_link(s, index, &path, tx)
-                                                },
-                                            )
-                                            .build(&kit)
-                                            .key(format!(
-                                                "open-patch-file-{index}-{}-{file}",
-                                                file_owner.1
-                                            )),
-                                    )
-                                    .child({
-                                        let copy_key =
-                                            format!("copy-patch-{index}-{}-{file}", file_owner.1);
-                                        let feedback_key = copy_key.clone();
-                                        crate::copy_feedback::button(s, &copy_key, "Copy patch")
-                                            .on_press(
-                                                move |s: &mut Workspace, tx: &mut rune::Tx| {
-                                                    crate::copy_feedback::text(
-                                                        s,
-                                                        tx,
-                                                        feedback_key.clone(),
-                                                        copy.clone(),
-                                                    );
-                                                },
-                                            )
-                                            .build(&kit)
-                                            .key(copy_key)
-                                    })
-                            }
-                        })
-                        .build(s, k)
-                        .focusable(true)
-                        .on_key(move |s: &mut Workspace, ev, tx| {
-                            crate::code_view::key(
-                                &mut live_mut(s).patches.get_mut(&keyboard).unwrap().diff,
-                                ev,
-                                tx,
-                            )
-                        }),
-                    ),
-            );
-            if expandable {
-                let anchor = format!("expand-patch-{index}-{row_id}");
-                content = content.child(
-                    row().w_full().center_y().justify_end().child(
-                        Button::new(if full {
-                            "Compact preview"
-                        } else {
-                            "Expand preview"
-                        })
-                        .variant(ButtonVariant::GhostMuted)
-                        .on_press_tx(move |s: &mut Workspace, tx| {
-                            tx.keep_on_screen(&anchor);
-                            toggle(&mut live_mut(s).expanded, (index, full_key.clone()));
-                        })
-                        .build(k)
-                        .key(format!("expand-patch-{index}-{row_id}")),
-                    ),
-                );
-            }
-        } else if !preview {
-            let paths = live(s).patches.get(&owner).map_or_else(
-                || presentation.paths.join(", "),
-                |document| {
-                    document
-                        .diff
-                        .files()
-                        .iter()
-                        .map(|file| file.path())
-                        .collect::<Vec<_>>()
-                        .join(", ")
-                },
-            );
-            let added = changes.additions;
-            let removed = changes.deletions;
-            content = content.child(
-                row()
-                    .gap(8.0)
-                    .pl(27.0)
-                    .center_y()
-                    .child(icon(&ui::FILE, 13.0).color(k.c.icon_muted))
-                    .child(
-                        ui::caption(format!("{paths} · +{added} −{removed}"), k)
-                            .truncate()
-                            .grow(1.0),
-                    ),
-            );
-        }
+    if preview {
+        content = patch::preview(content, s, k, key, &presentation.patch);
+    } else if patch {
+        content = content.child(patch::collapsed(s, k, &key, &presentation.paths, changes));
     }
     if expanded {
         if narrative {
@@ -510,150 +354,11 @@ pub fn tool(
                 content =
                     content.child(col().w_full().pl(27.0).scroll_x().child(paths.self_start()));
             }
-            for part in [Part::Command, Part::Arguments, Part::Error, Part::Output] {
-                if !part.value(&presentation).is_empty() {
-                    content = content.child(tool_output(s, k, index, entry, &presentation, part));
-                }
-            }
+            content =
+                content.children(output::sections(s, k, index, &row_id, entry, &presentation));
         }
     }
     content
-}
-
-pub(crate) fn output_font(k: &Kit) -> rune::TextStyle {
-    rune::TextStyle {
-        size: k.ty.small.size,
-        line_height: k.ty.small.line_height + 2.,
-        ..k.ty.mono
-    }
-}
-
-pub(crate) fn output_rail(body: El, color: rune::Color) -> El {
-    col().w_full().child(
-        col()
-            .w_full()
-            .pl(10.0)
-            .child(
-                rune::el()
-                    .w(1.0)
-                    .fill(color)
-                    .pin(Some(0.0), Some(0.0), None, Some(0.0)),
-            )
-            .child(body),
-    )
-}
-
-fn tool_output(s: &Workspace, k: &Kit, index: usize, entry: &Entry, tool: &Tool, part: Part) -> El {
-    let name = part.name(tool);
-    let value = part.value(tool);
-    let error = part == Part::Error;
-    let row_id = live(s).app.sessions[index].transcript_id(entry);
-    let key = format!("tool-output-{index}-{row_id}-{name}");
-    let full_id = format!("{row_id}:{name}");
-    let full = live(s).expanded.contains(&(index, full_id.clone()));
-
-    let cutoff = value.char_indices().nth(12_000).map(|(i, _)| i);
-    let displayed = if let Some(end) = cutoff.filter(|_| !full) {
-        &value[..value[..end].rfind('\n').filter(|i| *i > 0).unwrap_or(end)]
-    } else {
-        value
-    };
-    let entry_id = entry.id.clone();
-    let copy_key = format!("{key}-copy");
-    let feedback_key = copy_key.clone();
-    let mut body = col().w_full().gap(2.0).child(
-        col()
-            .w_full()
-            .min_h(24.0)
-            .pr(32.0)
-            .children(error.then(|| ui::caption("Error", k).color(k.c.danger.fg)))
-            .children(matches!(part, Part::Command | Part::Arguments).then(|| ui::caption(name, k)))
-            .child(
-                col()
-                    .key(format!("{key}-scroll"))
-                    .w_full()
-                    .max_h(13. * output_font(k).line_height + 4.)
-                    .scroll(rune::ScrollSpec {
-                        stick_bottom: false,
-                    })
-                    .child(
-                        col().w_full().pr(8.0).py(2.0).child(
-                            part.body(k, tool, displayed)
-                                .key(format!("{key}-text"))
-                                .w_full(),
-                        ),
-                    )
-                    .scroll_bar(k),
-            )
-            .child(
-                crate::copy_feedback::button(
-                    s,
-                    &copy_key,
-                    &format!("Copy {}", name.to_lowercase()),
-                )
-                .on_press(move |s: &mut Workspace, tx: &mut rune::Tx| {
-                    let entries = &live(s).app.sessions[index].conversation.entries;
-                    if let Some(e) = entries.iter().rev().find(|e| e.id == entry_id) {
-                        let t = Tool::from_entry(e, 0);
-                        crate::copy_feedback::text(
-                            s,
-                            tx,
-                            feedback_key.clone(),
-                            part.value(&t).to_owned(),
-                        );
-                    }
-                })
-                .build(k)
-                .key(copy_key)
-                .pin(None, Some(0.0), Some(0.0), None),
-            ),
-    );
-    let lines = value.lines().count();
-    if cutoff.is_some() || lines > 13 {
-        let count = format!("{lines} line{}", if lines == 1 { "" } else { "s" });
-        let mut footer = row().w_full().center_y().gap(8.0).child(
-            ui::caption(
-                if cutoff.is_some() && !full {
-                    format!("Preview · {count} total")
-                } else {
-                    count
-                },
-                k,
-            )
-            .grow(1.0),
-        );
-        if cutoff.is_some() {
-            let anchor = format!("{key}-expand");
-            footer = footer.child(
-                Button::new(if full {
-                    "Show less"
-                } else {
-                    "Show full output"
-                })
-                .variant(ButtonVariant::GhostMuted)
-                .on_press_tx(move |s: &mut Workspace, tx| {
-                    tx.keep_on_screen(&anchor);
-                    toggle(&mut live_mut(s).expanded, (index, full_id.clone()));
-                })
-                .build(k)
-                .h(24.0)
-                .key(format!("{key}-expand")),
-            );
-        }
-        body = body.child(footer);
-    }
-    output_rail(
-        body,
-        if error {
-            k.c.danger.fg
-        } else {
-            k.c.border_muted
-        },
-    )
-    .pl(27.0)
-    .role("group")
-    .label(format!("Tool {}", name.to_lowercase()))
-    .key(key)
 }
 
 pub fn compaction(
