@@ -105,6 +105,10 @@ pub(super) fn spawn_event_listener(
                     request_permission(server, &approvals, project_path, &subscribers, &event.data);
                 }
                 match event.event_type.as_str() {
+                    "location.shutdown" | "config.updated" => {
+                        // A location can reload its MCP servers without closing our stream.
+                        *server.mcp_registered.lock().unwrap() = false;
+                    }
                     "permission.replied" => {
                         if let (Some(session), Some(request)) = (
                             event.data["sessionID"].as_str(),

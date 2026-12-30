@@ -24,11 +24,7 @@ pub fn run(register: bool) -> Result<(), Error> {
         return Ok(());
     }
     let path = Store::default_path().with_extension("api.json");
-    let client = Client::builder()
-        .no_proxy()
-        .redirect(reqwest::redirect::Policy::none())
-        .timeout(Duration::from_secs(15))
-        .build()?;
+    let client = client(Duration::from_secs(15))?;
     // Independent JSON-RPC IDs may complete out of order. Keep a slow SSH
     // handshake from blocking status and follow-up calls on this same client.
     let (send, receive) = std::sync::mpsc::sync_channel::<String>(16);
@@ -172,8 +168,15 @@ fn dispatch(request: Value, client: &Client, path: &Path) -> Option<Value> {
     ])))
 }
 
-fn call(client: &Client, path: &Path, name: &str, args: &Value) -> Result<Value, Error> {
-    // Re-read on every call so the MCP process survives a desktop restart.
+fn client(timeout: Duration) -> reqwest::Result<Client> {
+    Client::builder()
+        .no_proxy()
+        .redirect(reqwest::redirect::Policy::none())
+        .timeout(timeout)
+        .build()
+}
+
+fn endpoint(path: &Path) -> Result<(String, String), Error> {
     let record: Value = serde_json::from_slice(
         &fs::read(path).map_err(|_| "Open Caelum Desktop to use session tools")?,
     )?;
@@ -182,7 +185,23 @@ fn call(client: &Client, path: &Path, name: &str, args: &Value) -> Result<Value,
         .and_then(|p| u16::try_from(p).ok())
         .ok_or("Invalid desktop port")?;
     let token = record["token"].as_str().ok_or("Missing desktop token")?;
-    let base = format!("http://127.0.0.1:{port}/api");
+    Ok((format!("http://127.0.0.1:{port}/api"), token.to_owned()))
+}
+
+/// A stale discovery record after a crash should not affect standalone CLI sessions.
+pub fn available(store: &Path) -> bool {
+    let Ok((base, token)) = endpoint(&store.with_extension("api.json")) else {
+        return false;
+    };
+    client(Duration::from_secs(1))
+        .and_then(|client| client.get(format!("{base}/info")).bearer_auth(token).send())
+        .and_then(|response| response.error_for_status()?.json::<Value>())
+        .is_ok_and(|info| info["version"].is_string())
+}
+
+fn call(client: &Client, path: &Path, name: &str, args: &Value) -> Result<Value, Error> {
+    // Re-read on every call so the MCP process survives a desktop restart.
+    let (base, token) = endpoint(path)?;
     let session = || {
         let id = args["id"]
             .as_str()

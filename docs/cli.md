@@ -43,9 +43,10 @@ caelum chat . --provider opencode --session SESSION_ID
 
 ## Control running desktop sessions
 
-`caelum mcp` serves session tools on standard input and output. See
-[OpenCode registration](opencode.md#cross-session-tools) and the
-[desktop HTTP API](api.md).
+`caelum mcp` serves session tools on standard input and output. `caelum chat`
+and `caelum run` automatically offer [these tools](api.md#mcp-in-local-sessions)
+when the desktop API is reachable. See [OpenCode registration](opencode.md#cross-session-tools)
+for persistent access from OpenCode.
 
 ## Open the desktop app (macOS only)
 
