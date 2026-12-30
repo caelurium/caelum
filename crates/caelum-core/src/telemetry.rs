@@ -49,6 +49,15 @@ pub struct Record {
 }
 
 impl Record {
+    /// Whether this turn belongs to the exact SQL tuple read for a session.
+    pub fn affects(&self, key: &crate::application::SessionKey) -> bool {
+        if self.project != key.scope.project {
+            return false;
+        }
+        let (provider, session) = turns::session_identity(&key.scope, &key.id);
+        self.provider == provider && self.session == session
+    }
+
     fn valid(&self) -> bool {
         !self.project.is_empty()
             && self.project.len() <= 8192
