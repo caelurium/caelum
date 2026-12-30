@@ -505,6 +505,28 @@ pub fn wrap_main(
     )
     .children((column == Some(ActivePane::Secondary)).then(|| editor(layers)));
 
+    let resize = |divider: El, ratio: f32, total: f32, min: f32, max: f32| {
+        divider
+            .role("separator")
+            .label("Resize split panes")
+            .help("Drag to resize · Double-click to reset")
+            .on_drag(
+                move |s: &mut Workspace, d: &mut Drag, tx: &mut Tx| match d.phase {
+                    Phase::Down => d.data = ratio,
+                    Phase::Move => {
+                        tx.instant();
+                        let delta = match orientation {
+                            SplitOrientation::Vertical => d.dx,
+                            SplitOrientation::Horizontal => d.dy,
+                        };
+                        live_mut(s).split.ratio = (d.data + delta / total).clamp(min, max);
+                    }
+                    Phase::Up if d.cancelled() => live_mut(s).split.ratio = d.data,
+                    Phase::Up => {}
+                },
+            )
+            .on_double_press(|s: &mut Workspace| live_mut(s).split.ratio = 0.5)
+    };
     match orientation {
         SplitOrientation::Vertical => {
             let main_width = main_size.0;
@@ -530,36 +552,20 @@ pub fn wrap_main(
                 .h_full()
                 .justify_center()
                 .cursor(Cursor::ResizeColumn)
-                .role("separator")
-                .label("Resize split panes")
-                .help("Drag to resize · Double-click to reset")
-                .child(rune::el().w(1.0).h_full().fill(pane_border).a11y_hidden())
-                .on_drag(move |s: &mut Workspace, d: &mut Drag, tx: &mut Tx| {
-                    let l = live_mut(s);
-                    match d.phase {
-                        Phase::Down => d.data = ratio,
-                        Phase::Move => {
-                            tx.instant();
-                            let total = main_width.max(400.0);
-                            l.split.ratio = (d.data + d.dx / total).clamp(minimum, 1. - minimum);
-                        }
-                        Phase::Up => {
-                            if d.cancelled() {
-                                l.split.ratio = d.data;
-                            }
-                        }
-                    }
-                })
-                .on_double_press(|s: &mut Workspace| {
-                    live_mut(s).split.ratio = 0.5;
-                });
+                .child(rune::el().w(1.0).h_full().fill(pane_border).a11y_hidden());
             row()
                 .key("split-workspace")
                 .w_full()
                 .h_full()
                 .min_h(0.0)
                 .child(left)
-                .child(divider)
+                .child(resize(
+                    divider,
+                    ratio,
+                    main_width.max(400.),
+                    minimum,
+                    1. - minimum,
+                ))
                 .child(right)
         }
         SplitOrientation::Horizontal => {
@@ -594,35 +600,14 @@ pub fn wrap_main(
                 .h(5.0)
                 .justify_center()
                 .cursor(Cursor::ResizeRow)
-                .role("separator")
-                .label("Resize split panes")
-                .help("Drag to resize · Double-click to reset")
-                .child(rune::el().w_full().h(1.0).fill(pane_border).a11y_hidden())
-                .on_drag(move |s: &mut Workspace, d: &mut Drag, tx: &mut Tx| {
-                    let l = live_mut(s);
-                    match d.phase {
-                        Phase::Down => d.data = ratio,
-                        Phase::Move => {
-                            tx.instant();
-                            l.split.ratio = (d.data + d.dy / available).clamp(min, max);
-                        }
-                        Phase::Up => {
-                            if d.cancelled() {
-                                l.split.ratio = d.data;
-                            }
-                        }
-                    }
-                })
-                .on_double_press(|s: &mut Workspace| {
-                    live_mut(s).split.ratio = 0.5;
-                });
+                .child(rune::el().w_full().h(1.0).fill(pane_border).a11y_hidden());
             col()
                 .key("split-workspace")
                 .w_full()
                 .h_full()
                 .min_h(0.0)
                 .child(top)
-                .child(divider)
+                .child(resize(divider, ratio, available, min, max))
                 .child(bottom)
         }
     }

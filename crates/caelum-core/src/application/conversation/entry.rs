@@ -16,6 +16,7 @@ pub enum EntryKind {
 #[derive(Debug, Clone)]
 enum User {
     Optimistic(Option<AcpPrefix>),
+    Streaming(Progress),
     Confirmed,
 }
 
@@ -97,7 +98,8 @@ impl State {
 
     fn progress(&self) -> Option<&Progress> {
         match self {
-            Self::Assistant(progress)
+            Self::User(User::Streaming(progress))
+            | Self::Assistant(progress)
             | Self::Reasoning(progress)
             | Self::Compaction(progress)
             | Self::Tool { progress, .. } => Some(progress),
@@ -185,6 +187,14 @@ impl Entry {
         self.state.progress().map_or("completed", Progress::label)
     }
 
+    pub(super) fn streaming(id: String, kind: EntryKind) -> Self {
+        let mut entry = Self::new(id, kind, String::new(), false);
+        if kind == EntryKind::User {
+            entry.state = State::User(User::Streaming(Progress::Running("running".into())));
+        }
+        entry
+    }
+
     pub(super) fn pending_user(id: String, text: String, prefix: Option<AcpPrefix>) -> Self {
         let mut entry = Self::new(id, EntryKind::User, text, true);
         entry.state = State::User(User::Optimistic(prefix));
@@ -205,7 +215,8 @@ impl Entry {
 
     pub(super) fn set_progress(&mut self, complete: bool, label: impl Into<Cow<'static, str>>) {
         match &mut self.state {
-            State::Assistant(progress)
+            State::User(User::Streaming(progress))
+            | State::Assistant(progress)
             | State::Reasoning(progress)
             | State::Compaction(progress)
             | State::Tool { progress, .. } => *progress = Progress::new(complete, label.into()),

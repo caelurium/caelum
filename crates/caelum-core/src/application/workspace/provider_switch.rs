@@ -277,7 +277,6 @@ impl Workspace {
             && !s.commanding()
             && !s.control_busy()
             && !s.generating_side_answer()
-            && !s.deleting()
             && s.queue.is_empty()
             && s.inbox.items.is_empty()
             && s.shells.is_empty()

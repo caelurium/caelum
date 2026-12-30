@@ -4,6 +4,7 @@ use super::{Workspace, spec};
 
 mod appearance;
 mod approval_rules;
+mod archive_notice;
 mod attention;
 mod auto_resume;
 mod automations;
@@ -52,18 +53,28 @@ mod updates;
 mod worktrees;
 
 fn runtime(size: (f32, f32)) -> Runtime<Workspace> {
+    mount((spec().init)(), size, 1.0, 0.5)
+}
+
+fn mount(state: Workspace, size: (f32, f32), scale: f32, seconds: f64) -> Runtime<Workspace> {
     let app = spec();
-    let mut rt = Runtime::new((app.init)(), app.view, size, Env::new(true, 1.0));
+    let mut rt = Runtime::new(state, app.view, size, Env::new(true, scale));
     rt.poll = app.poll;
     rt.on_key = app.on_key;
     rt.set_font_families(app.families.0, app.families.1);
-    advance(&mut rt, 0.5);
+    advance(&mut rt, seconds);
     rt
 }
 
 pub(crate) fn advance(rt: &mut Runtime<Workspace>, seconds: f64) {
-    for _ in 0..(seconds * 60.0).ceil() as usize {
-        rt.frame(1.0 / 60.0);
+    // Commit input at the next frame, then sample settling motion at 20 Hz.
+    // Rune services intermediate poll deadlines inside each headless step.
+    let mut ticks = (seconds * 60.0).ceil() as usize;
+    let mut step = 1;
+    while ticks > 0 {
+        rt.frame(step as f64 / 60.0);
+        ticks -= step;
+        step = ticks.min(3);
         if let Some(focused) = crate::live::presented_focus(rt) {
             rt.update(|s, _| s.live.as_mut().unwrap().focus_key = focused);
         }
@@ -75,6 +86,15 @@ pub(crate) fn element(rt: &Runtime<Workspace>, key: &str) -> ElementInfo {
         .into_iter()
         .find(|e| e.key.as_deref() == Some(key) && !e.exiting)
         .unwrap_or_else(|| panic!("missing {key}"))
+}
+
+fn assert_no_key_prefix(rt: &Runtime<Workspace>, prefix: &str) {
+    for e in rt.elements() {
+        assert!(
+            e.key.as_deref().is_none_or(|key| !key.starts_with(prefix)),
+            "{e:?}"
+        );
+    }
 }
 
 fn status_dot(rt: &Runtime<Workspace>, key: &str) -> Option<rune::Color> {
@@ -105,41 +125,43 @@ pub(crate) fn key(rt: &mut Runtime<Workspace>, key: Key, mods: Mods) {
     rt.frame(1.0 / 60.0);
 }
 
-fn overview_shortcut(rt: &mut Runtime<Workspace>) {
+fn cmd_key(rt: &mut Runtime<Workspace>, ch: char) {
     key(
         rt,
-        Key::Command('j'),
+        Key::Command(ch),
         Mods {
             cmd: true,
             ..Default::default()
         },
     );
+}
+
+fn overview_shortcut(rt: &mut Runtime<Workspace>) {
+    cmd_key(rt, 'j');
     advance(rt, 0.4);
 }
 
 pub(crate) fn fill(rt: &mut Runtime<Workspace>, field: &str, value: &str) {
     click(rt, field);
-    key(
-        rt,
-        Key::Command('a'),
-        Mods {
-            cmd: true,
-            ..Default::default()
-        },
-    );
+    cmd_key(rt, 'a');
     rt.paste(value);
     advance(rt, 0.1);
 }
 
-fn search_settings(rt: &mut Runtime<Workspace>, query: &str) {
-    key(
-        rt,
-        Key::Command('f'),
-        Mods {
-            cmd: true,
-            ..Default::default()
-        },
+fn assert_escape_restores_session_zero(rt: &mut Runtime<Workspace>) {
+    fill(rt, "session-search", "no result");
+    assert!(
+        rt.elements()
+            .iter()
+            .any(|e| e.text.as_deref() == Some("No matching sessions"))
     );
+    key(rt, Key::Escape, Mods::default());
+    advance(rt, 0.2);
+    assert!(rt.find("live-session-0").is_some());
+}
+
+fn search_settings(rt: &mut Runtime<Workspace>, query: &str) {
+    cmd_key(rt, 'f');
     advance(rt, 0.2);
     assert!(element(rt, "settings-search").focused);
     rt.paste(query);
@@ -231,13 +253,74 @@ fn live_runtime_size(size: (f32, f32)) -> Runtime<Workspace> {
     }
     live.app.select(0);
     live.poll(&mut rune::Tx::default());
-    let app = spec();
-    let mut rt = Runtime::new(state, app.view, size, Env::new(true, 1.0));
-    rt.poll = app.poll;
-    rt.on_key = app.on_key;
-    rt.set_font_families(app.families.0, app.families.1);
-    advance(&mut rt, 0.5);
-    rt
+    mount(state, size, 1.0, 0.5)
+}
+
+fn install_worktrees(
+    live: &mut crate::live::Live,
+    project: &str,
+    branches: &[&str],
+    suggestion: Option<&str>,
+    rows: serde_json::Value,
+) {
+    let listing = serde_json::from_value(serde_json::json!({
+        "project": {"name": "Project", "path": project},
+        "storageDirectory": "/worktrees",
+        "branches": branches,
+        "defaultBase": "main",
+        "suggestedBranch": suggestion,
+        "worktrees": rows
+    }))
+    .unwrap();
+    live.app
+        .services
+        .checkouts
+        .entry(project.to_owned())
+        .or_default()
+        .worktrees = Some(listing);
+}
+
+fn create_worktree_request(live: &mut crate::live::Live, expected: &str) -> u64 {
+    use caelum_core::application::{Command, Task};
+    live.app
+        .commands()
+        .into_iter()
+        .find_map(|(id, command)| match command {
+            Command::Task(Task::CreateWorktree { base, branch, .. })
+                if base == "main" && branch == expected =>
+            {
+                Some(id)
+            }
+            _ => None,
+        })
+        .unwrap_or_else(|| panic!("missing CreateWorktree for {expected} from main"))
+}
+
+fn acknowledge_send(app: &mut caelum_core::application::Workspace) {
+    use caelum_core::application::{Command, Event, Reply};
+    let (request, _) = app
+        .commands()
+        .into_iter()
+        .find(|(_, command)| matches!(command, Command::Send(..)))
+        .expect("missing Send");
+    app.apply(Event::Completed(request, Ok(Reply::Done)));
+}
+
+fn assert_background_refresh(rt: &mut Runtime<Workspace>) {
+    use caelum_core::application::Command;
+    let app = &mut crate::live::live_mut(&mut rt.state).app;
+    let commands = app.commands();
+    assert!(
+        commands
+            .iter()
+            .any(|(_, c)| matches!(c, Command::Resume(key) if key.id == "background"))
+    );
+    assert!(
+        !commands
+            .iter()
+            .any(|(_, c)| matches!(c, Command::RegenerateTitle(_)))
+    );
+    assert_eq!(app.selected, Some(0));
 }
 
 fn close_session(rt: &mut Runtime<Workspace>, index: usize) {

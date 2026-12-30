@@ -25,7 +25,7 @@ pub(crate) use creation::{slug, BASE_SCRIPT};
 pub(crate) use removal::Removal;
 pub use removal::WorktreeChanges;
 #[cfg(test)]
-pub(crate) use tests::Repository as TestRepository;
+pub(crate) use tests::{pull_request, Repository as TestRepository};
 
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -156,11 +156,32 @@ impl WorktreeClient {
         automatic: bool,
         busy: Arc<dyn Fn(&str) -> bool + Send + Sync>,
     ) -> Result<WorktreePruneReport, WorktreeError> {
+        self.prune_merged_guarded(
+            project,
+            managed,
+            targets,
+            automatic,
+            move |path| busy(path),
+            |_| false,
+        )
+    }
+
+    pub(crate) fn prune_merged_guarded(
+        &self,
+        project: &str,
+        managed: &BTreeSet<String>,
+        targets: &[WorktreeLifecycle],
+        automatic: bool,
+        busy: impl Fn(&str) -> bool + Send + 'static,
+        blocked: impl Fn(&str) -> bool + Send + 'static,
+    ) -> Result<WorktreePruneReport, WorktreeError> {
         let project = project.to_owned();
         let managed = managed.clone();
         let targets = targets.to_vec();
         self.call(move |paths| {
-            lifecycle::prune(paths, &project, &managed, &targets, automatic, &busy)
+            lifecycle::prune(
+                paths, &project, &managed, &targets, automatic, &busy, &blocked,
+            )
         })
     }
 }

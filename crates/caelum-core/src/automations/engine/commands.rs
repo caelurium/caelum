@@ -1,5 +1,22 @@
-use super::{now_ms, project_key, Command, CronSchedule, Engine, Trigger};
+use std::path::Path;
+
+use super::{now_ms, project_key, Command, CronSchedule, Definition, Engine, Trigger};
+
 impl Engine {
+    fn owned_definition(&self, project: &Path, id: &str) -> Option<(String, Definition)> {
+        let project = project_key(project);
+        let Some(existing) = self.definitions.get(id) else {
+            self.shared.fail("Automation no longer exists.");
+            return None;
+        };
+        if existing.project != project {
+            self.shared
+                .fail("Automation does not belong to that project.");
+            return None;
+        }
+        Some((project, existing.clone()))
+    }
+
     pub(super) fn command(&mut self, command: Command) {
         if self.store.is_none() {
             self.shared
@@ -100,16 +117,9 @@ impl Engine {
                 id,
                 paused,
             } => {
-                let project = project_key(&project);
-                let Some(existing) = self.definitions.get(&id).cloned() else {
-                    self.shared.fail("Automation no longer exists.");
+                let Some((project, existing)) = self.owned_definition(&project, &id) else {
                     return;
                 };
-                if existing.project != project {
-                    self.shared
-                        .fail("Automation does not belong to that project.");
-                    return;
-                }
                 let now = now_ms();
                 let (next_due, baseline) = if paused {
                     (existing.next_due_ms, None)
@@ -148,16 +158,9 @@ impl Engine {
                 }
             }
             Command::Delete { project, id } => {
-                let project = project_key(&project);
-                let Some(existing) = self.definitions.get(&id).cloned() else {
-                    self.shared.fail("Automation no longer exists.");
+                let Some((project, _)) = self.owned_definition(&project, &id) else {
                     return;
                 };
-                if existing.project != project {
-                    self.shared
-                        .fail("Automation does not belong to that project.");
-                    return;
-                }
                 match self
                     .store
                     .as_mut()
@@ -181,16 +184,9 @@ impl Engine {
                 }
             }
             Command::RunNow { project, id } => {
-                let project = project_key(&project);
-                let Some(existing) = self.definitions.get(&id).cloned() else {
-                    self.shared.fail("Automation no longer exists.");
+                let Some((_, existing)) = self.owned_definition(&project, &id) else {
                     return;
                 };
-                if existing.project != project {
-                    self.shared
-                        .fail("Automation does not belong to that project.");
-                    return;
-                }
                 let result = self
                     .store
                     .as_mut()

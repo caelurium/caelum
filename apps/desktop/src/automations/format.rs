@@ -41,10 +41,8 @@ pub fn trigger_help(trigger: &Trigger) -> String {
     match trigger {
         Trigger::Manual => MANUAL_HELP.into(),
         Trigger::Cron(value) => format!("Five-field UTC schedule: {value}"),
-        Trigger::CheckFailure => "Runs when a check fails on an open pull request.".into(),
-        Trigger::ReviewComment => {
-            "Runs when a new review comment arrives on a pull request.".into()
-        }
+        Trigger::CheckFailure => super::form::TriggerKind::CheckFailure.detail().into(),
+        Trigger::ReviewComment => super::form::TriggerKind::ReviewComment.detail().into(),
         Trigger::IssueLabeled(label) => {
             format!("Runs when an issue receives the label “{label}”.")
         }

@@ -3,11 +3,11 @@ use crate::{Workspace, live::Live, ui};
 use caelum_core::application::{
     FeedSession, SessionBucket, SessionScope, Workspace as Application,
 };
+use chrono::{DateTime, Local, TimeZone};
 use rune::{El, Key, KeyEvent, Tx, el, icon, row, text};
 use rune_kit::Kit;
 use std::collections::HashMap;
 
-const DAY_MS: u64 = 86_400_000;
 pub(super) const PROJECT_HEIGHT: f32 = 32.;
 /// Sessions active within the last hour stay in Recent; older activity falls to
 /// the calendar groups, so a session appears in exactly one group.
@@ -239,6 +239,7 @@ pub(super) fn group_of(
             return Group::Time(calendar_day(
                 session.last_activity(app),
                 state.displayed_at(),
+                &Local,
             ));
         }
         Group::Time(time)
@@ -252,18 +253,20 @@ pub(super) fn temporal(at: Option<u64>, now: u64) -> Temporal {
     if now.saturating_sub(at) <= RECENT_MS {
         return Temporal::Recent;
     }
-    calendar_day(Some(at), now)
+    calendar_day(Some(at), now, &Local)
 }
 
-fn calendar_day(at: Option<u64>, now: u64) -> Temporal {
-    let Some(at) = at else {
+fn calendar_day(at: Option<u64>, now: u64, zone: &impl TimeZone) -> Temporal {
+    let date = |ms: u64| {
+        DateTime::from_timestamp_millis(ms.try_into().ok()?)
+            .map(|time| time.with_timezone(zone).date_naive())
+    };
+    let (Some(day), Some(today)) = (at.and_then(date), date(now)) else {
         return Temporal::Earlier;
     };
-    let today = now / DAY_MS;
-    let day = at / DAY_MS;
     if day == today {
         Temporal::Today
-    } else if today.saturating_sub(day) == 1 {
+    } else if today.pred_opt() == Some(day) {
         Temporal::Yesterday
     } else {
         Temporal::Earlier
@@ -566,9 +569,34 @@ mod tests {
     use super::*;
     use caelum_core::application::{Provider, Scope};
 
+    const DAY_MS: u64 = 86_400_000;
+
+    fn local_noon() -> u64 {
+        Local
+            .with_ymd_and_hms(2025, 1, 15, 12, 0, 0)
+            .unwrap()
+            .timestamp_millis() as u64
+    }
+
+    #[test]
+    fn calendar_groups_change_at_local_midnight_across_utc_offsets() {
+        let hour = 3_600_000;
+        let east = chrono::FixedOffset::east_opt(10 * 3600).unwrap();
+        let west = chrono::FixedOffset::west_opt(8 * 3600).unwrap();
+        let midnight = 200 * DAY_MS;
+        assert_eq!(
+            calendar_day(Some(midnight + 13 * hour), midnight + 15 * hour, &east),
+            Temporal::Yesterday
+        );
+        assert_eq!(
+            calendar_day(Some(midnight - hour), midnight + hour, &west),
+            Temporal::Today
+        );
+    }
+
     #[test]
     fn temporal_groups_are_exclusive_at_day_and_recent_boundaries() {
-        let now = 200 * DAY_MS + 12 * 3_600_000;
+        let now = local_noon();
         assert_eq!(temporal(Some(now - RECENT_MS), now), Temporal::Recent);
         assert_eq!(temporal(Some(now - RECENT_MS - 1), now), Temporal::Today);
         assert_eq!(temporal(Some(now - DAY_MS), now), Temporal::Yesterday);
@@ -579,7 +607,7 @@ mod tests {
 
     #[test]
     fn grouped_rows_keep_one_group_per_thread_and_respect_collapse() {
-        let now = 200 * DAY_MS + 12 * 3_600_000;
+        let now = local_noon();
         let mut app = Application::default();
         let index = |app: &mut Application, at: u64| {
             let index = app.new_session(Scope {

@@ -26,17 +26,22 @@ fn checkout_command_runner_runs_stops_reruns_and_attaches_output() {
         })
         .expect("expected RunCommand");
 
-    // Stop button dispatches StopCommand while running.
+    // Stop rejections stay visible and retryable in this runner.
     click(&mut rt, "runner-stop");
-    assert!(rt
-        .state
-        .live
-        .as_mut()
-        .unwrap()
-        .app
-        .commands()
-        .iter()
-        .any(|(_, c)| matches!(c, Command::StopCommand { project, run_id: id } if project == "/project" && *id == run_id)));
+    rt.update(|s, _| {
+        let l = crate::live::live_mut(s);
+        let (id, _) = l.app.commands().into_iter()
+            .find(|(_, c)| matches!(c, Command::StopCommand { project, run_id: id } if project == "/project" && *id == run_id))
+            .expect("expected StopCommand");
+        l.apply(Event::Completed(id, Err("queue full".into())));
+    });
+    advance(&mut rt, 0.1);
+    assert_eq!(
+        element(&rt, "runner-stop-error").text.as_deref(),
+        Some("Could not stop: queue full")
+    );
+    click(&mut rt, "runner-stop");
+    assert!(rt.find("runner-stop-error").is_none());
 
     // Apply finished output and attach to the active session prompt.
     rt.update(|s, _| {
@@ -556,14 +561,6 @@ fn escape_in_an_idle_secondary_does_not_stop_the_running_primary() {
 #[test]
 fn split_pane_supports_vertical_horizontal_and_offscreen_deck_rotation() {
     let mut rt = live_runtime_size((1280.0, 900.0));
-    // Add a 3rd session so we can test off-screen deck rotation.
-    rt.update(|s, _| {
-        let l = s.live.as_mut().unwrap();
-        let scope = l.app.sessions[0].scope.clone();
-        l.app.project_draft(scope);
-        l.sync_editors();
-        l.app.select(0);
-    });
     fill(&mut rt, "live-draft-0", "Primary draft");
 
     rt.update(|s, _| {
@@ -710,7 +707,6 @@ fn split_pane_supports_vertical_horizontal_and_offscreen_deck_rotation() {
         l.app.sessions[2].remote_id = Some("s2".into());
         l.app.sessions[2].conversation.set_working(true);
     });
-    let _ = rt.state.live.as_mut().unwrap().app.commands();
     key(&mut rt, Key::Escape, Mods::default());
     assert!(
         rt.state
@@ -942,5 +938,63 @@ fn splitting_projects_keeps_primary_syncs_active_project_and_creates_draft_when_
         );
         assert!(element(&rt, &format!("live-session-{visible}")).item_selected);
         assert!(rt.find(&format!("live-session-{hidden}")).is_none());
+    }
+}
+
+#[test]
+fn silent_checkout_ticks_once_per_second_only_while_visible_in_foreground() {
+    let mut rt = live_runtime();
+    rt.set_system_reduced_motion(true);
+    rt.update(|s, _| {
+        crate::runner::open(s);
+        let l = crate::live::live_mut(s);
+        l.app.preferences.group_tool_calls = false;
+        l.app
+            .run_checkout_command("/project".into(), "sleep 5".into());
+    });
+    advance(&mut rt, 0.6);
+    let first = rt.wake_deadline().unwrap();
+    let before = rt.stats.commits;
+    rt.frame(first - rt.clock());
+    assert!(rt.stats.commits > before);
+    assert!(rt.wake_deadline().unwrap() - first > 0.99);
+    for background in [true, false] {
+        rt.update(|s, tx| {
+            crate::live::live_mut(s).app.window_background = background;
+            if !background {
+                crate::panels::back(s, tx);
+            }
+        });
+        advance(&mut rt, 0.6);
+        let before = rt.stats.commits;
+        advance(&mut rt, 1.1);
+        assert_eq!(rt.stats.commits, before);
+    }
+}
+
+#[test]
+fn split_drag_clamps_the_primary_pane_on_each_axis() {
+    use crate::split::SplitOrientation::{Horizontal, Vertical};
+    for orientation in [Vertical, Horizontal] {
+        let mut rt = live_runtime();
+        rt.update(|s, _| crate::split::open_session(s, 1, orientation));
+        advance(&mut rt, 0.4);
+        let (x, y) = rt.find("split-divider").unwrap();
+        let [left, top, w, h] = element(&rt, "split-workspace").rect;
+        let (across, min, max) = match orientation {
+            Vertical => ((x, y + 40.), (left + 10., y), (left + w - 10., y)),
+            Horizontal => ((x + 40., y), (x, top + 10.), (x, top + h - 10.)),
+        };
+        rt.pointer_move(x, y);
+        rt.pointer_down(x, y);
+        for ((x, y), expected) in [(across, 0.5), (min, 0.25), (max, 0.75)] {
+            rt.pointer_move(x, y);
+            advance(&mut rt, 0.1);
+            let ratio = crate::live::live(&rt.state).split.ratio;
+            assert_eq!(ratio, expected, "{orientation:?}");
+        }
+        rt.pointer_up(max.0, max.1);
+        advance(&mut rt, 0.1);
+        assert_eq!(crate::live::live(&rt.state).split.ratio, 0.75);
     }
 }

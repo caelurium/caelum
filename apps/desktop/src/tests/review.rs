@@ -231,19 +231,7 @@ fn review_refresh_and_tab_navigation_preserve_exact_patch_reading_position() {
     click(&mut rt, "review-tab-1");
     rt.update(|_, tx| tx.scroll_to_y("diff/scroll", 1000.0));
     advance(&mut rt, 0.3);
-    let offset = |rt: &Runtime<Workspace>| {
-        let elements = rt.elements();
-        let view = elements
-            .iter()
-            .find(|e| e.path.ends_with("/diff/scroll") && !e.exiting)
-            .unwrap();
-        let rows = elements
-            .iter()
-            .find(|e| e.path.ends_with("/diff/scroll/rows") && !e.exiting)
-            .unwrap();
-        rows.scrolled[1] - view.scrolled[1]
-    };
-    let before = offset(&rt);
+    let before = cache::diff_offset(&rt);
     assert!(before > 900.0);
     let top = element(&rt, "diff").rect[1];
     let gutter = rt
@@ -261,12 +249,12 @@ fn review_refresh_and_tab_navigation_preserve_exact_patch_reading_position() {
     assert!(element(&rt, "review-line-input").focused);
     click(&mut rt, "review-composer-close");
     assert!(element(&rt, "diff").focused);
-    assert!((offset(&rt) - before).abs() < 1.0);
+    assert!((cache::diff_offset(&rt) - before).abs() < 1.0);
     click(&mut rt, "review-composer-toggle");
     assert!(element(&rt, "review-summary-input").focused);
-    assert!((offset(&rt) - before).abs() < 1.0);
+    assert!((cache::diff_offset(&rt) - before).abs() < 1.0);
     click(&mut rt, "review-composer-toggle");
-    assert!((offset(&rt) - before).abs() < 1.0);
+    assert!((cache::diff_offset(&rt) - before).abs() < 1.0);
     rt.update(|s, _| {
         let l = s.live.as_mut().unwrap();
         let r = l.app.services.reviews.values_mut().next().unwrap();
@@ -277,7 +265,7 @@ fn review_refresh_and_tab_navigation_preserve_exact_patch_reading_position() {
         l.app.services.revision += 1;
     });
     advance(&mut rt, 0.3);
-    assert!((offset(&rt) - before).abs() < 1.0);
+    assert!((cache::diff_offset(&rt) - before).abs() < 1.0);
     let files = rt
         .state
         .live
@@ -306,23 +294,23 @@ fn review_refresh_and_tab_navigation_preserve_exact_patch_reading_position() {
     });
     advance(&mut rt, 0.3);
     assert!(
-        (offset(&rt) - before).abs() < 1.0,
+        (cache::diff_offset(&rt) - before).abs() < 1.0,
         "explicit refresh restores the continuous patch position: {} → {}",
         before,
-        offset(&rt)
+        cache::diff_offset(&rt)
     );
     click(&mut rt, "review-tab-0");
     advance(&mut rt, 0.2);
     click(&mut rt, "review-tab-1");
     advance(&mut rt, 0.3);
     assert!(
-        (offset(&rt) - before).abs() < 1.0,
+        (cache::diff_offset(&rt) - before).abs() < 1.0,
         "returning to files restores the continuous patch position"
     );
     fill(&mut rt, "review-file-search", "src/file-100.rs");
     click(&mut rt, "review-file-src/file-100.rs");
     advance(&mut rt, 0.3);
-    let before = offset(&rt);
+    let before = cache::diff_offset(&rt);
     assert!(before > 100_000.0, "later file offset: {before}");
     rt.update(|s, _| {
         s.live.as_mut().unwrap().app.services.refresh_review(
@@ -355,9 +343,9 @@ fn review_refresh_and_tab_navigation_preserve_exact_patch_reading_position() {
     });
     advance(&mut rt, 0.3);
     assert!(
-        (offset(&rt) - before).abs() < 1.0,
+        (cache::diff_offset(&rt) - before).abs() < 1.0,
         "paginated refresh: {before} → {}",
-        offset(&rt)
+        cache::diff_offset(&rt)
     );
 }
 

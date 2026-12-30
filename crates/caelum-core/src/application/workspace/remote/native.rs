@@ -449,7 +449,7 @@ impl Workspace {
         if let Some(i) = self.selected.filter(|&i| self.sessions[i].scope == scope) {
             self.refresh(i);
             if let Some(key) = self.sessions[i].key() {
-                self.request(Command::Details(key), Pending::Details(i));
+                self.request(Command::BranchDetails(key), Pending::Details(i));
             }
         }
         if self.active_project.as_deref() == Some(project) {

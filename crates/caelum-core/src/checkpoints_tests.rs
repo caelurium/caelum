@@ -66,6 +66,12 @@ fn captures_diffs_and_restores_modified_deleted_and_untracked_files_without_touc
     );
     assert!(diff.diff.contains("edited-by-agent"));
     assert!(!diff.truncated);
+    let listed = paths_since(root, &cp.tree_oid).unwrap();
+    assert_eq!(listed.paths, diff.paths);
+    assert_eq!(listed.working_tree, diff.working_tree);
+    assert!(!listed.working_tree.is_empty());
+    assert!(listed.diff.is_empty());
+    assert!(!listed.truncated);
     fs::write(dir.path().join("draft.txt"), "newer local edit\n").unwrap();
     assert!(restore_reviewed(root, &cp.tree_oid, Some(&diff.working_tree), None).is_err());
     assert!(dir.path().join("new_dir_file.txt").is_file());
@@ -101,6 +107,10 @@ fn captures_diffs_and_restores_modified_deleted_and_untracked_files_without_touc
     assert_eq!(String::from_utf8_lossy(&cached.stdout).trim(), "staged.txt");
     // After restore, diff_since is empty.
     assert!(diff_since(root, &cp.tree_oid).unwrap().paths.is_empty());
+    assert_eq!(
+        paths_since(root, &cp.tree_oid).unwrap(),
+        CheckpointDiff::default()
+    );
 
     prune_ref(root, &cp.ref_name);
 }
@@ -249,6 +259,51 @@ fn turn_patch(path: &str, old: &str, new: &str) -> TurnEdit {
         patch: format!(
             "--- a/{path}\n+++ b/{path}\n@@ -1,3 +1,3 @@\n line1\n-{old}\n+{new}\n line3\n"
         ),
+    }
+}
+
+#[test]
+fn turn_undo_distinguishes_changed_text_from_format_markers() {
+    let dir = init_git_repo();
+    let root = dir.path().to_str().unwrap();
+    let notes = dir.path().join("notes");
+    let readme = dir.path().join("README.md");
+    fs::write(&notes, "a\n-- old\n").unwrap();
+    fs::write(&readme, "line1\ncopy from here\nline3\n").unwrap();
+    let cp = capture(root, "Edit examples").unwrap().unwrap();
+    fs::write(&notes, "A\n++ new\n").unwrap();
+    fs::write(&readme, "line1\n*** Update File: x\nline3\n").unwrap();
+    let edits = [
+        TurnEdit {
+            path: "notes".into(),
+            patch:
+                "--- a/notes\n+++ b/notes\n-a\n+A\n\n--- a/notes\n+++ b/notes\n--- old\n+++ new\n"
+                    .into(),
+        },
+        turn_patch("README.md", "copy from here", "*** Update File: x"),
+    ];
+    restore_turn(root, &cp.tree_oid, None, &edits).unwrap();
+    assert_eq!(fs::read_to_string(notes).unwrap(), "a\n-- old\n");
+    assert_eq!(
+        fs::read_to_string(readme).unwrap(),
+        "line1\ncopy from here\nline3\n"
+    );
+    prune_ref(root, &cp.ref_name);
+}
+
+#[test]
+fn merged_records_still_reject_unsupported_changes_after_a_hunk() {
+    let patch = turn_patch("x", "old", "old mode example").patch;
+    assert!(check_turn_patch_format(&patch).is_ok());
+    for marker in [
+        "old mode 100644",
+        "copy from x",
+        "GIT binary patch",
+        "*** Move to: y",
+    ] {
+        assert!(
+            check_turn_patch_format(&format!("{patch}diff --git a/x b/y\n{marker}\n")).is_err()
+        );
     }
 }
 
@@ -720,5 +775,51 @@ fn turn_undo_accepts_an_executable_added_file_recorded_by_git_patch() {
     };
     restore_turn(root, &cp.tree_oid, Some(&reviewed.working_tree), &[edit]).unwrap();
     assert!(!dir.path().join("run.sh").exists());
+    prune_ref(root, &cp.ref_name);
+}
+
+#[test]
+fn diff_since_bounds_oversized_patch_and_preserves_late_git_failures() {
+    let dir = init_git_repo();
+    let root = dir.path().to_str().unwrap();
+    let cp = capture(root, "Oversized patch").unwrap().unwrap();
+    let mut content = String::new();
+    for i in 0..6_000 {
+        content.push_str(&format!(
+            "line {i:05} lorem ipsum dolor sit amet consectetur adipiscing elit\n"
+        ));
+    }
+    fs::write(dir.path().join("big.txt"), content).unwrap();
+    let current = write_working_tree(Path::new(root)).unwrap();
+    let args = [
+        "diff",
+        "--no-ext-diff",
+        "--no-textconv",
+        "--no-renames",
+        "--color=never",
+        cp.tree_oid.as_str(),
+        current.as_str(),
+    ];
+    let full = run_git(Path::new(root), &args, None).unwrap();
+    assert!(full.status.success());
+    assert!(full.stdout.len() > DIFF_LIMIT);
+    let diff = diff_since(root, &cp.tree_oid).unwrap();
+    assert!(diff.truncated);
+    assert_eq!(
+        diff.diff,
+        String::from_utf8_lossy(&full.stdout[..DIFF_LIMIT]).into_owned()
+    );
+    assert_eq!(diff.working_tree, current);
+    assert_eq!(diff.paths, vec!["big.txt".to_owned()]);
+
+    let mut exit_args = args.to_vec();
+    exit_args.insert(4, "--exit-code");
+    let expected = run_git(Path::new(root), &exit_args, None).unwrap();
+    let failing = run_git_capped(Path::new(root), &exit_args, 1024).unwrap();
+    assert_eq!(failing.status, expected.status);
+    assert!(!failing.status.success());
+    assert_eq!(failing.stdout.len(), 1024);
+    assert_eq!(failing.stdout.as_slice(), &expected.stdout[..1024]);
+    assert_eq!(failing.stderr, expected.stderr);
     prune_ref(root, &cp.ref_name);
 }

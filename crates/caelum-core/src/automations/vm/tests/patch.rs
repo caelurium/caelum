@@ -1,24 +1,8 @@
 use super::*;
-use std::{fs, process::Command};
-
-fn run_command(root: &Path, program: &str, args: &[&str]) -> Vec<u8> {
-    let output = Command::new(program)
-        .current_dir(root)
-        .env("GIT_CONFIG_NOSYSTEM", "1")
-        .env("GIT_CONFIG_GLOBAL", "/dev/null")
-        .args(args)
-        .output()
-        .unwrap();
-    assert!(
-        output.status.success(),
-        "{args:?}: {}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    output.stdout
-}
+use std::fs;
 
 fn git(root: &Path, args: &[&str]) -> String {
-    String::from_utf8(run_command(root, "git", args))
+    String::from_utf8(run_command(root, "git", args).stdout)
         .unwrap()
         .trim()
         .to_owned()
@@ -87,7 +71,7 @@ fn check_patch(
     // encoding, file headers and deletion. Leave the binary untracked.
     fs::write(root.join("tracked.txt"), "x\n").unwrap();
     git(&root, &["add", "-N", "-A"]);
-    let sample = run_command(&root, "git", &["diff", "--binary", "HEAD"]);
+    let sample = run_command(&root, "git", &["diff", "--binary", "HEAD"]).stdout;
     assert!(String::from_utf8_lossy(&sample).contains("GIT binary patch"));
     git(&root, &["reset", "-q"]);
     let padding = "x".repeat(size - sample.len() + 1);
@@ -103,7 +87,7 @@ fn check_patch(
         &artifact,
         Policy::WorktreeWrite,
         |script, _, limit| {
-            let bytes = run_command(&root, "sh", &["-c", script]);
+            let bytes = run_command(&root, "sh", &["-c", script]).stdout;
             assert!(bytes.len() <= limit);
             if script.contains("changes.patch") && !script.contains("git ") {
                 assert_eq!(bytes.len(), size);
@@ -117,7 +101,11 @@ fn check_patch(
     let expected_tree = git(&root, &["write-tree"]);
     vm.close().unwrap();
     let turn = Turn {
-        message: "Updated the files.".into(),
+        message: if size > artifact::MAX_PATCH_BYTES {
+            "Updated the files.".repeat(1024)
+        } else {
+            "Updated the files.".into()
+        },
         session_id: "session-1".into(),
     };
     let outcome = save_outcome(
@@ -140,7 +128,10 @@ fn check_patch(
         .unwrap();
     assert_eq!(recorded, pin);
     if let Some(reason) = failure {
-        let detail = outcome.result.unwrap_err();
+        let detail = bounded(
+            &outcome.result.unwrap_err(),
+            crate::automations::model::MAX_DETAIL_BYTES,
+        );
         for text in [&session, &detail] {
             assert!(text.contains(reason), "{text}");
             assert!(text.contains("rerun"));
@@ -150,6 +141,7 @@ fn check_patch(
         assert!(session.contains("Status: failed"));
         assert!(found.patch.is_none());
         let summary = fs::read_to_string(found.directory.join("summary.txt")).unwrap();
+        assert!(summary.contains(reason));
         assert!(summary.contains("new.bin"));
         assert!(summary.contains("deleted.txt"));
     } else {

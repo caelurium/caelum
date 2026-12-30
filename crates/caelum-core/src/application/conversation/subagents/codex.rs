@@ -179,11 +179,11 @@ fn set_status(entry: &mut Entry, status: &str) {
 
 /// Preserve the launch ID (also the open detail tab's key) and its prompt.
 /// Resolved names and models often only arrive with the lifecycle item.
-pub(in crate::application::conversation) fn merge(task: &mut Entry, update: &Entry) {
+pub(in crate::application::conversation) fn merge(task: &mut Entry, update: &mut Entry) {
     if let Some(child) = child_id(update) {
         if task.metadata["codexTarget"].is_string() {
-            let pending = std::mem::replace(task, update.clone());
-            return merge(task, &pending);
+            std::mem::swap(task, update);
+            return merge(task, update);
         }
         task.metadata["sessionID"] = child.into();
         task.set_background();
@@ -217,8 +217,8 @@ pub(in crate::application::conversation) fn merge(task: &mut Entry, update: &Ent
             if !followup || observed_at(task).is_some_and(|end| at.is_none_or(|at| at <= end)) {
                 return;
             }
-            task.output.clear();
-            task.error.clear();
+            task.output = String::new();
+            task.error = String::new();
         } else if matches!(action, "closeAgent" | "interruptAgent" | "interrupted")
             || (task.status() != status && (!task.output.is_empty() || !task.error.is_empty()))
             || (task.status() != "completed" && status == "completed")
@@ -233,12 +233,12 @@ pub(in crate::application::conversation) fn merge(task: &mut Entry, update: &Ent
     }
     set_status(task, status);
     if !update.error.is_empty() {
-        task.error.clone_from(&update.error);
+        task.error = std::mem::take(&mut update.error);
     }
     if !update.output.is_empty() {
-        task.output.clone_from(&update.output);
+        task.output = std::mem::take(&mut update.output);
     }
-    task.history_output.clone_from(&task.output);
+    super::sync_report_output(task);
     if complete {
         let end = update.metadata["ended"]
             .as_u64()
@@ -270,7 +270,7 @@ pub(super) fn reconcile(entries: &mut Vec<Entry>) {
     let mut consumed = HashSet::new();
     for index in 0..entries.len() {
         let (before, rest) = entries.split_at_mut(index);
-        let update = &rest[0];
+        let update = &mut rest[0];
         if update.previous_thread.is_some() || !is_task(update) {
             continue;
         }

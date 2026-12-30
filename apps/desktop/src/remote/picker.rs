@@ -230,7 +230,7 @@ pub(crate) fn picker(s: &Workspace, k: &Kit) -> El {
                         .center_y()
                         .gap(6.0)
                         .child(ui::caption("Harness", k))
-                        .child(harness(l.remote.form.provider, true, k))
+                        .child(harness(l.remote.form.provider, k))
                 })),
         );
     }
@@ -276,7 +276,7 @@ pub(crate) fn picker(s: &Workspace, k: &Kit) -> El {
                     .center_y()
                     .gap(6.0)
                     .child(ui::caption("Harness", k))
-                    .child(harness(l.remote.form.provider, true, k)),
+                    .child(harness(l.remote.form.provider, k)),
             )
             .child(
                 ui::Button::new(if source.publish.is_some() {
@@ -295,15 +295,13 @@ pub(crate) fn picker(s: &Workspace, k: &Kit) -> El {
     )
 }
 
-fn harness(selected: VmProvider, runners: bool, k: &Kit) -> El {
+fn harness(selected: VmProvider, k: &Kit) -> El {
     let mut choices = ui::segmented_track()
         .self_start()
         .role("radiogroup")
         .label("VM harness");
-    for provider in VmProvider::CHOICES
-        .into_iter()
-        .chain(runners.then_some(VmProvider::OpenCode))
-    {
+    let providers = VmProvider::CHOICES.into_iter();
+    for provider in providers.chain([VmProvider::OpenCode]) {
         choices = choices.child(
             ui::segment(provider.name(), selected == provider, k)
                 .role("radio")

@@ -10,7 +10,7 @@ use std::{
 };
 
 use super::{
-    model::{now_ms, project_key, Definition, Run, Trigger},
+    model::{now_ms, project_key, Definition, ExecutionTarget, Run, Trigger},
     schedule::CronSchedule,
     service::{ProjectViews, Shared},
     store::{IncomingEvent, Store},
@@ -48,6 +48,7 @@ pub(crate) struct Engine {
 
 struct Worker {
     definition: String,
+    target: ExecutionTarget,
     token: super::cancellation::Token,
     deadline: i64,
 }
@@ -250,7 +251,7 @@ impl Engine {
         let cancelled = self
             .workers
             .remove(run_id)
-            .is_some_and(|worker| worker.token.requested());
+            .filter(|worker| worker.token.requested());
         let Some(store) = self.store.as_mut() else {
             return;
         };
@@ -259,12 +260,17 @@ impl Engine {
                 self.shared.fail(error);
             }
         }
-        let cleanup_failed = outcome
-            .result
-            .as_ref()
-            .is_err_and(|detail| detail.contains("not cleaned up"));
-        if cancelled && !cleanup_failed {
-            if let Err(error) = store.cancel(run_id, now_ms()) {
+        if let Some(worker) = cancelled {
+            let result = match (
+                worker.target,
+                super::vm::cleanup_diagnostic(&outcome.result),
+            ) {
+                (ExecutionTarget::FreshVm, Some(cleanup)) => {
+                    store.record_deadline_cleanup(run_id, self.config.run_deadline_ms, cleanup)
+                }
+                _ => store.cancel(run_id, now_ms()),
+            };
+            if let Err(error) = result {
                 self.shared.fail(error);
             }
         }
@@ -575,6 +581,7 @@ impl Engine {
             run.id.clone(),
             Worker {
                 definition: run.definition_id.clone(),
+                target: run.target,
                 token: token.clone(),
                 deadline: run
                     .started_ms

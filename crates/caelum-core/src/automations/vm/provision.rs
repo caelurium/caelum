@@ -5,6 +5,7 @@ use super::super::super::remote::{
     valid_branch, Backend, Host, Lifetime, Machine, Operation, Outcome, Plan, PublishedBase, Size,
     Source, Target,
 };
+use super::artifact::valid_oid;
 use crate::git::GitClient;
 use std::{
     path::Path,
@@ -127,11 +128,7 @@ impl Vm {
         checkout.source.account = inventory.account.clone();
         let account = inventory.account;
         let expected_name = checkout.expected_name.clone();
-        let environment = checkout
-            .source
-            .environment
-            .is_none()
-            .then(|| format!("caelum-{}", checkout.plan.token));
+        let environment = format!("caelum-{}", checkout.plan.token);
         let machine = match backend.execute(&Operation::Create(
             checkout.source.clone(),
             checkout.plan.clone(),
@@ -141,25 +138,18 @@ impl Vm {
                     Ok(()) => machine,
                     Err(error) => {
                         recover(&backend, &account, &expected_name);
-                        if let Some(environment) = &environment {
-                            let _ =
-                                crate::remote::native::automation_delete_environment(environment);
-                        }
+                        let _ = crate::remote::native::automation_delete_environment(&environment);
                         return Err(error);
                     }
                 }
             }
             Ok(_) => {
-                if let Some(environment) = &environment {
-                    let _ = crate::remote::native::automation_delete_environment(environment);
-                }
+                let _ = crate::remote::native::automation_delete_environment(&environment);
                 return Err("Boat returned an unexpected VM create response.".into());
             }
             Err(error) => {
                 recover(&backend, &account, &expected_name);
-                if let Some(environment) = &environment {
-                    let _ = crate::remote::native::automation_delete_environment(environment);
-                }
+                let _ = crate::remote::native::automation_delete_environment(&environment);
                 return Err(format!("Could not create the automation VM: {error}"));
             }
         };
@@ -169,12 +159,12 @@ impl Vm {
             expected_name,
             machine: Some(machine),
             session: None,
-            environment,
+            environment: Some(environment),
             _storage: storage,
         })
     }
 
-    pub(super) fn prepare(&mut self, checkout: &Checkout) -> Result<(Machine, String), String> {
+    fn prepare(&mut self, checkout: &Checkout) -> Result<(Machine, String), String> {
         let machine = self
             .machine
             .clone()
@@ -227,10 +217,9 @@ impl Vm {
     pub(super) fn open(
         &mut self,
         checkout: &Checkout,
-        machine: &Machine,
-        root: &str,
         transcript: &Path,
-    ) -> Result<(), String> {
+    ) -> Result<(&AutomationSession, String), String> {
+        let (machine, root) = self.prepare(checkout)?;
         let owned = self
             .machine
             .as_ref()
@@ -238,29 +227,22 @@ impl Vm {
         if owned.key != machine.key || owned.name != machine.name {
             return Err("Boat returned a different machine for this automation run.".into());
         }
-        owned_machine(&self.account, &self.expected_name, machine)?;
+        owned_machine(&self.account, &self.expected_name, &machine)?;
         let target = NativeTarget {
             machine: machine.key.clone(),
             repository: checkout.source.repository.clone(),
-            checkout_root: root.to_owned(),
+            checkout_root: root.clone(),
         };
         target.root()?;
         let session = AutomationSession::open(&target, self._storage.path(), Some(transcript))?;
         pin(
             &session,
-            root,
+            &root,
             &checkout.pin,
             &checkout.base.branch,
             checkout.pull_request,
         )?;
-        self.session = Some(session);
-        Ok(())
-    }
-
-    pub(super) fn session(&self) -> Result<&AutomationSession, String> {
-        self.session
-            .as_ref()
-            .ok_or_else(|| "The automation VM SSH connection is unavailable.".into())
+        Ok((self.session.insert(session), root))
     }
 
     pub(super) fn cleanup(&mut self) -> Result<(), String> {
@@ -372,10 +354,6 @@ fn recover(backend: &Backend, account: &str, name: &str) {
     }
 }
 
-fn valid_oid(oid: &str) -> bool {
-    matches!(oid.len(), 40 | 64) && oid.bytes().all(|byte| byte.is_ascii_hexdigit())
-}
-
 fn valid_base(base: &PublishedBase) -> bool {
     valid_oid(&base.tip)
 }
@@ -391,10 +369,9 @@ mod tests {
         let script = pin_script("/workspace/repo", &oid, "main", None);
         let quoted = format!("'{oid}'");
         assert!(script.contains(&format!("git fetch --no-tags origin {quoted}")));
-        assert!(script.contains("git cat-file -e"));
-        assert!(script.contains("git switch --detach"));
-        assert!(script.contains("git rev-parse HEAD"));
-        assert!(script.contains(&quoted));
+        assert!(script.contains(&format!("git cat-file -e {quoted}^{{commit}}")));
+        assert!(script.contains(&format!("git switch --detach {quoted}")));
+        assert!(script.contains(&format!("test \"$(git rev-parse HEAD)\" = {quoted}")));
         assert!(script.contains("test \"$PWD\" = '/workspace/repo'"));
     }
 
@@ -404,27 +381,16 @@ mod tests {
         let script = pin_script("/workspace/repo", &oid, "main", Some(381));
         assert!(script.contains("git fetch --no-tags origin 'refs/pull/381/head'"));
         assert!(!script.contains("git fetch --no-tags origin 'main'"));
-        assert!(script.contains("git cat-file -e 'b"));
-        assert!(script.contains("git rev-parse HEAD"));
+        assert!(script.contains(&format!("git cat-file -e '{oid}'^{{commit}}")));
     }
 
     #[test]
     fn rejects_short_and_non_hex_pins() {
         assert!(valid_oid(&"a".repeat(40)));
+        assert!(valid_oid(&"a".repeat(64)));
+        assert!(!valid_oid(&"a".repeat(39)));
         assert!(!valid_oid("main"));
         assert!(!valid_oid(&"z".repeat(40)));
-    }
-
-    #[test]
-    fn only_full_base_tips_are_valid() {
-        assert!(valid_base(&PublishedBase {
-            branch: "main".into(),
-            tip: "a".repeat(40),
-        }));
-        assert!(!valid_base(&PublishedBase {
-            branch: "main".into(),
-            tip: "a".repeat(39),
-        }));
     }
 
     #[test]

@@ -25,7 +25,7 @@ const MAX_OCCURRENCES: usize = 1_000;
 
 /// A single trigger event, stable across polls, ready for deduplication.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) struct Occurrence {
+pub(crate) struct Occurrence {
     pub key: String,
     pub at_ms: i64,
     pub context: String,
@@ -60,7 +60,7 @@ fn query(
     trigger: &Trigger,
     since_ms: i64,
 ) -> Result<Vec<Occurrence>, String> {
-    let mut occurrences = match trigger {
+    let occurrences = match trigger {
         Trigger::CheckFailure => check_failures::poll(client, project, repository, since_ms)?,
         Trigger::ReviewComment => review_comments::poll(client, project, repository, since_ms)?,
         Trigger::IssueLabeled(label) => {
@@ -68,7 +68,6 @@ fn query(
         }
         Trigger::Manual | Trigger::Cron(_) => Vec::new(),
     };
-    occurrences.retain(|event| event.at_ms > since_ms);
     let mut by_key = BTreeMap::new();
     for occurrence in occurrences {
         by_key
@@ -92,6 +91,21 @@ fn query(
         ));
     }
     Ok(occurrences)
+}
+
+fn check_descending(noun: &str, times: &[i64], previous_oldest: i64) -> Result<(), String> {
+    if times.windows(2).any(|pair| pair[0] < pair[1]) {
+        return Err(format!("GitHub returned {noun}s in an unexpected order"));
+    }
+    if times
+        .first()
+        .is_some_and(|newest| *newest > previous_oldest)
+    {
+        return Err(format!(
+            "GitHub returned {noun} pages in an unexpected order"
+        ));
+    }
+    Ok(())
 }
 
 fn repository(project: &Path) -> Result<String, String> {

@@ -1,5 +1,5 @@
 //! Hold Control to browse a snapshot of open tabs without activating them.
-use super::{Open, TabItemStatus, context, identity, preview, status, switching};
+use super::{Open, context, identity, preview, status, switching};
 use crate::{
     Workspace,
     live::{Live, live, live_mut},
@@ -161,17 +161,7 @@ pub(crate) fn overlay(s: &Workspace, k: &Kit, layers: &mut Vec<El>) {
         let (title, _) = identity(&l.app, tab);
         let selected = i == cycle.cursor;
         let state = status(&l.app, tab, false);
-        let (status_label, status_mark) = match state {
-            Some(TabItemStatus::Attention) => (
-                Some("Needs attention"),
-                Some(ui::status_dot(k.c.warning.fg)),
-            ),
-            Some(TabItemStatus::Failed) => (Some("Failed"), Some(ui::status_dot(k.c.danger.fg))),
-            Some(TabItemStatus::Busy) => (Some("Working"), Some(super::switching::ring(k))),
-            Some(TabItemStatus::Unread) => (Some("Unread"), Some(ui::status_dot(k.c.text_accent))),
-            Some(TabItemStatus::Saved) => (Some("Saved"), Some(ui::status_dot(k.c.success.fg))),
-            None => (None, None),
-        };
+        let (status_label, status_mark) = state.map(|s| switching::activity(s, k)).unzip();
         let location = context(l, tab);
         let snippet = preview::snippet(s, tab, title, k, 1);
         let item = col()

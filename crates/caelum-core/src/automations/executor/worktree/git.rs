@@ -13,7 +13,10 @@ use std::{
 #[cfg(unix)]
 use std::os::unix::process::CommandExt;
 
-use super::RunDirs;
+use super::{RunDirs, CHECKOUT_STATUS};
+use crate::automations::{
+    cancellation, executor::process::kill_process_group, providers::PREFLIGHT_TIMEOUT,
+};
 
 const GIT_OUTPUT_LIMIT: usize = 8 * 1024;
 const GIT_TIMEOUT: Duration = Duration::from_secs(5 * 60);
@@ -22,11 +25,13 @@ const GIT_STDERR_LIMIT: usize = 64 * 1024;
 const GIT_READER_GRACE: Duration = Duration::from_secs(2);
 
 pub(super) fn discover_filters(repository: &Path) -> Result<Vec<String>, String> {
-    let output = git(
-        repository,
-        &["config", "--null", "--list", "--name-only"],
-        &[],
-    )?;
+    read_filters(repository, None)
+}
+
+fn read_filters(repository: &Path, deadline: Option<Instant>) -> Result<Vec<String>, String> {
+    let mut command = git_command_without_dirs(repository, &[]);
+    command.args(["config", "--null", "--list", "--name-only"]);
+    let output = run_git(command, deadline)?;
     require_success(&output, "read Git filters")?;
     let mut filters = BTreeSet::new();
     for key in output.stdout.split(|byte| *byte == 0) {
@@ -112,8 +117,20 @@ pub(super) fn fetch_pull_request_with(
 }
 
 pub(super) fn git(repository: &Path, args: &[&str], filters: &[String]) -> Result<Output, String> {
-    let owned: Vec<OsString> = args.iter().map(OsString::from).collect();
-    git_owned_without_dirs(repository, &owned, filters)
+    let mut command = git_command_without_dirs(repository, filters);
+    command.args(args);
+    timed_output(command)
+}
+
+pub(in crate::automations) fn checkout_is_clean(checkout: &Path) -> Result<bool, String> {
+    // Discovery and status share one cancellable preflight budget.
+    let deadline = Some(Instant::now() + PREFLIGHT_TIMEOUT);
+    let filters = read_filters(checkout, deadline)?;
+    let mut command = git_command_without_dirs(checkout, &filters);
+    command.args(CHECKOUT_STATUS);
+    let output = run_git(command, deadline)?;
+    require_success(&output, "verify the read-only checkout")?;
+    Ok(output.stdout.is_empty())
 }
 
 pub(super) fn git_at(
@@ -149,13 +166,8 @@ pub(super) fn git_owned(
     timed_output(command)
 }
 
-fn git_owned_without_dirs(
-    repository: &Path,
-    args: &[OsString],
-    filters: &[String],
-) -> Result<Output, String> {
+fn git_command_without_dirs(repository: &Path, filters: &[String]) -> Command {
     let dirs = RunDirs {
-        root: PathBuf::new(),
         run_dir: PathBuf::new(),
         checkout: PathBuf::new(),
         hooks: PathBuf::from(null_device()),
@@ -165,9 +177,7 @@ fn git_owned_without_dirs(
         empty_attributes: PathBuf::from(null_device()),
         filters: Vec::new(),
     };
-    let mut command = git_command(&dirs, repository, filters);
-    command.args(args);
-    timed_output(command)
+    git_command(&dirs, repository, filters)
 }
 
 fn git_command(dirs: &RunDirs, cwd: &Path, filters: &[String]) -> Command {
@@ -248,7 +258,19 @@ fn config_value(command: &mut Command, key: &str, value: &str) {
     command.arg("-c").arg(format!("{key}={value}"));
 }
 
-fn timed_output(mut command: Command) -> Result<Output, String> {
+fn timed_output(command: Command) -> Result<Output, String> {
+    run_git(command, None)
+}
+
+fn run_git(mut command: Command, preflight: Option<Instant>) -> Result<Output, String> {
+    // Ordinary Git operations include cleanup, which must run even after cancellation.
+    let cancelled = || preflight.is_some() && cancellation::requested();
+    if cancelled() {
+        return Err("Cancelled".into());
+    }
+    if preflight.is_some_and(|deadline| Instant::now() >= deadline) {
+        return Err("Git operation timed out.".into());
+    }
     command
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -294,14 +316,21 @@ fn timed_output(mut command: Command) -> Result<Output, String> {
             return Err(format!("Could not read Git errors: {error}"));
         }
     };
-    let deadline = Instant::now()
-        .checked_add(GIT_TIMEOUT)
-        .unwrap_or_else(Instant::now);
+    let deadline = preflight.unwrap_or_else(|| Instant::now() + GIT_TIMEOUT);
+    // Local probes often finish in a millisecond. Back off for a long fetch.
+    let mut delay = Duration::from_micros(400);
     let status = loop {
         match child.try_wait() {
             Ok(Some(status)) => break Some(status),
+            Ok(None) if cancelled() => {
+                terminate_git(&mut child, process_group);
+                return Err("Cancelled".into());
+            }
             Ok(None) if Instant::now() >= deadline => break None,
-            Ok(None) => thread::sleep(Duration::from_millis(25)),
+            Ok(None) => {
+                thread::sleep(delay.min(deadline.saturating_duration_since(Instant::now())));
+                delay = (delay * 2).min(Duration::from_millis(25));
+            }
             Err(error) => {
                 terminate_git(&mut child, process_group);
                 return Err(format!("Could not wait for Git: {error}"));
@@ -312,13 +341,17 @@ fn timed_output(mut command: Command) -> Result<Output, String> {
         terminate_git(&mut child, process_group);
     }
     let _ = child.wait();
-    #[cfg(unix)]
     kill_process_group(process_group);
+    let grace = || {
+        preflight.map_or(GIT_READER_GRACE, |end| {
+            GIT_READER_GRACE.min(end.saturating_duration_since(Instant::now()))
+        })
+    };
     let (stdout, stdout_truncated) = stdout_receiver
-        .recv_timeout(GIT_READER_GRACE)
+        .recv_timeout(grace())
         .map_err(|_| "Could not collect Git output.")??;
     let (stderr, _) = stderr_receiver
-        .recv_timeout(GIT_READER_GRACE)
+        .recv_timeout(grace())
         .map_err(|_| "Could not collect Git errors.")??;
     drop(stdout_reader);
     drop(stderr_reader);
@@ -359,21 +392,10 @@ fn read_capped(mut pipe: impl Read, limit: usize) -> Result<(Vec<u8>, bool), Str
 }
 
 fn terminate_git(child: &mut Child, process_group: i32) {
-    #[cfg(unix)]
     kill_process_group(process_group);
     let _ = child.kill();
     let _ = child.wait();
 }
-
-#[cfg(unix)]
-fn kill_process_group(process_group: i32) {
-    if let Some(pid) = rustix::process::Pid::from_raw(process_group) {
-        let _ = rustix::process::kill_process_group(pid, rustix::process::Signal::KILL);
-    }
-}
-
-#[cfg(not(unix))]
-fn kill_process_group(_process_group: i32) {}
 
 pub(super) fn require_success(output: &Output, action: &str) -> Result<(), String> {
     if output.status.success() {

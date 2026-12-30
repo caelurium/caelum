@@ -68,12 +68,23 @@ commit and publishes its verified package artifacts. CodeQL analysis and PR
 labeling have their own workflows.
 
 [PR scope](../scripts/dev/ci_scope.py) compares the merge with its first parent.
-Documentation-only PRs run structure and Python checks. Desktop PRs capture
-common scenes and extra scenes for mapped areas in both themes and window sizes.
+Documentation-only PRs run structure and Python checks. When the only non-doc
+changes are Rust sources under `apps/desktop/src/`, CI skips portable Rust lint
+and tests. Desktop lint and tests still run on macOS and both Linux architectures.
+Manifests and build scripts always run the full matrix.
+Desktop PRs capture common scenes and extra scenes for mapped areas in both
+themes and window sizes.
 The full catalogue runs nightly or via **Desktop previews** in Actions.
-Packaging runs for workflow, release tooling, manifest, CLI, asset, startup,
-persistence and updater changes. Dispatch **CI** on a branch for all packages
-and previews without publishing a release.
+
+Shared packaging inputs (CI and release workflows, manifests, release tooling
+and assets) build all packages. CLI, startup, persistence and updater changes
+alone build macOS and the x86_64 AppImage. Linux packaging changes always build
+both AppImages. Changes limited to one platform's packaging scripts skip the
+other platform's packages and macOS desktop tests.
+The preview workflow selects native previews without building packages.
+Local build configuration and the CodeQL, contribution and labeling workflows
+alone also skip macOS jobs. Dispatch **CI** on a branch for all packages and
+previews without publishing a release.
 
 Platform details live in [`ci.yml`](../.github/workflows/ci.yml) and the reusable
 [`linux-desktop.yml`](../.github/workflows/linux-desktop.yml), which CI calls for
@@ -89,10 +100,9 @@ for cache layout and measurement guidance.
 
 Branch protection is configured separately in GitHub; these workflows do not
 define required checks. The `main` ruleset requires an up-to-date PR branch and
-these seven checks: `rust-tests`, `rust-lint`, `rust-format`,
-`desktop-bundle-build`, `native-desktop-tests`, `rust-structure` and
-`release-package`. Their names remain stable because the ruleset refers to them
-directly.
+these six checks: `rust-tests`, `rust-lint`, `rust-format`,
+`native-desktop-tests`, `rust-structure` and `release-package`. Their names
+remain stable because the ruleset refers to them directly.
 
 Update your branch and rerun CI if another PR lands first. Linux checks
 are not required by the current ruleset. Release publication

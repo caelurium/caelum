@@ -36,10 +36,6 @@ enum Attempt {
 }
 
 impl Attempt {
-    fn new() -> Self {
-        Self::Connecting
-    }
-
     fn activate(&mut self) -> (&mut ActiveAttempt, Link) {
         let (writer, requests) = mpsc::channel(128);
         *self = Self::Active(ActiveAttempt {
@@ -303,7 +299,7 @@ async fn supervise(
 ) {
     loop {
         out.publish(Message::Connecting).await;
-        let mut attempt = Attempt::new();
+        let mut attempt = Attempt::Connecting;
         let problem = connect(&mut attempt, out).await;
         let retired = attempt.retire();
         out.publish(Message::Disconnected(problem)).await;

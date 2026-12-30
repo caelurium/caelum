@@ -51,8 +51,8 @@ returns 409.
 
 ## Multiple projects in one session
 
-Choose a primary project, then click **Add projects** beside the machine
-selector on Home, in a new draft or in an existing conversation. From Home,
+Choose a primary project, then open **Add (+) → Add projects** in the composer
+on Home, in a new draft or in an existing conversation. From Home,
 this moves your prompt and attachments to an unsent session tab. Choose
 **Add Nova…** for an open checkout or **Open another folder…** for a local
 repository. Choose access or create a writable worktree with its own base

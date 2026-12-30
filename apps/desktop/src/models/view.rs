@@ -219,18 +219,18 @@ fn model_row(s: &Workspace, m: &Model, i: usize, results: &Results, k: &Kit) -> 
     } else {
         Some(m.connection.as_str())
     };
-    let details = [
+    let mut details = Vec::new();
+    for part in [
         source.name(),
         m.company.as_str(),
         &m.connection,
         &m.context,
         if m.effort_count > 0 { "Thinking" } else { "" },
-    ];
-    let mut details: Vec<_> = details
-        .into_iter()
-        .filter(|part| !part.is_empty())
-        .collect();
-    details.dedup();
+    ] {
+        if !part.is_empty() && !details.contains(&part) {
+            details.push(part);
+        }
+    }
     let details = details.join(" · ");
     let shortcut = results.shortcuts.iter().position(|&row| row == i);
     let (tab, id) = m.key();

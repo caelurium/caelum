@@ -200,7 +200,3 @@ pub(super) fn status_with(
         Turn::Idle => Status::new(Ready, "Ready"),
     }
 }
-
-pub(super) fn branch(c: &Checkout) -> Option<&str> {
-    c.branch()
-}

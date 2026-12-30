@@ -171,7 +171,6 @@ impl State {
         }
     }
 
-    // Workspace::cancel() (submission.rs:433-462)
     action cancel(self) -> State {
         if !self.working || is_stopping(self.submission) {
             Self {
@@ -364,7 +363,6 @@ impl State {
         }
     }
 
-    // Workspace::resume_queue() (queue.rs:5-12)
     action resume_queue(self) -> State {
         require self.queue_paused || self.has_error;
         let cleared = if FIX_RESUME_QUEUE {
@@ -441,7 +439,6 @@ impl State {
         }
     }
 
-    // Workspace::cancel_auto_resume() (auto_resume.rs:265-276)
     action cancel_auto_resume(self) -> State {
         require self.auto_resume != ArIdle;
         Self {
@@ -452,7 +449,6 @@ impl State {
         }
     }
 
-    // Workspace::retry_auto_resume() (auto_resume.rs:250-262)
     action retry_auto_resume(self) -> State {
         require self.auto_resume != ArIdle || self.queue_paused;
         let cleared = Self {

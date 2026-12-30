@@ -73,14 +73,7 @@ fn overview_arrows_start_at_the_first_request_and_follow_an_unread_reply() {
 fn inbox_keeps_streaming_past_the_row_excerpt() {
     let mut rt = design_runtime("conversation-overview", (1280., 1000.));
     click(&mut rt, "overview-session-3");
-    let delta = |text: &str| {
-        Event::Codex(caelum_protocol::CodexEvent {
-            project_path: "/projects/rune".into(),
-            method: "item/agentMessage/delta".into(),
-            params: serde_json::json!({"threadId":"fixture-3","itemId":"focus-progress","delta":text}),
-            request_id: None,
-        })
-    };
+    let delta = |text: &str| super::delta("focus-progress", text);
     rt.update(|s, _| assert!(live_mut(s).apply_events([delta(&" progress".repeat(40))])));
     advance(&mut rt, 0.2);
     rt.update(|s, _| assert!(live_mut(s).apply_events([delta(" still streaming")])));

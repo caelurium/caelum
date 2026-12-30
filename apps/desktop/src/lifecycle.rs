@@ -24,6 +24,7 @@ pub fn configure(app: App<Workspace>) -> App<Workspace> {
                 if focused && !live.fixture && !live.evaluation {
                     crate::composer::voice::refresh(live);
                     live.app.refresh_files();
+                    live.spend.refresh();
                 }
             }
         })

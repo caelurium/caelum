@@ -12,22 +12,7 @@ use wiremock::{
 };
 
 fn git(dir: &Path, args: &[&str]) -> String {
-    let result = Command::new("git")
-        .current_dir(dir)
-        .env("GIT_CONFIG_GLOBAL", "/dev/null")
-        .env("GIT_CONFIG_NOSYSTEM", "1")
-        .env("GIT_AUTHOR_NAME", "Fixture")
-        .env("GIT_AUTHOR_EMAIL", "fixture@example.com")
-        .env("GIT_COMMITTER_NAME", "Fixture")
-        .env("GIT_COMMITTER_EMAIL", "fixture@example.com")
-        .args(args)
-        .output()
-        .unwrap();
-    assert!(
-        result.status.success(),
-        "{args:?}: {}",
-        String::from_utf8_lossy(&result.stderr)
-    );
+    let result = crate::test_support::isolated_git(dir, args);
     String::from_utf8_lossy(&result.stdout)
         .trim_end()
         .to_owned()

@@ -84,7 +84,9 @@ fn recency_polling_changes_only_visible_labels_and_hidden_feeds_stop_scheduling(
     let now = caelum_core::application::presentation::now();
     app.sessions[index].last_activity = Some(now - 90_000);
     state.set_display_clock(now - 60_000);
-    state.visible.update(None, vec![FeedSession::Local(index)]);
+    state
+        .visible
+        .update(None, vec![FeedSession::Local(index)], true);
     assert!(state.poll(&mut app, &panels, &mut tx, true, None));
     assert!(!state.poll(&mut app, &panels, &mut tx, true, None));
     assert!(matches!(
@@ -260,6 +262,7 @@ fn polling_tracks_the_home_destination_independently_of_the_active_project() {
             state.visible.update(
                 None,
                 (0..app.sessions.len()).map(FeedSession::Local).collect(),
+                true,
             );
         }
         state.poll(&mut app, &panels, &mut tx, false, None);

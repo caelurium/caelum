@@ -189,6 +189,19 @@ impl Workspace {
                         self.complete_native_command(index, request, Err(error))
                     }
                     Pending::Notify => {}
+                    Pending::RunCommand(project, run_id) => {
+                        // Submission can fail before the runner observes the launch.
+                        self.runner.apply(crate::runner::RunnerEvent::Failed {
+                            project,
+                            run_id,
+                            error,
+                        });
+                    }
+                    Pending::StopCommand(project, run_id) => {
+                        if self.runner.running_id(&project) == Some(run_id) {
+                            self.runner.stop_errors.insert(run_id, error);
+                        }
+                    }
                     Pending::Load => {
                         self.store_loaded(request, Err(error));
                     }
@@ -220,7 +233,10 @@ impl Workspace {
                         self.skills.insert(scope, Err(error));
                     }
                     Pending::Shells(index, read) => self.complete_shells(index, read, Err(error)),
-                    Pending::ShellHistory(..) | Pending::BackgroundTasks(..) => {}
+                    Pending::ShellHistory(index, read) => {
+                        self.complete_shell_history(index, read, &[])
+                    }
+                    Pending::BackgroundTasks(..) => {}
                     Pending::Archive(index) => self.complete_archive(index, request, Err(error)),
                     Pending::DeleteSession(index) => {
                         self.complete_delete(index, request, Err(error))
@@ -305,7 +321,8 @@ impl Workspace {
             (Pending::Control(index), reply) => {
                 self.complete_native_command(index, request, done(reply));
             }
-            (Pending::Notify, Reply::Done) => {}
+            (Pending::Notify | Pending::RunCommand(..) | Pending::StopCommand(..), Reply::Done) => {
+            }
             (Pending::Details(index), Reply::Details(details)) => {
                 self.sessions[index].details = Some(details);
                 self.discover_session_pull_requests(index);
@@ -498,11 +515,8 @@ impl Workspace {
             (Pending::Shells(index, read), Reply::Shells(shells)) => {
                 self.complete_shells(index, read, Ok(shells));
             }
-            (Pending::ShellHistory(index, owner), Reply::History(page)) => {
-                let session = &mut self.sessions[index];
-                if session.shell_controls_available() && session.key().as_ref() == Some(&owner) {
-                    session.conversation.recover_shell_results(&page.data);
-                }
+            (Pending::ShellHistory(index, read), Reply::History(page)) => {
+                self.complete_shell_history(index, read, &page.data);
             }
             (Pending::Archive(index), reply) => self.complete_archive(index, request, done(reply)),
             (Pending::DeleteSession(index), reply) => {

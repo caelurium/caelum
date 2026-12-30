@@ -71,7 +71,6 @@ fn returning_from_review_keeps_the_clicked_result_and_overview_keyboard_focus() 
         assert!(back.item_selected);
         assert_eq!(back.help.as_deref(), Some("Back"));
         assert_eq!(back.description.as_deref(), Some("Back to Pull requests"));
-        assert!(rt.find("back-to-session").is_none());
         assert!(rt.find("review-split-right").is_none());
         if escape {
             key(&mut rt, Key::Escape, Mods::default());

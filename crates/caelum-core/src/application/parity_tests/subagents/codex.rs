@@ -1,4 +1,4 @@
-use super::*;
+use super::{codex_event as event, *};
 use crate::application::subagents::{child_id, count, running};
 use serde_json::Value;
 
@@ -260,16 +260,6 @@ fn lifecycle_only_threads_and_spawns_without_receivers_have_safe_links() {
         assert!(!app.stop_subagent(1, "codex-unsafe"));
     }
     assert_eq!(app.sessions.len(), 2);
-}
-
-fn event(thread: &str, method: &str, mut params: Value) -> Event {
-    params["threadId"] = thread.into();
-    Event::Codex(caelum_protocol::CodexEvent {
-        project_path: "/project".into(),
-        method: method.into(),
-        params,
-        request_id: None,
-    })
 }
 
 fn chat() -> Workspace {

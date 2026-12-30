@@ -187,35 +187,39 @@ impl Conversation {
         // Thread totals are cumulative; only the last request occupies the window.
         let last = usage.get("last").unwrap_or(usage);
         if let Some(used) = last["totalTokens"].as_u64() {
-            let cached_input = last["cachedInputTokens"]
-                .as_u64()
-                .or(last["cachedReadTokens"].as_u64());
             let cache_write = last["cacheWriteInputTokens"]
                 .as_u64()
                 .or(last["cachedWriteTokens"].as_u64());
-            let input = last["inputTokens"].as_u64().map(|n| {
-                n.saturating_sub(cached_input.unwrap_or(0))
-                    .saturating_sub(cache_write.unwrap_or(0))
-            });
-            let reasoning = last["reasoningOutputTokens"]
-                .as_u64()
-                .or(last["thoughtTokens"].as_u64());
-            let output = last["outputTokens"]
-                .as_u64()
-                .map(|n| n.saturating_sub(reasoning.unwrap_or(0)));
-            self.used_tokens = Some(used);
-            self.token_usage = Some(TokenUsage {
-                total: used,
-                input,
-                cached_input,
-                cache_write,
-                output,
-                reasoning,
-            });
+            self.set_usage(last, used, cache_write);
             self.context_window = usage["modelContextWindow"].as_u64().filter(|n| *n > 0);
             return true;
         }
         false
+    }
+
+    pub(super) fn set_usage(&mut self, data: &Value, used: u64, cache_write: Option<u64>) {
+        let cached_input = data["cachedInputTokens"]
+            .as_u64()
+            .or(data["cachedReadTokens"].as_u64());
+        let input = data["inputTokens"].as_u64().map(|n| {
+            n.saturating_sub(cached_input.unwrap_or(0))
+                .saturating_sub(cache_write.unwrap_or(0))
+        });
+        let reasoning = data["reasoningOutputTokens"]
+            .as_u64()
+            .or(data["thoughtTokens"].as_u64());
+        let output = data["outputTokens"]
+            .as_u64()
+            .map(|n| n.saturating_sub(reasoning.unwrap_or(0)));
+        self.used_tokens = Some(used);
+        self.token_usage = Some(TokenUsage {
+            total: used,
+            input,
+            cached_input,
+            cache_write,
+            output,
+            reasoning,
+        });
     }
 
     /// Computes exact provider totals alongside estimated per-category shares and largest items.
@@ -413,7 +417,8 @@ impl Conversation {
 
         let mut out = sections.join("\n\n");
         if out.len() > SUMMARY_MAX_BYTES {
-            out = truncate_chars(&out, SUMMARY_MAX_BYTES);
+            out.truncate(out.floor_char_boundary(SUMMARY_MAX_BYTES - '…'.len_utf8()));
+            out.push('…');
         }
         out
     }

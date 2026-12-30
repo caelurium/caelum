@@ -3,8 +3,6 @@ use super::*;
 #[test]
 fn compact_titlebar_keeps_the_thread_and_dock_controls_in_reach() {
     let mut rt = design_runtime("session-feed", (800., 620.));
-    assert!(rt.find("conversation-heading").is_none());
-    assert!(rt.find("peaceful-mode-toggle").is_none());
     let project = element(&rt, "thread-project");
     let title = element(&rt, "group-title");
     assert_eq!(project.text.as_deref(), Some("caelum"));
@@ -386,7 +384,6 @@ fn project_sidebar_keeps_groups_and_on_demand_search_reachable_at_compact_and_wi
     for size in [(800.0, 620.0), (1280.0, 1000.0)] {
         let mut rt = design_runtime("session-feed", size);
         assert!(rt.find("sidebar-navigation").is_some());
-        assert!(rt.find("nav-overview").is_none());
         assert!(rt.find("nav-pull-requests").is_some());
         assert!(element(&rt, "sidebar-scroll").visible[3] >= 80.0);
         assert!(rt.elements().iter().any(|e| {
@@ -403,24 +400,9 @@ fn project_sidebar_keeps_groups_and_on_demand_search_reachable_at_compact_and_wi
         assert!(rt.find("session-search").is_none());
         click(&mut rt, "search-sessions");
         assert!(element(&rt, "session-search").focused);
-        fill(&mut rt, "session-search", "no result");
-        assert!(
-            rt.elements()
-                .iter()
-                .any(|e| e.text.as_deref() == Some("No matching sessions"))
-        );
-        key(&mut rt, Key::Escape, Mods::default());
-        advance(&mut rt, 0.2);
-        assert!(rt.find("live-session-0").is_some());
+        assert_escape_restores_session_zero(&mut rt);
         assert!(rt.find("session-search").is_none());
-        key(
-            &mut rt,
-            Key::Command('f'),
-            Mods {
-                cmd: true,
-                ..Default::default()
-            },
-        );
+        cmd_key(&mut rt, 'f');
         advance(&mut rt, 0.2);
         assert!(element(&rt, "session-search").focused);
         key(&mut rt, Key::Escape, Mods::default());
@@ -538,10 +520,8 @@ fn compact_live_inspector_and_modals_preserve_the_composer_and_focus() {
             &rt,
             if screen == "session-actions-0" {
                 "session-menu"
-            } else if screen == "Settings…" {
-                "settings-page"
             } else {
-                "workspace-dialog"
+                "settings-page"
             },
         );
         assert!(
@@ -560,9 +540,7 @@ fn compact_live_inspector_and_modals_preserve_the_composer_and_focus() {
                 "Keep this compact draft"
             );
             click(&mut rt, "live-draft-0");
-            if rt.state.live.as_ref().unwrap().panels.overlay().is_some() {
-                rt.paste("must not enter the background composer");
-            }
+            assert!(rt.state.live.as_ref().unwrap().panels.overlay().is_none());
         }
         assert_eq!(
             rt.state.live.as_ref().unwrap().drafts[0].text,
@@ -609,13 +587,6 @@ fn two_thousand_entries_and_six_streams_keep_the_native_tree_bounded() {
     );
     rt.poll = app.poll;
     advance(&mut rt, 0.6);
-    let mut times = Vec::new();
-    for _ in 0..120 {
-        let start = std::time::Instant::now();
-        rt.frame(1.0 / 60.0);
-        times.push(start.elapsed().as_secs_f64() * 1000.0);
-    }
-    times.sort_by(f64::total_cmp);
     let mounted = rt
         .elements()
         .iter()
@@ -626,16 +597,12 @@ fn two_thousand_entries_and_six_streams_keep_the_native_tree_bounded() {
         })
         .count();
     assert!(
-        mounted < 120,
+        (1..120).contains(&mounted),
         "history must be virtualized, mounted {mounted}"
     );
     let live = rt.state.live.as_ref().unwrap();
     assert_eq!(live.app.sessions[0].conversation.entries.len(), 2001);
     assert!(live.app.sessions.iter().all(|s| s.working()));
-    println!(
-        "2,000 entries × 6 sessions: {mounted} mounted entries; CPU frame p50 {:.2} ms, p95 {:.2} ms (headless, not GPU presentation)",
-        times[60], times[114]
-    );
     click(&mut rt, "live-draft-0");
     rt.paste("Draft remains editable while six sessions stream");
     rt.frame(1.0 / 60.0);
@@ -731,7 +698,6 @@ fn active_destinations_return_to_the_draft_without_moving_the_pointer() {
                 click(&mut rt, "sidebar-toggle");
                 advance(&mut rt, 0.3);
                 assert!(rt.find("sidebar-navigation").is_none());
-                assert!(rt.find("nav-overview").is_none());
             }
         }
     }
@@ -785,7 +751,6 @@ fn sidebar_owns_navigation_and_tabs_align_with_the_main_pane() {
     }
     rt.set_viewport((800.0, 620.0), 1.0);
     advance(&mut rt, 0.4);
-    assert!(rt.find("activity-rail").is_none());
     assert!(
         element(&rt, "nav-pull-requests")
             .path

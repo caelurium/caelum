@@ -165,17 +165,57 @@ fn history_and_controls_progress_while_background_workers_are_occupied() {
 }
 
 #[test]
+fn rejected_launch_fails_only_its_own_run() {
+    let mut app = Workspace::default();
+    let mut start = || {
+        app.run_checkout_command("/project".into(), "make".into())
+            .unwrap();
+        app.commands()
+            .into_iter()
+            .find(|(_, c)| matches!(c, Command::RunCommand { .. }))
+            .unwrap()
+            .0
+    };
+    let old = start();
+    let current = start();
+    app.apply(Event::Completed(old, Err("stale".into())));
+    assert!(app.runner.running_id("/project").is_some());
+    assert!(app.stop_checkout_command("/project"));
+    let (stop, _) = app
+        .commands()
+        .into_iter()
+        .find(|(_, c)| matches!(c, Command::StopCommand { .. }))
+        .unwrap();
+    app.apply(Event::Completed(stop, Err("full".into())));
+    assert_eq!(app.runner.stop_error("/project"), Some("full"));
+    assert!(app.runner.running_id("/project").is_some());
+    app.apply(Event::Completed(current, Err("full".into())));
+    assert_eq!(app.runner.stop_error("/project"), None);
+    assert!(matches!(
+        &app.runner.get("/project").unwrap().state,
+        crate::runner::RunState::Failed { error, .. } if error == "full"
+    ));
+}
+
+#[test]
 fn saturated_command_lane_applies_backpressure_without_blocking_controls() {
     let background = Gate::default();
+    let launch = Gate::default();
     let (entered, started) = mpsc::channel();
     let (wake, wakes) = mpsc::channel();
     let mut runtime = Runtime::with_executor(
         {
             let background = background.clone();
+            let launch = launch.clone();
             Arc::new(move |command| {
-                if matches!(command, Command::List(_)) {
+                let gate = match command {
+                    Command::List(_) => Some(&background),
+                    Command::RunCommand { .. } => Some(&launch),
+                    _ => None,
+                };
+                if let Some(gate) = gate {
                     let _ = entered.send(());
-                    background.wait();
+                    gate.wait();
                 }
                 Ok(Reply::Done)
             })
@@ -184,7 +224,7 @@ fn saturated_command_lane_applies_backpressure_without_blocking_controls() {
             let _ = wake.send(());
         }),
     );
-    let _release = Release(background, Gate::default());
+    let _release = Release(background, launch.clone());
     let list = || Command::List(scope(Provider::OpenCode, "/project"));
     for id in 0..8 {
         runtime.submit(id, list()).unwrap();
@@ -217,6 +257,33 @@ fn saturated_command_lane_applies_backpressure_without_blocking_controls() {
     assert!(matches!(
         runtime.drain().as_slice(),
         [Event::Completed(1034, Ok(Reply::Done))]
+    ));
+    let project = "/project".to_owned();
+    runtime
+        .submit(
+            1035,
+            Command::RunCommand {
+                project: project.clone(),
+                run_id: 1,
+                command: "make".into(),
+            },
+        )
+        .unwrap();
+    // Stop arrives while launch is still registering the child.
+    started.recv_timeout(Duration::from_secs(2)).unwrap();
+    runtime
+        .submit(1036, Command::StopCommand { project, run_id: 1 })
+        .unwrap();
+    launch.release();
+    for _ in 0..2 {
+        wakes.recv_timeout(Duration::from_secs(2)).unwrap();
+    }
+    assert!(matches!(
+        runtime.drain().as_slice(),
+        [
+            Event::Completed(1035, Ok(Reply::Done)),
+            Event::Completed(1036, Ok(Reply::Done))
+        ]
     ));
 }
 

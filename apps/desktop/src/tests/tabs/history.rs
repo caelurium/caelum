@@ -5,13 +5,16 @@ fn titlebar_plus_records_a_new_project_thread_and_forward_keeps_its_draft() {
     for size in [(800.0, 620.0), (1280.0, 1000.0)] {
         let mut rt = live_runtime_size(size);
         rt.update(|s, _| {
-            live_mut(s).app.sessions[0].remote_id = Some("thread-0".into());
+            let l = live_mut(s);
+            l.app.sessions[0].remote_id = Some("thread-0".into());
+            l.app.sessions[1].remote_id = Some("thread-1".into());
         });
         advance(&mut rt, 0.1);
 
+        click(&mut rt, "live-session-1");
         click(&mut rt, "thread-tabs-new");
         let fresh = live(&rt.state).app.selected.unwrap();
-        assert_ne!(fresh, 0, "{size:?}");
+        assert!(![0, 1].contains(&fresh), "{size:?}");
         assert!(live(&rt.state).panels.history.can_go_back(), "{size:?}");
         fill(
             &mut rt,
@@ -20,7 +23,11 @@ fn titlebar_plus_records_a_new_project_thread_and_forward_keeps_its_draft() {
         );
 
         click(&mut rt, "rail-back");
+        assert_eq!(live(&rt.state).app.selected, Some(1), "{size:?}");
+        click(&mut rt, "rail-back");
         assert_eq!(live(&rt.state).app.selected, Some(0), "{size:?}");
+        click(&mut rt, "rail-forward");
+        assert_eq!(live(&rt.state).app.selected, Some(1), "{size:?}");
         click(&mut rt, "rail-forward");
         assert_eq!(live(&rt.state).app.selected, Some(fresh), "{size:?}");
         assert_eq!(
@@ -29,32 +36,6 @@ fn titlebar_plus_records_a_new_project_thread_and_forward_keeps_its_draft() {
             "{size:?}"
         );
         assert!(!live(&rt.state).panels.history.can_go_forward(), "{size:?}");
-    }
-}
-
-#[test]
-fn titlebar_back_after_plus_returns_to_the_immediately_preceding_thread() {
-    for size in [(800.0, 620.0), (1280.0, 1000.0)] {
-        let mut rt = live_runtime_size(size);
-        rt.update(|s, _| {
-            let l = live_mut(s);
-            l.app.sessions[0].remote_id = Some("thread-0".into());
-            l.app.sessions[1].remote_id = Some("thread-1".into());
-        });
-        advance(&mut rt, 0.1);
-        click(&mut rt, "live-session-1");
-        click(&mut rt, "thread-tabs-new");
-        let fresh = live(&rt.state).app.selected.unwrap();
-        assert_ne!(fresh, 1, "{size:?}");
-
-        click(&mut rt, "rail-back");
-        assert_eq!(live(&rt.state).app.selected, Some(1), "{size:?}");
-        click(&mut rt, "rail-back");
-        assert_eq!(live(&rt.state).app.selected, Some(0), "{size:?}");
-        click(&mut rt, "rail-forward");
-        assert_eq!(live(&rt.state).app.selected, Some(1), "{size:?}");
-        click(&mut rt, "rail-forward");
-        assert_eq!(live(&rt.state).app.selected, Some(fresh), "{size:?}");
     }
 }
 

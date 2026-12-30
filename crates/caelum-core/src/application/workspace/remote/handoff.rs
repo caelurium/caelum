@@ -113,7 +113,6 @@ impl Workspace {
             || s.archived()
             || s.forgotten()
             || s.archiving()
-            || s.deleting()
             || s.relocation.pending()
         {
             Some("Choose an open local session.")
@@ -436,7 +435,6 @@ impl Workspace {
             });
         }
         let c = self.remote.saved.checkouts.get_mut(&id).unwrap();
-        let needs_runner_setup = h.provider == VmProvider::OpenCode && !c.opencode_runner;
         if h.provider == VmProvider::OpenCode {
             c.opencode_runner = true;
         }
@@ -453,14 +451,6 @@ impl Workspace {
         c.thread.draft_only = draft_only;
         self.remote.feeds.remove(&id);
         self.select_remote(&id);
-        if needs_runner_setup
-            && matches!(
-                self.remote.saved.checkouts[&id].phase,
-                crate::remote::Phase::Ready { .. }
-            )
-        {
-            self.refresh_remote(&id);
-        }
         Some(id)
     }
 }

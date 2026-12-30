@@ -52,6 +52,19 @@ fn cloned_project_opens_a_draft_and_waits_for_setup_approval() {
 }
 
 #[test]
+fn unavailable_project_and_user_defaults_fall_back_to_an_installed_provider() {
+    let root = "/projects/demo";
+    let mut app = setup_workspace_with_config(root, "[defaults]\nprovider = \"codex\"");
+    app.preferences.default_provider = Provider::Codex;
+    app.set_installed_providers(vec![Provider::OpenCode]);
+    assert!(app.select_project(root));
+    assert_eq!(
+        app.sessions[app.selected.unwrap()].scope.provider,
+        Provider::OpenCode
+    );
+}
+
+#[test]
 fn new_session_and_home_inherit_project_config_defaults() {
     let root = "/projects/demo";
     let mut app = setup_workspace_with_config(

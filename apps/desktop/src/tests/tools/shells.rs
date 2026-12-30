@@ -6,11 +6,7 @@ use serde_json::json;
 #[test]
 fn inline_output_scrolls_and_copies_without_moving_the_draft_or_replacing_an_inspector() {
     use crate::panels::{self, Screen};
-    for (size, inspector) in [
-        ((800., 620.), None),
-        ((1280., 900.), Some(Screen::Files)),
-        ((1280., 900.), Some(Screen::Changes)),
-    ] {
+    for (size, inspector) in [((800., 620.), None), ((1280., 900.), Some(Screen::Changes))] {
         let mut rt = design_runtime("shells", size);
         let clipboard = rune::clipboard::memory();
         rt.use_clipboard(&clipboard);

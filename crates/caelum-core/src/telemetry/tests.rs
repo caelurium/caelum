@@ -1,6 +1,7 @@
 use super::*;
 use crate::application::{Conversation, Entry, EntryKind, Provider, Scope};
 use crate::remote::{Line, Run, Speaker, Thread, Turn as BoatTurn, VmProvider};
+use crate::test_support::storage_dir;
 use serde_json::json;
 
 #[test]
@@ -413,6 +414,70 @@ fn tracking_records_codex_antigravity_and_boat_native_turns() {
     assert_eq!(boat_record.duration, 2500);
     assert_eq!(boat_record.outcome, Some("success"));
     assert!(boat_record.estimated);
+
+    let key = |project: &str, provider: Provider, id: &str| crate::application::SessionKey {
+        scope: Scope {
+            project: project.into(),
+            provider,
+        },
+        id: id.into(),
+    };
+    assert!(record.affects(&key("/repo/app", Provider::Codex, "thr-1")));
+    assert!(!record.affects(&key("/repo/app", Provider::OpenCode, "thr-1")));
+    assert!(!record.affects(&key("/alias", Provider::Codex, "thr-1")));
+    assert!(!record.affects(&key("/repo/app", Provider::Codex, "thr-2")));
+    let project = crate::remote::native::project_key("vm-1");
+    assert!(boat_record.affects(&key(&project, Provider::Antigravity, "ses-1")));
+    assert!(!boat_record.affects(&key(&project, Provider::Codex, "ses-1")));
+    assert!(!boat_record.affects(&key(&project, Provider::Antigravity, "ses-2")));
+    let managed = Record {
+        session: "managed:codex:ses-1".into(),
+        ..boat_record.clone()
+    };
+    assert!(!managed.affects(&key(&project, Provider::Antigravity, "ses-1")));
+    let ssh = crate::remote::native::project_key("ssh-alias");
+    let alias = Record {
+        project: ssh.clone(),
+        ..boat_record
+    };
+    assert!(alias.affects(&key(&ssh, Provider::Antigravity, "ses-1")));
+    assert!(!alias.affects(&key(&project, Provider::Antigravity, "ses-1")));
+}
+
+#[test]
+fn usage_setup_recovers_from_a_transient_lock() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("usage.sqlite3");
+    let previous = Connection::open(&path).unwrap();
+    previous.execute_batch("BEGIN EXCLUSIVE").unwrap();
+    let mut attempts = 0;
+    let db = open_with_retry(|| {
+        attempts += 1;
+        if attempts == 2 {
+            previous.execute_batch("ROLLBACK")?;
+        }
+        let db = Connection::open(&path)?;
+        db.busy_timeout(Duration::ZERO)?;
+        Ok(db)
+    })
+    .unwrap();
+    assert_eq!(attempts, 2);
+    db.prepare("SELECT steps, outcome FROM turns").unwrap();
+}
+
+#[test]
+fn usage_setup_surfaces_a_damaged_database_without_retrying() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("usage.sqlite3");
+    std::fs::write(&path, [b'?'; 4096]).unwrap();
+    let mut attempts = 0;
+    let error = open_with_retry(|| {
+        attempts += 1;
+        Connection::open(&path)
+    })
+    .unwrap_err();
+    assert_eq!(error.sqlite_error_code(), Some(ErrorCode::NotADatabase));
+    assert_eq!(attempts, 1);
 }
 
 #[test]
@@ -448,7 +513,7 @@ fn local_steps_survive_reopen_and_legacy_turns_keep_their_baseline() {
         );
     }
     let record = event("session.execution.succeeded", json!({"_created": 2000})).unwrap();
-    let dir = tempfile::tempdir().unwrap();
+    let dir = storage_dir("usage-steps");
     let path = dir.path().join("usage.sqlite3");
     let db = open(&path).unwrap();
     record.insert(&db).unwrap();
@@ -480,7 +545,7 @@ fn local_steps_survive_reopen_and_legacy_turns_keep_their_baseline() {
 
 #[test]
 fn store_persists_deduplicates_filters_and_merges_opencode_history() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = storage_dir("usage-history");
     let store = Store::default();
     store.open(&dir.path().join("workspace-v1.json"));
 
@@ -682,7 +747,7 @@ fn boat_managed_turn_creates_estimated_record() {
 #[test]
 fn session_spend_is_scoped_deduplicated_and_restored_across_models() {
     use crate::application::SessionKey;
-    let dir = tempfile::tempdir().unwrap();
+    let dir = storage_dir("session-spend");
     let path = dir.path().join("workspace.json");
     let store = Store::default();
     store.open(&path);
@@ -697,7 +762,7 @@ fn session_spend_is_scoped_deduplicated_and_restored_across_models() {
         store
             .session_spend(key.clone(), Arc::new(|| {}))
             .recv_timeout(std::time::Duration::from_secs(5))
-            .unwrap()
+            .expect("read session spend after pending usage writes")
     };
     let mut row = Record {
         execution: None,
@@ -730,8 +795,10 @@ fn session_spend_is_scoped_deduplicated_and_restored_across_models() {
         project: "/elsewhere".into(),
         ..row.clone()
     });
+    let mut other = key.clone();
+    other.id = "other".into();
     store.record(Record {
-        session: "other".into(),
+        session: other.id.clone(),
         ..row.clone()
     });
     store.record(Record {
@@ -756,6 +823,7 @@ fn session_spend_is_scoped_deduplicated_and_restored_across_models() {
     let reopened = Store::default();
     reopened.open(&path);
     assert_eq!(load(&reopened, &key), total);
+    assert_eq!(load(&reopened, &other).usd, Some(0.5));
     assert_eq!(load(&reopened, &key), total);
 
     // The same ID in another checkout or provider is a separate session;
@@ -775,8 +843,38 @@ fn session_spend_is_scoped_deduplicated_and_restored_across_models() {
 }
 
 #[test]
+fn session_spend_read_errors_wake_the_reader_without_reporting_an_empty_session() {
+    use std::sync::mpsc;
+
+    let dir = storage_dir("spend-retry");
+    let store = Store::default();
+    store.open(&dir.path().join("workspace.json"));
+    let key = crate::application::SessionKey {
+        scope: Scope {
+            project: "/repo".into(),
+            provider: Provider::Codex,
+        },
+        id: "thread".into(),
+    };
+    let read = || {
+        let (tx, rx) = mpsc::channel();
+        let result = store.session_spend(key.clone(), Arc::new(move || tx.send(()).unwrap()));
+        rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        result.try_recv()
+    };
+    assert_eq!(read(), Ok(SessionSpend::default()));
+    let db = Connection::open(dir.path().join("usage-v1.sqlite3")).unwrap();
+    db.execute("ALTER TABLE turns RENAME TO unavailable", [])
+        .unwrap();
+    assert_eq!(read(), Err(mpsc::TryRecvError::Disconnected));
+    db.execute("ALTER TABLE unavailable RENAME TO turns", [])
+        .unwrap();
+    assert_eq!(read(), Ok(SessionSpend::default()));
+}
+
+#[test]
 fn spend_migration_never_labels_legacy_estimates_as_reported() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = storage_dir("usage-migration");
     let path = dir.path().join("usage-v1.sqlite3");
     let db = open(&path).unwrap();
     let key = crate::application::SessionKey {
@@ -843,7 +941,7 @@ fn mixed_model_steps_keep_reported_amounts_and_mark_partial_prices() {
     assert_eq!(row.meter.unpriced_steps, 1);
     assert!(row.meter.estimated_cost);
     assert!((row.meter.cost.unwrap() - 0.25125).abs() < 1e-8);
-    let dir = tempfile::tempdir().unwrap();
+    let dir = storage_dir("usage-mixed");
     let store = Store::default();
     store.open(&dir.path().join("workspace.json"));
     store.record(row);

@@ -2,6 +2,7 @@ use super::*;
 use caelum_core::application::{Entry, EntryKind};
 use rune_kit::diff::{LineRange, LineRef, Side};
 use serde_json::json;
+use std::collections::HashSet;
 
 fn fixture() -> (Live, Key) {
     let mut state = crate::evaluation::design();
@@ -125,7 +126,7 @@ fn input_cache_bounds_entries_and_bytes_and_reclaims_offscreen_content() {
         assert!(cache.bytes <= MAX_BYTES);
     }
     assert_eq!(cache.values.len(), 1);
-    cache.retain(&HashSet::new());
+    cache.retain(|_| false);
     assert_eq!(cache.bytes, 0);
     e.input = "{}".into();
     for n in 0..MAX_ENTRIES * 2 {
@@ -137,7 +138,7 @@ fn input_cache_bounds_entries_and_bytes_and_reclaims_offscreen_content() {
     cache.remember(&(0, "tool".into()), 0, e);
     e.input = "{}".into();
     assert!(!cache.unchanged(&(0, "tool".into()), 0, e));
-    cache.retain(&HashSet::new());
+    cache.retain(|_| false);
     assert_eq!(cache.bytes, 0);
 }
 
@@ -160,6 +161,38 @@ fn tool_identity_changes_invalidate_previews_with_identical_input() {
     assert!(!live.patches.contains_key(&key));
     *entry(&mut live, &key) = original;
     assert!(live.sync_patches());
+}
+
+#[test]
+fn split_scroll_defers_new_patches_and_retains_both_panes_under_cache_pressure() {
+    let (mut live, primary) = fixture();
+    live.sync_editors();
+    live.window_width.set(1400.);
+    live.split
+        .deck
+        .push(crate::split::SecondaryPane::Session(1));
+    let secondary = (1, primary.1.clone());
+    let patch = entry(&mut live, &primary).clone();
+    live.app.sessions[1].conversation.entries = vec![patch];
+    let mut tx = Tx::default();
+    let mut pos = rune::ScrollPos::default();
+    pos.max[1] = 500.;
+    live.reading[1].position.set(pos);
+    assert!(live.sync_patches_for_poll(&mut tx));
+    live.secondary_visible_entries.insert(secondary.clone());
+    pos.offset[1] = 100.;
+    live.reading[1].position.set(pos);
+    assert!(!live.sync_patches_for_poll(&mut tx));
+    assert!(!live.patches.contains_key(&secondary));
+    for i in 0..MAX_ENTRIES {
+        live.patches.entry((i, "offscreen".into())).or_default();
+    }
+    live.clock += 0.1;
+    assert!(live.sync_patches_for_poll(&mut tx));
+    assert_eq!(live.patches.len(), 2);
+    for key in [primary, secondary] {
+        assert_eq!(live.patches[&key].diff.files()[0].path(), "src/session.rs");
+    }
 }
 
 #[test]

@@ -21,6 +21,15 @@ pub struct Menu {
     owner: Option<EditorOwner>,
 }
 
+impl Menu {
+    pub(crate) fn edited(&mut self) {
+        self.active = 0;
+        if matches!(self.phase, Phase::Dismissed(_)) {
+            self.phase = Phase::Available;
+        }
+    }
+}
+
 #[derive(Default)]
 enum Phase {
     #[default]
@@ -163,7 +172,7 @@ pub fn token(s: &Workspace) -> Option<Completion> {
         CompletionKind::Skill => {
             !editor.text.trim_start().starts_with('/') && owner.skill_scope(l).is_some()
         }
-        CompletionKind::Command => owner.index().is_some() || owner.target(l).is_some(),
+        CompletionKind::Command => owner.target(l).is_some(),
         _ => owner.index().is_some(),
     })
 }
@@ -268,10 +277,7 @@ fn choices(s: &Workspace, token: &Completion) -> Vec<Choice> {
 pub fn changed(s: &mut Workspace, _: &mut Tx) {
     crate::latency::edit(live(s));
     let l = live_mut(s);
-    l.completion.active = 0;
-    if matches!(l.completion.phase, Phase::Dismissed(_)) {
-        l.completion.phase = Phase::Available;
-    }
+    l.completion.edited();
     if let Some(crate::composer::chrome::Draft::Boat(_, owner)) =
         crate::composer::chrome::Draft::current(l)
     {
@@ -279,7 +285,7 @@ pub fn changed(s: &mut Workspace, _: &mut Tx) {
     } else if let Some(index) = crate::split::composer_target(l) {
         l.app.sessions[index].completion_generation += 1;
         if let Some(editor) = l.commands.side_editors.get(&index) {
-            l.app.sessions[index].side_draft.clone_from(&editor.text);
+            l.app.sessions[index].sync_side_draft_text(&editor.text);
         } else {
             if !l.drafts[index].text.starts_with('/') {
                 l.commands.previous_drafts[index].clone_from(&l.drafts[index]);
@@ -349,7 +355,7 @@ fn choose(s: &mut Workspace, choice: Choice, token: Completion, execute: bool, t
         let (capture, request) = if let Some(editor) = l.commands.side_editors.get_mut(&index) {
             editor.focused = true;
             let capture = Capture::new(EditorOwner::SideQuestion(index), editor);
-            l.app.sessions[index].side_draft.clone_from(&editor.text);
+            l.app.sessions[index].sync_side_draft_text(&editor.text);
             let request = l.app.complete_side_mention(
                 index,
                 token,

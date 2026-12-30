@@ -14,9 +14,8 @@ use rusqlite::{params, Connection, OptionalExtension};
 use uuid::Uuid;
 
 use super::model::{
-    bounded, project_key, validate_spec, AutomationSpec, Definition, Run, Trigger,
-    MAX_AUTOMATIONS_PER_PROJECT, MAX_DETAIL_BYTES, STATUS_FAILED, STATUS_QUEUED, STATUS_RUNNING,
-    STATUS_SUCCEEDED,
+    bounded, validate_spec, AutomationSpec, Definition, Run, Trigger, MAX_AUTOMATIONS_PER_PROJECT,
+    MAX_DETAIL_BYTES, STATUS_FAILED, STATUS_QUEUED, STATUS_RUNNING, STATUS_SUCCEEDED,
 };
 
 mod checkouts;
@@ -573,7 +572,7 @@ impl Store {
 
     pub fn expire_running(&mut self, now: i64, deadline_ms: i64) -> Result<usize, String> {
         let cutoff = now.saturating_sub(deadline_ms);
-        let detail = format!("Run exceeded its {} minute deadline.", deadline_ms / 60_000);
+        let detail = inbox::deadline_detail(deadline_ms);
         self.fail_running(now, Some(cutoff), &detail)
     }
 
@@ -789,10 +788,6 @@ pub(crate) fn default_path() -> PathBuf {
     PathBuf::from(std::env::var_os("HOME").unwrap_or_default())
         .join(".caelum")
         .join("automations-v1.sqlite3")
-}
-
-pub(crate) fn key_for(project: &Path) -> String {
-    project_key(project)
 }
 
 mod inbox;

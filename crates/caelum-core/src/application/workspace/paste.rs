@@ -32,10 +32,29 @@ impl Session {
         self.paste.loading.remove(&request);
     }
 
+    pub fn sync_side_draft_text(&mut self, text: &str) {
+        if self.side_draft != text {
+            if !text.is_empty() && self.side_exchange().is_none() {
+                self.note_draft_edit();
+            }
+            text.clone_into(&mut self.side_draft);
+        }
+    }
+
+    pub(super) fn note_draft_edit(&mut self) {
+        // One edit invalidates the reservation; a later prune rearms this hook.
+        if let Some(guard) = self.prune_guard.take() {
+            guard.mark_busy(&self.scope.project);
+        }
+    }
+
     /// Mirror a native edit, retaining pending lookups only for untouched text.
     pub fn sync_draft_text(&mut self, text: &str) {
         if self.draft == text {
             return;
+        }
+        if !text.is_empty() {
+            self.note_draft_edit();
         }
         if !self.paste.loading.is_empty() || self.attachments.iter().any(|a| a.can_restore_paste())
         {
@@ -109,6 +128,9 @@ impl Workspace {
             return None;
         }
         let original = text.replace("\r\n", "\n");
+        self.worktree_lifecycle
+            .guard
+            .mark_busy(&session.scope.project);
         let range = selection.start..selection.start + original.len();
         session.rebase_pastes(selection.clone(), original.len());
         session.draft.replace_range(selection, &original);

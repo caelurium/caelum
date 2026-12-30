@@ -38,7 +38,7 @@ struct Fixture {
 
 impl Fixture {
     fn new() -> Self {
-        let dir = TempDirectory::new("retained");
+        let dir = TempDirectory::storage("retained");
         let base = dir.path().canonicalize().unwrap();
         let repo = base.join("project");
         let root = base.join("checkout");

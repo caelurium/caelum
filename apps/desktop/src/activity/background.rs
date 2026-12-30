@@ -61,10 +61,7 @@ pub(crate) fn background(live: &Live, index: usize, k: &Kit) -> Option<El> {
         .child(ui::status_dot(k.c.text_accent))
         .child(text(label).font(k.ty.small_medium).color(k.c.text_base))
         .on_press(move |s: &mut Workspace, _: &mut rune::Tx| {
-            let open = &mut live_mut(s).expanded_tasks;
-            if !open.remove(&owner) {
-                open.insert(owner.clone());
-            }
+            super::toggle(&mut live_mut(s).expanded_tasks, owner.clone());
         });
     let mut body = col().w_full().child(header);
     if expanded {

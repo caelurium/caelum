@@ -30,6 +30,20 @@ fn argument_expansion_is_literal_single_pass_and_quote_aware() {
     }
 }
 
+fn read_remote(root: &Path) -> Vec<(String, String)> {
+    let remote = Command::new("sh")
+        .args(["-c", &remote_read()])
+        .current_dir(root)
+        .output()
+        .unwrap();
+    assert!(
+        remote.status.success(),
+        "{}",
+        String::from_utf8_lossy(&remote.stderr)
+    );
+    remote_files(&remote.stdout).unwrap()
+}
+
 #[test]
 fn discovery_prefers_checkout_then_user_without_following_links() {
     let tmp = tempfile::tempdir().unwrap();
@@ -67,17 +81,7 @@ fn discovery_prefers_checkout_then_user_without_following_links() {
         ["both", "exact", "user-only"]
     );
     assert_eq!(items[0].render("").unwrap(), "project");
-    let remote = Command::new("sh")
-        .args(["-c", REMOTE_READ])
-        .current_dir(&roots[0])
-        .output()
-        .unwrap();
-    assert!(
-        remote.status.success(),
-        "{}",
-        String::from_utf8_lossy(&remote.stderr)
-    );
-    let remote = remote_files(&remote.stdout).unwrap();
+    let remote = read_remote(&roots[0]);
     assert_eq!(merge(remote, vec![]), merge(project, vec![]));
 
     let outside = tmp.path().join("linked");
@@ -94,8 +98,13 @@ fn combined_catalogue_has_a_deterministic_count_limit() {
     for i in (0..COUNT_LIMIT + 3).rev() {
         fs::write(dir.join(format!("t{i:03}.md")), "hi").unwrap();
     }
+    fs::write(dir.join("ask.md"), "reserved").unwrap();
+    fs::write(dir.join("models.md"), "reserved").unwrap();
+    // Filename order puts t127-1.md before t127.md, but stem order keeps t127.
+    fs::write(dir.join("t127-1.md"), "past cutoff").unwrap();
     let project = read_dir(root.path()).unwrap();
     assert_eq!(project.len(), COUNT_LIMIT);
+    assert_eq!(read_remote(root.path()), project);
     let items = merge(project, vec![("another".into(), "user".into())]);
     assert_eq!(items.len(), COUNT_LIMIT);
     assert_eq!(items.last().unwrap().name, "t127");

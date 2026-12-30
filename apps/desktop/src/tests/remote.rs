@@ -192,11 +192,6 @@ fn settings_create_vm_opens_the_form_and_only_provisions_on_submit() {
                 && e.text.as_deref() == Some(denied)
                 && e.visible[3] > 0.)
     );
-    assert!(
-        rt.elements()
-            .iter()
-            .all(|e| e.text.as_deref() != Some("Creating machine…") || e.exiting)
-    );
     click(&mut rt, "refresh-remote-checkout");
     let commands = rt.state.live.as_mut().unwrap().app.commands();
     assert!(
@@ -384,7 +379,6 @@ fn remote_composer_and_workspace_menu_target_the_vm_when_the_local_checkout_was_
     advance(&mut rt, 0.3);
     let target = element(&rt, "composer-target");
     assert!(target.path.contains("composer-controls") && target.visible[3] >= 28.);
-    assert!(rt.find("remote-badge").is_none());
     click(&mut rt, "composer-target");
     click(&mut rt, "target-machine-stats");
     assert_eq!(

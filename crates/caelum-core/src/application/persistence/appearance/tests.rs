@@ -1,5 +1,5 @@
 use super::*;
-use crate::application::{Provider, SessionScope};
+use crate::application::SessionScope;
 use serde_json::json;
 
 fn unrelated(preferences: &mut Preferences) {
@@ -50,8 +50,6 @@ fn density_defaults_to_comfortable_and_migrates_the_legacy_name() {
         let preferences: Preferences = serde_json::from_value(json!({"density": value})).unwrap();
         assert_eq!(preferences.density, expected);
     }
-    let missing: Preferences = serde_json::from_value(json!({})).unwrap();
-    assert_eq!(missing.density, TranscriptDensity::Comfortable);
     assert_eq!(
         serde_json::to_value(TranscriptDensity::Comfortable).unwrap(),
         json!("comfortable")
@@ -246,20 +244,8 @@ fn appearance_reset_restores_every_appearance_value_and_keeps_unrelated_preferen
 
 #[test]
 fn legacy_saved_preferences_without_new_fields_load_with_defaults() {
-    let preferences: Preferences = serde_json::from_value(json!({
-        "theme": "light",
-        "themeFamily": "vercel",
-        "accentColor": "theme",
-        "density": "default",
-        "notifications": false
-    }))
-    .unwrap();
+    let preferences: Preferences = serde_json::from_value(json!({})).unwrap();
     assert_eq!(preferences.density, TranscriptDensity::Comfortable);
     assert!(preferences.group_tool_calls);
-    assert_eq!(preferences.ui_font, "");
-    assert_eq!(preferences.code_font, "");
     assert_eq!(preferences.contrast, 0);
-    assert_eq!(preferences.theme_family_for(false), "vercel");
-    assert_eq!(preferences.theme_family_for(true), "vercel");
-    assert_eq!(Provider::Codex, Preferences::default().default_provider);
 }

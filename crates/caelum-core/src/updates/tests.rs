@@ -171,18 +171,8 @@ fn handles_http_failures_malformed_responses_and_bounded_payloads() {
         let url = format!("http://{}/latest", listener.local_addr().unwrap());
         let server = thread::spawn(move || {
             let (mut stream, _) = listener.accept().unwrap();
-            stream
-                .set_read_timeout(Some(Duration::from_secs(5)))
-                .unwrap();
-            let mut request = Vec::new();
-            while !request.ends_with(b"\r\n\r\n") {
-                let mut byte = [0];
-                stream.read_exact(&mut byte).unwrap();
-                request.push(byte[0]);
-            }
-            assert!(String::from_utf8(request)
-                .unwrap()
-                .contains("application/vnd.github+json"));
+            let request = download::tests::read_request(&mut stream);
+            assert!(request.contains("application/vnd.github+json"));
             let _ = write!(
                 stream,
                 "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
