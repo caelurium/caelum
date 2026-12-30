@@ -11,6 +11,9 @@ import time
 from typing import NamedTuple
 
 root = Path(__file__).resolve().parents[3]
+sys.path.insert(0, str(root / "scripts/dev"))
+from ci_scope import SMOKE, scope
+
 WORK_GROUP = "live-work-fold-opencode-work-reasoning-0"
 scenes = ("", "inspector", "compact", "settings", "providers", "provider-error", "notifications", "storage", "about", "models", "models-empty", "launcher", "session", "timeline", "timeline-empty", "usage", "usage-loading", "stats", "stats-empty", "stats-loading", "stats-error", "commands", "shells", "working", "thinking", "retrying", "stopping", "empty", "error", "review-loading", "review-error", "review-threads", "discussion", "tools", "review", "checks", "mentions", "images", "image-preview", "files", "files-tree", "files-loading", "changes-empty", "changes-statuses", "approval", "questions", "crowded", "worktrees", "worktrees-loading", "worktrees-error")
 interactions = {
@@ -928,6 +931,19 @@ class NotReady(ValueError):
     """The capture succeeded but the expected content was not visible."""
 
 
+def changed_labels(base, checkout=root):
+    """Use the PR preview map, including local edits and new source files."""
+    def git(*args):
+        return subprocess.check_output(["git", *args], cwd=checkout)
+
+    revision = git("rev-parse", "--verify", "--end-of-options", f"{base}^{{commit}}").strip()
+    tracked = git("diff", "--merge-base", "--name-only", "--no-renames", "-z", revision, "--")
+    new = git("ls-files", "--others", "--exclude-standard", "-z")
+    paths = [os.fsdecode(path) for path in (tracked + new).split(b"\0") if path]
+    # An empty --only list would silently request the entire catalogue.
+    return scope(paths)["previews"].split() or SMOKE
+
+
 def capture_plan(binary, output, only=()):
     labels = (*scenes, *interactions)
     unknown = sorted(set(only) - set(labels))
@@ -1193,12 +1209,16 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("output", nargs="?", type=Path, default=root / "apps/desktop/preview-results")
     parser.add_argument("--workers", type=int, choices=range(1, 5), default=min(4, os.cpu_count() or 1))
+    parser.add_argument("--changed-since", metavar="REF",
+                        help="capture smoke scenes and areas changed since the merge base with REF")
     parser.add_argument("--only", action="append", default=[], metavar="LABEL",
                         help="capture only this scene or interaction label (repeatable)")
     parser.add_argument("--binary", type=Path, help="use a prebuilt desktop executable")
     parser.add_argument("--shard", type=int, nargs=2, metavar=("INDEX", "COUNT"),
                         help="capture one interleaved shard (1-based)")
     args = parser.parse_args()
+    if args.changed_since is not None:
+        args.only.extend(changed_labels(args.changed_since))
     output = args.output.resolve()
     if args.binary:
         capture_all(capture_plan(args.binary.resolve(), output, args.only), output, args.workers,
