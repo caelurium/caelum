@@ -132,7 +132,7 @@ pub struct Live {
     history_lengths: Vec<usize>,
     last_screen: crate::panels::Screen,
     last_completion: Option<(String, String)>,
-    review_refresh: Option<((String, String), std::time::Instant)>,
+    review_refresh: Option<((String, String), f64)>,
     shell_refresh: Option<std::time::Instant>,
     shell_list_refresh: Option<std::time::Instant>,
     pub(crate) clock: f64,
