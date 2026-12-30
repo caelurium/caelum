@@ -116,6 +116,7 @@ impl Access {
         })
     }
     pub(super) async fn diff(&self, path: &str) -> Result<GitFileDiff, String> {
+        use git::DiffKind;
         files::validate_relative_path(path).map_err(|e| e.to_string())?;
         let mut args = git::PORCELAIN_STATUS_ARGS.to_vec();
         args.extend_from_slice(&["--", path]);
@@ -125,27 +126,21 @@ impl Access {
             .iter()
             .find(|f| f.path == path)
             .ok_or("Not a changed file on the VM.")?;
-        let read = async |extra: &[&str], paths: &[&str], codes: &[i32]| {
-            let mut args = vec!["diff", "--no-ext-diff", "--no-textconv", "--color=never"];
-            args.extend_from_slice(extra);
-            args.push("--");
-            args.extend_from_slice(paths);
-            self.git(&args, codes)
+        let read = async |kind: DiffKind| {
+            self.git(&kind.args(path), kind.exit_codes())
                 .await
                 .map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
         };
-        let target = [path];
-        let untracked_paths = ["/dev/null", path];
         let untracked_fut = async {
             if change.index_status == "?" {
-                read(&["--no-index"], &untracked_paths, &[0, 1]).await
+                read(DiffKind::Untracked).await
             } else {
                 Ok(String::new())
             }
         };
         let (staged, unstaged, untracked) = tokio::try_join!(
-            read(&["--cached"], &target, &[0]),
-            read(&[], &target, &[0]),
+            read(DiffKind::Staged),
+            read(DiffKind::Unstaged),
             untracked_fut,
         )?;
         Ok(GitFileDiff {

@@ -1,39 +1,24 @@
 use std::{
     ffi::OsString,
-    fs,
     path::{Path, PathBuf},
     process::{Command, Output},
-    time::UNIX_EPOCH,
 };
 
-use caelum_protocol::{GitFileDiff, GitFileStatus, GitRepositoryStatus};
+use caelum_protocol::GitRepositoryStatus;
 use thiserror::Error;
 
 use crate::projects::{Project, ProjectError};
 
 pub mod clone;
+mod diff;
 mod handoff;
 mod paths;
 pub(crate) mod repository;
-use paths::{
-    git_path_string, project_relative_prefix, validate_project_relative_path, validate_scoped_file,
-};
+mod status;
+use paths::project_relative_prefix;
 
-pub(crate) const PORCELAIN_STATUS_ARGS: &[&str] = &[
-    "status",
-    "--porcelain=v2",
-    "-z",
-    "--untracked-files=all",
-    "--no-renames",
-];
-const STAGED_DIFF_ARGS: &[&str] = &[
-    "diff",
-    "--cached",
-    "--no-ext-diff",
-    "--no-textconv",
-    "--color=never",
-];
-const UNSTAGED_DIFF_ARGS: &[&str] = &["diff", "--no-ext-diff", "--no-textconv", "--color=never"];
+pub(crate) use diff::DiffKind;
+pub(crate) use status::{parse_status, PORCELAIN_STATUS_ARGS};
 
 /// Git operations for projects opened in Caelum.
 #[derive(Clone, Debug)]
@@ -65,29 +50,6 @@ impl GitClient {
         Self {
             executable: executable.into(),
         }
-    }
-
-    pub fn repository_status(
-        &self,
-        project_path: impl AsRef<Path>,
-    ) -> Result<GitRepositoryStatus, GitError> {
-        let project = Project::open(project_path)?;
-        let Some(repository_root) = self.repository_root(&project)? else {
-            return Ok(GitRepositoryStatus {
-                project_path: project.path().to_string_lossy().into_owned(),
-                repository_root: None,
-                branch: None,
-                changes: Vec::new(),
-            });
-        };
-
-        let (branch, changes) = self.project_status_with_branch(&project, &repository_root)?;
-        Ok(GitRepositoryStatus {
-            project_path: project.path().to_string_lossy().into_owned(),
-            repository_root: Some(repository_root.to_string_lossy().into_owned()),
-            branch,
-            changes,
-        })
     }
 
     pub fn branch_context(
@@ -134,30 +96,12 @@ impl GitClient {
             return Err(GitError::NotRepository);
         };
         let repository_project = Project::open(&repository_root)?;
-        let local_ref = format!("refs/heads/{branch}");
-        let has_local = self
-            .run(
-                &repository_project,
-                &["show-ref", "--verify", "--quiet", &local_ref],
-            )?
-            .status
-            .success();
-        let output = if has_local {
-            self.run(&repository_project, &["switch", branch])?
+        let track = !self.has_ref(&repository_project, &format!("refs/heads/{branch}"))?
+            && self.has_ref(&repository_project, &format!("refs/remotes/{branch}"))?;
+        let output = if track {
+            self.run(&repository_project, &["switch", "--track", branch])?
         } else {
-            let remote_ref = format!("refs/remotes/{branch}");
-            let has_remote = self
-                .run(
-                    &repository_project,
-                    &["show-ref", "--verify", "--quiet", &remote_ref],
-                )?
-                .status
-                .success();
-            if has_remote {
-                self.run(&repository_project, &["switch", "--track", branch])?
-            } else {
-                self.run(&repository_project, &["switch", branch])?
-            }
+            self.run(&repository_project, &["switch", branch])?
         };
         if !output.status.success()
             && output_text(&output.stderr).contains(
@@ -183,64 +127,6 @@ impl GitClient {
             .ok_or_else(|| "A GitHub origin is required to open this project on Boat".into())
     }
 
-    pub fn file_diff(
-        &self,
-        project_path: impl AsRef<Path>,
-        file_path: &str,
-    ) -> Result<GitFileDiff, GitError> {
-        let project = Project::open(project_path)?;
-        let relative_path = validate_project_relative_path(file_path)?;
-        validate_scoped_file(&project, &relative_path)?;
-
-        let repository_root = self
-            .repository_root(&project)?
-            .ok_or(GitError::NotRepository)?;
-        let repository_project = Project::open(&repository_root)?;
-        let project_prefix = project_relative_prefix(&project, &repository_root)?;
-        let repository_relative_path = project_prefix.join(&relative_path);
-        let git_path = git_path_string(&repository_relative_path);
-        let change = self
-            .file_status_change(&repository_project, &project_prefix, &git_path, file_path)?
-            .ok_or_else(|| GitError::NotChanged(file_path.to_owned()))?;
-
-        let need_staged = change.index_status != " " && change.index_status != "?";
-        let need_unstaged = change.worktree_status != " " && change.worktree_status != "?";
-        let (staged, unstaged) = if need_staged && need_unstaged {
-            std::thread::scope(|scope| {
-                let staged_handle = scope
-                    .spawn(|| self.diff_output(&repository_project, STAGED_DIFF_ARGS, &git_path));
-                let unstaged =
-                    self.diff_output(&repository_project, UNSTAGED_DIFF_ARGS, &git_path)?;
-                let staged = staged_handle.join().expect("staged diff worker panicked")?;
-                Ok::<_, GitError>((staged, unstaged))
-            })?
-        } else {
-            let staged = if need_staged {
-                self.diff_output(&repository_project, STAGED_DIFF_ARGS, &git_path)?
-            } else {
-                String::new()
-            };
-            let unstaged = if need_unstaged {
-                self.diff_output(&repository_project, UNSTAGED_DIFF_ARGS, &git_path)?
-            } else {
-                String::new()
-            };
-            (staged, unstaged)
-        };
-        let untracked = if change.index_status == "?" && change.worktree_status == "?" {
-            self.untracked_diff(&repository_project, &git_path)?
-        } else {
-            String::new()
-        };
-
-        Ok(GitFileDiff {
-            path: file_path.to_owned(),
-            staged,
-            unstaged,
-            untracked,
-        })
-    }
-
     fn repository_root(&self, project: &Project) -> Result<Option<PathBuf>, GitError> {
         let output = self.run(project, &["rev-parse", "--show-toplevel"])?;
         if !output.status.success() {
@@ -259,112 +145,14 @@ impl GitClient {
         Ok(Some(canonical_root))
     }
 
-    fn project_status_with_branch(
-        &self,
-        project: &Project,
-        repository_root: &Path,
-    ) -> Result<(Option<String>, Vec<GitFileStatus>), GitError> {
-        let repository_project = Project::open(repository_root)?;
-        let project_prefix = project_relative_prefix(project, repository_root)?;
-        let mut arguments = Vec::with_capacity(PORCELAIN_STATUS_ARGS.len() + 3);
-        arguments.extend(PORCELAIN_STATUS_ARGS.iter().map(OsString::from));
-        arguments.push(OsString::from("--branch"));
-        if !project_prefix.as_os_str().is_empty() {
-            arguments.push(OsString::from("--"));
-            arguments.push(OsString::from(git_path_string(&project_prefix)));
-        }
-        let output = self.run_os(&repository_project, &arguments)?;
-        self.require_success(&output, "read working-tree status")?;
-        let (branch, mut changes) = parse_status_with_branch(&output.stdout)?;
-        for change in &mut changes {
-            let project_relative_path = Path::new(&change.path)
-                .strip_prefix(&project_prefix)
-                .map_err(|_| GitError::OutsideProject(change.path.clone()))?;
-            change.path = git_path_string(project_relative_path);
-            if let Ok(metadata) = fs::symlink_metadata(project.path().join(&change.path)) {
-                change.modified_at = metadata
-                    .modified()
-                    .ok()
-                    .and_then(|time| time.duration_since(UNIX_EPOCH).ok())
-                    .map(|time| time.as_nanos().to_string());
-                change.revision = format!(
-                    "{} {} {}",
-                    change.revision,
-                    change.modified_at.as_deref().unwrap_or("-"),
-                    metadata.len()
-                );
-            }
-        }
-        Ok((branch, changes))
-    }
-
-    fn file_status_change(
-        &self,
-        repository_project: &Project,
-        project_prefix: &Path,
-        git_path: &str,
-        file_path: &str,
-    ) -> Result<Option<GitFileStatus>, GitError> {
-        let mut arguments = Vec::with_capacity(PORCELAIN_STATUS_ARGS.len() + 2);
-        arguments.extend(PORCELAIN_STATUS_ARGS.iter().map(OsString::from));
-        arguments.push(OsString::from("--"));
-        arguments.push(OsString::from(git_path));
-        let output = self.run_os(repository_project, &arguments)?;
-        self.require_success(&output, "read working-tree status")?;
-        for mut change in parse_status(&output.stdout)? {
-            let project_relative_path = Path::new(&change.path)
-                .strip_prefix(project_prefix)
-                .map_err(|_| GitError::OutsideProject(change.path.clone()))?;
-            change.path = git_path_string(project_relative_path);
-            if change.path == file_path {
-                return Ok(Some(change));
-            }
-        }
-        Ok(None)
-    }
-
-    fn diff_output(
-        &self,
-        project: &Project,
-        args: &[&str],
-        file_path: &str,
-    ) -> Result<String, GitError> {
-        let mut arguments = args.iter().map(OsString::from).collect::<Vec<_>>();
-        arguments.push(OsString::from("--"));
-        arguments.push(OsString::from(file_path));
-        let output = self.run_os(project, &arguments)?;
-        self.require_success(&output, "read file diff")?;
-        Ok(output_text(&output.stdout))
-    }
-
-    fn untracked_diff(&self, project: &Project, file_path: &str) -> Result<String, GitError> {
-        let arguments = [
-            OsString::from("diff"),
-            OsString::from("--no-index"),
-            OsString::from("--no-ext-diff"),
-            OsString::from("--no-textconv"),
-            OsString::from("--color=never"),
-            OsString::from("--"),
-            OsString::from("/dev/null"),
-            OsString::from(file_path),
-        ];
-        let output = self.run_os(project, &arguments)?;
-        if output.status.success() || output.status.code() == Some(1) {
-            Ok(output_text(&output.stdout))
-        } else {
-            Err(command_error(
-                "read untracked file diff",
-                String::from_utf8_lossy(&output.stderr).trim().to_owned(),
-            ))
-        }
+    fn has_ref(&self, project: &Project, reference: &str) -> Result<bool, GitError> {
+        Ok(self
+            .run(project, &["show-ref", "--verify", "--quiet", reference])?
+            .status
+            .success())
     }
 
     fn run(&self, project: &Project, args: &[&str]) -> Result<Output, GitError> {
-        let arguments = args.iter().map(OsString::from).collect::<Vec<_>>();
-        self.run_os(project, &arguments)
-    }
-
-    fn run_os(&self, project: &Project, args: &[OsString]) -> Result<Output, GitError> {
         let mut command = Command::new(&self.executable);
         command
             .arg("-C")
@@ -389,63 +177,6 @@ impl GitClient {
             ))
         }
     }
-}
-
-pub(crate) fn parse_status(output: &[u8]) -> Result<Vec<GitFileStatus>, GitError> {
-    parse_status_with_branch(output).map(|(_, changes)| changes)
-}
-
-fn parse_status_with_branch(
-    output: &[u8],
-) -> Result<(Option<String>, Vec<GitFileStatus>), GitError> {
-    let mut branch = None;
-    let mut changes = Vec::new();
-    let mut offset = 0;
-    while offset < output.len() {
-        let end = output[offset..]
-            .iter()
-            .position(|byte| *byte == 0)
-            .map(|position| offset + position)
-            .ok_or(GitError::MalformedStatus)?;
-        let record = &output[offset..end];
-        if record.starts_with(b"# ") {
-            if let Some(head) = record.strip_prefix(b"# branch.head ") {
-                let name = String::from_utf8_lossy(head).trim().to_owned();
-                if !name.is_empty() && name != "(detached)" {
-                    branch = Some(name);
-                }
-            }
-            offset = end + 1;
-            continue;
-        }
-
-        let (xy, path) = match record.first() {
-            Some(b'?') if record.starts_with(b"? ") => (&b"??"[..], &record[2..]),
-            Some(b'1' | b'u') => {
-                let fields = record
-                    .splitn(if record[0] == b'1' { 9 } else { 11 }, |byte| *byte == b' ')
-                    .collect::<Vec<_>>();
-                if fields.len() != if record[0] == b'1' { 9 } else { 11 } {
-                    return Err(GitError::MalformedStatus);
-                }
-                (fields[1], *fields.last().ok_or(GitError::MalformedStatus)?)
-            }
-            _ => return Err(GitError::MalformedStatus),
-        };
-        if xy.len() != 2 || path.is_empty() {
-            return Err(GitError::MalformedStatus);
-        }
-        let status = |byte| if byte == b'.' { ' ' } else { char::from(byte) }.to_string();
-        changes.push(GitFileStatus {
-            index_status: status(xy[0]),
-            worktree_status: status(xy[1]),
-            path: String::from_utf8_lossy(path).into_owned(),
-            modified_at: None,
-            revision: String::from_utf8_lossy(&record[..record.len() - path.len()]).into_owned(),
-        });
-        offset = end + 1;
-    }
-    Ok((branch, changes))
 }
 
 fn output_text(bytes: &[u8]) -> String {
@@ -504,7 +235,7 @@ pub enum GitError {
 mod tests {
     use super::*;
     use crate::test_support::{git, TestDirectory};
-    use std::fs;
+    use std::{fs, time::UNIX_EPOCH};
 
     impl TestDirectory {
         fn init_repository(&self) -> PathBuf {
