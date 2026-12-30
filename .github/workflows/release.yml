@@ -107,7 +107,7 @@ jobs:
 
       - name: Publish or resume the verified draft
         if: needs.prepare.outputs.published != 'true'
-        uses: ch55secake/conflux@2f8d118038d72cd53b040916a8efaefd3a90d7cf
+        uses: ch55secake/conflux@8506fa0c4a31fbfe6d8e2fa26d4291d3455bcfdf
         env:
           CONFLUX_RESONANCE_PROJECT: caelum
         with:
