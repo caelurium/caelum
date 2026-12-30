@@ -25,36 +25,23 @@ pub(super) fn set_auto_merge(
     head_oid: &str,
     method: Option<GitHubMergeMethod>,
 ) -> Result<GitHubAutoMergeResult, GitHubError> {
-    let parsed = pull_request_url(url)?;
+    let target = PullRequestUrl::parse(url)?;
     validate_head(head_oid)?;
-    let segments = pull_request_segments(&parsed);
     let project = executable.project(project_path)?;
     let command = || {
-        let mut command = github_command(executable, project.path());
-        command.args(["api", "--hostname", parsed.host_str().unwrap(), "graphql"]);
+        let mut command = target.api(executable, project.path());
+        command.arg("graphql");
         command
     };
     let mut lookup = command();
+    target.graphql_args(&mut lookup);
     lookup.args([
-        "-f", &format!("owner={}", segments[0]),
-        "-f", &format!("repo={}", segments[1]),
-        "-F", &format!("number={}", segments[3]),
-        "-f", "query=query($owner: String!, $repo: String!, $number: Int!) { repository(owner: $owner, name: $repo) { pullRequest(number: $number) { id url headRefOid state isDraft } } }",
+        "-f",
+        "query=query($owner: String!, $repo: String!, $number: Int!) { repository(owner: $owner, name: $repo) { pullRequest(number: $number) { id url headRefOid state isDraft } } }",
     ]);
     let response = graphql(executable, lookup)?;
     let pr = &response["data"]["repository"]["pullRequest"];
-    let canonical_url = identity::check(
-        executable,
-        project.path(),
-        url,
-        pr["url"].as_str(),
-        Duration::from_secs(10),
-    )?;
-    if pr["headRefOid"].as_str() != Some(head_oid) {
-        return Err(GitHubError::Command(
-            "The pull request head changed. Refresh the pull request and try again.".into(),
-        ));
-    }
+    let canonical_url = target.check_graphql_head(executable, project.path(), pr, head_oid)?;
     if pr["state"] != "OPEN" || (method.is_some() && pr["isDraft"] != false) {
         return Err(GitHubError::Command(
             "Auto-merge requires an open pull request ready for review.".into(),

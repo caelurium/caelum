@@ -1,4 +1,4 @@
-use super::{pull_request_url, validate_head};
+use super::{validate_head, PullRequestUrl};
 use reqwest::{blocking::Client, redirect::Policy, Url};
 use std::time::Duration;
 
@@ -8,11 +8,10 @@ pub struct ReviewImage(Url);
 
 impl ReviewImage {
     pub fn new(pr: &str, head: &str, source: &str) -> Option<Self> {
-        let pr = pull_request_url(pr).ok()?;
+        let pr = PullRequestUrl::parse(pr).ok()?;
         validate_head(head).ok()?;
         let image = Url::parse(source).ok()?;
-        let repository = pr.path().rsplit_once("/pull/")?.0;
-        if pr.host_str()? != "github.com"
+        if pr.host() != "github.com"
             || image.scheme() != "https"
             || image.host_str()? != "raw.githubusercontent.com"
             || image.port().is_some()
@@ -20,7 +19,9 @@ impl ReviewImage {
             || image.password().is_some()
             || image.query().is_some()
             || image.fragment().is_some()
-            || !image.path().starts_with(&format!("{repository}/{head}/"))
+            || !image
+                .path()
+                .starts_with(&format!("/{}/{head}/", pr.repository()))
         {
             return None;
         }

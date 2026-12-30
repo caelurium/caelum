@@ -41,6 +41,7 @@ fn transferred_details_keep_the_requested_review_and_cache_identity() {
 #[test]
 fn redirects_require_confirmation_from_the_original_repository() {
     let fixture = Fixture::new("cat repository.json");
+    let target = PullRequestUrl::parse(OLD).unwrap();
     for repository in [
         json!({"html_url": "https://git.example.com/previous/repo"}),
         json!({"html_url": "https://git.example.com/other/renamed"}),
@@ -50,32 +51,33 @@ fn redirects_require_confirmation_from_the_original_repository() {
         json!({}),
     ] {
         fs::write(fixture.0.join("repository.json"), repository.to_string()).unwrap();
-        let error = identity::check(
-            &fixture.0.join("gh"),
-            &fixture.0,
-            OLD,
-            Some(CANONICAL),
-            TEST_TIMEOUT,
-        )
-        .unwrap_err();
+        let error = target
+            .check(
+                &fixture.0.join("gh"),
+                &fixture.0,
+                Some(CANONICAL),
+                TEST_TIMEOUT,
+            )
+            .unwrap_err();
         assert!(error.to_string().contains("different pull request"));
     }
     let unavailable = Fixture::new("printf 'Authentication required' >&2\nexit 1");
-    assert!(identity::check(
-        &unavailable.0.join("gh"),
-        &unavailable.0,
-        OLD,
-        Some(CANONICAL),
-        TEST_TIMEOUT,
-    )
-    .unwrap_err()
-    .to_string()
-    .contains("Authentication required"));
+    assert!(target
+        .check(
+            &unavailable.0.join("gh"),
+            &unavailable.0,
+            Some(CANONICAL),
+            TEST_TIMEOUT,
+        )
+        .unwrap_err()
+        .to_string()
+        .contains("Authentication required"));
 }
 
 #[test]
 fn a_repository_redirect_cannot_change_the_host_or_pull_request_number() {
     let fixture = Fixture::new("touch called");
+    let target = PullRequestUrl::parse(OLD).unwrap();
     for returned in [
         None,
         Some("https://git.example.com/team/renamed/pull/44"),
@@ -87,27 +89,22 @@ fn a_repository_redirect_cannot_change_the_host_or_pull_request_number() {
         Some("https://user@git.example.com/team/renamed/pull/43"),
         Some("https://git.example.com/team/renamed/issues/43"),
     ] {
-        assert!(identity::check(
-            &fixture.0.join("gh"),
-            &fixture.0,
-            OLD,
-            returned,
-            TEST_TIMEOUT,
-        )
-        .unwrap_err()
-        .to_string()
-        .contains("different pull request"));
+        assert!(target
+            .check(&fixture.0.join("gh"), &fixture.0, returned, TEST_TIMEOUT)
+            .unwrap_err()
+            .to_string()
+            .contains("different pull request"));
     }
     assert!(!fixture.0.join("called").exists());
     assert_eq!(
-        identity::check(
-            &fixture.0.join("missing"),
-            &fixture.0,
-            OLD,
-            Some(OLD),
-            TEST_TIMEOUT
-        )
-        .unwrap(),
+        target
+            .check(
+                &fixture.0.join("missing"),
+                &fixture.0,
+                Some(OLD),
+                TEST_TIMEOUT
+            )
+            .unwrap(),
         OLD
     );
 }

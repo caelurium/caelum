@@ -44,10 +44,10 @@ pub(super) fn check_logs(
     check_name: &str,
     details_url: &str,
 ) -> Result<GitHubCheckLogs, GitHubError> {
-    let pr = pull_request_url(url)?;
+    let pr = PullRequestUrl::parse(url)?;
     validate_head(head_oid)?;
     let parsed_details = Url::parse(details_url).map_err(|_| GitHubError::InvalidUrl)?;
-    if parsed_details.host_str() != pr.host_str() {
+    if parsed_details.host_str() != Some(pr.host()) {
         return Err(GitHubError::Command(
             "Check details URL does not match the pull request host.".into(),
         ));
@@ -57,11 +57,15 @@ pub(super) fn check_logs(
             "Failure logs are only available for GitHub Actions workflow runs.".into(),
         )
     })?;
-    let segments = pull_request_segments(&pr);
-    let repo = format!("{}/{}", segments[0], segments[1]);
     let project = executable.project(project_path)?;
     let mut command = github_command(executable, project.path());
-    command.args(["run", "view", &run_id.to_string(), "--repo", &repo]);
+    command.args([
+        "run",
+        "view",
+        &run_id.to_string(),
+        "--repo",
+        pr.repository(),
+    ]);
     if let Some(job) = job_id {
         command.args(["--job", &job.to_string()]);
     }

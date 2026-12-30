@@ -1,5 +1,5 @@
 //! Best-effort, bounded disk cache. All callers run on service workers.
-use super::{pull_request_url, validate_head};
+use super::{validate_head, PullRequestUrl};
 use caelum_protocol::{GitHubPullRequestDetails, GitHubPullRequestFiles};
 use rusqlite::{params, Connection, Transaction};
 use serde::{de::DeserializeOwned, Serialize};
@@ -32,7 +32,7 @@ impl Cache {
     }
 
     pub(crate) fn load(&self, url: &str) -> Option<CachedReview> {
-        pull_request_url(url).ok()?;
+        PullRequestUrl::parse(url).ok()?;
         let mut db = self.open(false)?;
         let tx = db.transaction().ok()?;
         let details: GitHubPullRequestDetails = get(&tx, &key(url, "", "", 0))?;
@@ -78,7 +78,7 @@ impl Cache {
     }
 
     pub(crate) fn save_details(&self, details: &GitHubPullRequestDetails, observed: i64) {
-        if pull_request_url(&details.pull_request.url).is_ok()
+        if PullRequestUrl::parse(&details.pull_request.url).is_ok()
             && validate_head(&details.head_ref_oid).is_ok()
             && validate_head(&details.base_ref_oid).is_ok()
         {
@@ -97,7 +97,7 @@ impl Cache {
         page: u32,
         files: &GitHubPullRequestFiles,
     ) {
-        if pull_request_url(url).is_ok()
+        if PullRequestUrl::parse(url).is_ok()
             && validate_head(head).is_ok()
             && valid_page(files, &files.base_oid, page)
         {

@@ -30,6 +30,7 @@ pub use auto_merge::set_pull_request_auto_merge;
 pub use cache::CachedReview;
 pub use checks::{parse_actions_run, pull_request_check_logs};
 use host::Gh;
+use identity::PullRequestUrl;
 pub use image::ReviewImage;
 pub(crate) use worktree::{
     repo_pull_request_states, verify_merged_pull_request, MergedPullRequestCheck,
@@ -85,22 +86,41 @@ fn query_details(
     url: &str,
     timeout: Duration,
 ) -> Result<GitHubPullRequestDetails, GitHubError> {
-    pull_request_url(url)?;
+    let target = PullRequestUrl::parse(url)?;
     let project = executable.project(project_path.as_ref())?;
     let mut command = github_command(executable, project.path());
     command.args(["pr", "view", url, "--json", "number,title,url,isDraft,body,state,author,labels,baseRefName,baseRefOid,headRefName,headRefOid,mergeable,mergeStateStatus,additions,deletions,changedFiles,reviewDecision,statusCheckRollup,autoMergeRequest"]);
     let output = executable.output(command, timeout)?;
     let mut details: GitHubPullRequestDetails = serde_json::from_slice(&output)?;
-    identity::check(
+    target.check(
         executable,
         project.path(),
-        url,
         Some(&details.pull_request.url),
         timeout,
     )?;
 
     url.clone_into(&mut details.pull_request.url);
     Ok(details)
+}
+
+/// Validated PUT target shared by merge and update-branch requests.
+fn put_command(
+    executable: &(impl Gh + ?Sized),
+    project_path: &Path,
+    url: &str,
+    head_oid: &str,
+    action: &str,
+) -> Result<Command, GitHubError> {
+    let target = PullRequestUrl::parse(url)?;
+    validate_head(head_oid)?;
+    let project = executable.project(project_path)?;
+    let mut command = target.api(executable, project.path());
+    command.args([
+        "--method",
+        "PUT",
+        &format!("{}/{action}", target.endpoint()),
+    ]);
+    Ok(command)
 }
 
 pub fn merge_pull_request(
@@ -127,11 +147,7 @@ fn merge_request(
     head_oid: &str,
     timeout: Duration,
 ) -> Result<(), GitHubError> {
-    let parsed = pull_request_url(url)?;
-    validate_head(head_oid)?;
-    let segments = pull_request_segments(&parsed);
-    let project = executable.project(project_path.as_ref())?;
-    let mut command = github_command(executable, project.path());
+    let mut command = put_command(executable, project_path.as_ref(), url, head_oid, "merge")?;
     let method = match method {
         GitHubMergeMethod::Merge => "merge",
         GitHubMergeMethod::Squash => "squash",
@@ -139,15 +155,6 @@ fn merge_request(
     };
 
     command.args([
-        "api",
-        "--hostname",
-        parsed.host_str().ok_or(GitHubError::InvalidUrl)?,
-        "--method",
-        "PUT",
-        &format!(
-            "repos/{}/{}/pulls/{}/merge",
-            segments[0], segments[1], segments[3]
-        ),
         "-f",
         &format!("merge_method={method}"),
         "-f",
@@ -182,24 +189,8 @@ fn update_branch_request(
     head_oid: &str,
     timeout: Duration,
 ) -> Result<(), GitHubError> {
-    let parsed = pull_request_url(url)?;
-    validate_head(head_oid)?;
-    let segments = pull_request_segments(&parsed);
-    let project = executable.project(project_path)?;
-    let mut command = github_command(executable, project.path());
-    command.args([
-        "api",
-        "--hostname",
-        parsed.host_str().ok_or(GitHubError::InvalidUrl)?,
-        "--method",
-        "PUT",
-        &format!(
-            "repos/{}/{}/pulls/{}/update-branch",
-            segments[0], segments[1], segments[3]
-        ),
-        "-f",
-        &format!("expected_head_sha={head_oid}"),
-    ]);
+    let mut command = put_command(executable, project_path, url, head_oid, "update-branch")?;
+    command.args(["-f", &format!("expected_head_sha={head_oid}")]);
     executable.output(command, timeout)?;
     Ok(())
 }
@@ -210,35 +201,6 @@ fn validate_head(head_oid: &str) -> Result<(), GitHubError> {
         return Err(GitHubError::InvalidHead);
     }
     Ok(())
-}
-
-fn pull_request_url(url: &str) -> Result<reqwest::Url, GitHubError> {
-    let parsed = reqwest::Url::parse(url).map_err(|_| GitHubError::InvalidUrl)?;
-    let segments: Vec<_> = parsed
-        .path_segments()
-        .ok_or(GitHubError::InvalidUrl)?
-        .collect();
-    if parsed.scheme() != "https"
-        || parsed.host_str().is_none()
-        || !parsed.username().is_empty()
-        || parsed.password().is_some()
-        || parsed.query().is_some()
-        || parsed.fragment().is_some()
-        || segments.len() != 4
-        || segments[0].is_empty()
-        || segments[1].is_empty()
-        || segments[2] != "pull"
-        || segments[3].parse::<u64>().unwrap_or(0) == 0
-    {
-        return Err(GitHubError::InvalidUrl);
-    }
-    Ok(parsed)
-}
-
-fn pull_request_segments(url: &reqwest::Url) -> Vec<&str> {
-    url.path_segments()
-        .expect("validated pull request URL")
-        .collect()
 }
 
 fn query_pull_request(
