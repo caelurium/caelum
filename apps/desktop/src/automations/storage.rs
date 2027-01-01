@@ -269,10 +269,9 @@ pub(super) fn view(a: &super::State, k: &Kit) -> El {
                             .gap(3.)
                             .pl(20.)
                             .child(
-                                ui::metadata(item.root.display().to_string(), k)
+                                ui::selectable_metadata(item.root.display().to_string(), k)
                                     .wrap()
-                                    .w_full()
-                                    .selectable(true),
+                                    .w_full(),
                             )
                             .child(meta),
                     );

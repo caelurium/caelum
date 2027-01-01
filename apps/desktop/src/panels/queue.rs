@@ -350,9 +350,8 @@ fn queued_messages(s: &Workspace, k: &Kit, index: usize) -> El {
         if let Some(error) = item.error() {
             let action = if item.removing() { "remove" } else { "queue" };
             list = list.child(
-                ui::caption(format!("Couldn’t {action} message: {error}"), k)
+                ui::selectable_caption(format!("Couldn’t {action} message: {error}"), k)
                     .color(k.c.danger.fg)
-                    .selectable(true)
                     .pl(24.)
                     .pb(4.)
                     .role("alert"),

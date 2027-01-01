@@ -272,7 +272,7 @@ fn composer(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {
         )
         .description("Enter to start a new session · Shift+Enter for a new line")
         .color(k.c.text_base)
-        .selection_color(k.selection())
+        .selection_color(crate::theme::selection(k))
         .w_full()
         .edit_menu_changed(
             "home-draft",

@@ -1,7 +1,7 @@
 //! Paint VT cells at the same pitch the PTY was sized for.
 use std::hash::{DefaultHasher, Hash, Hasher};
 
-use rune::{Color, El, GridRow, Shape, Span, TextStyle, text};
+use rune::{Color, El, GridRow, Shape, Span, TextStyle};
 use rune_kit::Kit;
 
 mod graphics;
@@ -50,7 +50,7 @@ pub(crate) fn screen(tab: &super::Tab, cells: Cells, focused: bool, k: &Kit) -> 
         cells.scale.to_bits(),
         rune::text::font_epoch(),
         &k.c,
-        k.selection(),
+        crate::theme::selection(k),
         k.alpha(k.c.text_base, 0.32),
     )
         .hash(&mut appearance);
@@ -176,13 +176,11 @@ impl SelectableLine {
     }
 
     fn view(self, cells: Cells, k: &Kit) -> El {
-        text(self.text)
+        crate::ui::selectable(self.text, k)
             .font(cells.font)
             .spans(self.spans)
             .color(Color::TRANSPARENT)
-            .selection_color(k.selection())
             .nowrap()
-            .selectable(true)
             .w_full()
             .h(CELL_H)
             .clip_rounded(0.0)

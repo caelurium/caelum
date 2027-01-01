@@ -426,11 +426,7 @@ pub fn compaction(
             .child(line()),
     );
     if !entry.error.is_empty() {
-        body = body.child(
-            ui::caption(&entry.error, k)
-                .color(k.c.danger.fg)
-                .selectable(true),
-        );
+        body = body.child(ui::selectable_caption(&entry.error, k).color(k.c.danger.fg));
     }
     if expanded {
         let copy = summary.clone();

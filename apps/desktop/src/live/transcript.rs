@@ -40,11 +40,10 @@ pub fn transcript(s: &Workspace, k: &Kit, reduced: bool, padding: f32, layers: &
     }
     if let Some(error) = &live.app.error {
         content = content.child(
-            text(error.clone())
+            ui::selectable(error.clone(), k)
                 .font(k.ty.ui)
                 .color(k.c.text_accent)
-                .wrap()
-                .selectable(true),
+                .wrap(),
         );
     }
     content
@@ -95,7 +94,8 @@ fn render(
             l.remote.reading_place(&link.thread),
         ),
     };
-    let mut viewport = viewport(format!("{prefix}-transcript-{key}"), split);
+    let key = format!("{prefix}-transcript-{key}");
+    let mut viewport = super::selection::observe(viewport(split), key, owner.clone(), split);
     let frame = place.and_then(|p| super::reading::ScrollFrame::new(owner.clone(), p.current()));
     if let Some(place) = place {
         let position = place.position.clone();
@@ -337,9 +337,8 @@ fn session_rows(
     })
 }
 
-fn viewport(key: String, split: bool) -> El {
+fn viewport(split: bool) -> El {
     col()
-        .key(key)
         // Switching threads replaces the viewport. Let growth handle new rows
         // without replaying an entrance on the thread's existing history.
         .transition(rune::Transition::none())

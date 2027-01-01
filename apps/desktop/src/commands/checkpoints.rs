@@ -420,13 +420,12 @@ fn render_diff(patch: &str, k: &Kit) -> El {
             (rune::Color::TRANSPARENT, k.c.text_base)
         };
         rows = rows.child(
-            row().w_full().px(10.0).py(1.0).fill(fill).child(
-                text(line)
-                    .font(k.ty.mono)
-                    .color(color)
-                    .wrap()
-                    .selectable(true),
-            ),
+            row()
+                .w_full()
+                .px(10.0)
+                .py(1.0)
+                .fill(fill)
+                .child(ui::selectable(line, k).font(k.ty.mono).color(color).wrap()),
         );
     }
     rows

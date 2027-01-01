@@ -84,7 +84,7 @@ pub(super) fn search(b: &Browser, count: usize, loading: bool, creating: bool, k
                 .label(label)
                 .placeholder(format!("{label}…"), k.c.text_muted)
                 .color(k.c.text_base)
-                .selection_color(k.selection())
+                .selection_color(crate::theme::selection(k))
                 .min_w(0.)
                 .grow(1.)
                 .h(30.)

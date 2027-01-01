@@ -132,6 +132,10 @@ pub(crate) const SCENES: &[Scene] = &[
     ("turn-summary", |s| scene(s, "turn-summary")),
     ("turn-summary-compact", |s| scene(s, "turn-summary-compact")),
     ("message-actions", |s| turns::message_actions(s)),
+    ("vercel-message-actions", |s| {
+        turns::message_actions(s);
+        scene(s, "vercel");
+    }),
     ("steering", |s| turns::steering(s)),
     ("work-fold", |s| super::work::fold(s, "work-fold")),
     ("work-fold-codex", super::work::codex),

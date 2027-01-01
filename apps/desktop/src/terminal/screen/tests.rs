@@ -101,6 +101,11 @@ fn selection_uses_terminal_columns_and_copies_the_original_unicode() {
         rt.pointer_move(start + 6. * width, 10.);
         rt.pointer_up(start + 6. * width, 10.);
         assert_eq!(rt.selected_text().as_deref(), Some("result"), "{prefix}");
+        let frame = rt.frame_snapshot(0.);
+        assert!(frame.snapshot.commands.iter().any(|paint| matches!(paint,
+            rune::runtime::PaintCommand::Fill { role: "selection", color, .. }
+                if *color == crate::theme::selection(&crate::theme::kit(true))
+        )));
         rt.pointer_down(1., 10.);
         rt.pointer_move(150., 30.);
         rt.pointer_up(150., 30.);

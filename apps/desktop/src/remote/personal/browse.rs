@@ -306,7 +306,7 @@ fn panel(browser: &Browser, k: &Kit) -> El {
                             .font(k.ty.small_medium)
                             .color(k.c.danger.fg),
                     )
-                    .child(ui::caption(error, k).selectable(true))
+                    .child(ui::selectable_caption(error, k))
                     .children(can_retry.then(|| {
                         row().w_full().justify_end().child(
                             ui::Button::new("Retry")

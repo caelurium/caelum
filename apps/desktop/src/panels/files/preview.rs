@@ -100,9 +100,8 @@ fn binary(s: &Workspace, k: &Kit, project: &str, path: &str, size: u64, bytes: &
                     stick_bottom: false,
                 })
                 .child(
-                    ui::metadata(dump, k)
+                    ui::selectable_metadata(dump, k)
                         .color(k.c.text_base)
-                        .selectable(true)
                         .wrap()
                         .padding(8.)
                         .key("binary-preview"),
@@ -141,12 +140,11 @@ fn unavailable(s: &Workspace, k: &Kit, project: &str, path: &str, error: &str) -
         .center()
         .gap(8.)
         .child(
-            ui::caption(error, k)
+            ui::selectable_caption(error, k)
                 .color(k.c.danger.fg)
                 .wrap_anywhere()
                 .max_lines(3)
-                .help(error)
-                .selectable(true),
+                .help(error),
         )
         .child(
             Button::new("Retry")
@@ -445,6 +443,7 @@ fn source(
         move |s: &mut Workspace| &mut live_mut(s).panels.documents.get_mut(&edit).unwrap().diff,
     )
     .key(key)
+    .look(crate::theme::diff_look(k))
     .syntax_theme(crate::theme::syntax(k))
     .file_header(|_, _, _| rune::el())
     .on_select(move |s: &mut Workspace, range, _| {

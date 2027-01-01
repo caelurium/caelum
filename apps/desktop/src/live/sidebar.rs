@@ -637,7 +637,7 @@ fn search_key(s: &mut Workspace, ev: &KeyEvent, tx: &mut Tx) -> bool {
     true
 }
 
-fn open_search(s: &mut Workspace, tx: &mut Tx) {
+pub(super) fn open_search(s: &mut Workspace, tx: &mut Tx) {
     s.set_sidebar_visible(true);
     let l = live_mut(s);
     l.panels.searching_sessions = true;

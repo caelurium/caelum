@@ -437,11 +437,10 @@ pub fn panel(s: &Workspace, k: &Kit) -> El {
         RunState::Idle => {}
         RunState::Failed { error, .. } => {
             body = body.child(
-                text(error.clone())
+                ui::selectable(error.clone(), k)
                     .font(k.ty.mono)
                     .color(k.c.danger.fg)
-                    .wrap()
-                    .selectable(true),
+                    .wrap(),
             );
         }
         RunState::Running {
@@ -471,13 +470,7 @@ pub fn panel(s: &Workspace, k: &Kit) -> El {
                     .w_full()
                     .max_h(420.0)
                     .scroll(ScrollSpec { stick_bottom: true })
-                    .child(
-                        text(display)
-                            .font(k.ty.mono)
-                            .color(k.c.text_base)
-                            .wrap_anywhere()
-                            .selectable(true),
-                    )
+                    .child(ui::selectable(display, k).font(k.ty.mono).wrap_anywhere())
                     .scroll_bar(k),
             );
         }

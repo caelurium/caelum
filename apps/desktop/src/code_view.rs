@@ -170,13 +170,10 @@ pub fn snapshot(content: &str, path: &str, first: usize, k: &rune_kit::Kit) -> r
                     .a11y_hidden(),
             )
             .child(
-                text(content)
+                crate::ui::selectable(content, k)
                     .key("attachment-preview-text")
                     .font(font)
-                    .color(k.c.text_base)
-                    .spans(spans)
-                    .selection_color(k.selection())
-                    .selectable(true),
+                    .spans(spans),
             )
     };
     col()

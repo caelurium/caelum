@@ -370,8 +370,10 @@ pub(crate) fn view(s: &Workspace, k: &Kit, inset: f32) -> El {
             .children((!is_current).then(|| ui::caption("Original file kept · queues paused", k)))
             .child(actions);
         if let Some(path) = &state.exported {
-            body = body
-                .child(ui::caption(format!("Exported to {}", path.display()), k).selectable(true));
+            body = body.child(ui::selectable_caption(
+                format!("Exported to {}", path.display()),
+                k,
+            ));
         }
     } else if state.error.is_none() {
         body = body

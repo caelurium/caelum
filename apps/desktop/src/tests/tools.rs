@@ -346,6 +346,8 @@ fn long_tool_output_preserves_copy_selection_scrolling_and_expansion_anchor() {
     rt.pointer_up(x + 110.0, y + 10.0);
     let selected = rt.selected_text().expect("tool output remains selectable");
     assert!(!selected.is_empty() && raw.contains(&selected));
+    advance(&mut rt, 0.1);
+    assert!(rt.find("selection-popover").is_some());
     key(
         &mut rt,
         Key::Command('c'),
@@ -362,6 +364,7 @@ fn long_tool_output_preserves_copy_selection_scrolling_and_expansion_anchor() {
     advance(&mut rt, 0.3);
     assert!(element(&rt, text).rect[1] < text_y - 50.0);
     assert!((element(&rt, "tool-0-opencode-tool-run").rect[1] - header_y).abs() < 1.0);
+    assert!(rt.find("selection-popover").is_none());
 
     let toggle_y = element(&rt, toggle).rect[1];
     click(&mut rt, toggle);
@@ -701,6 +704,14 @@ fn inline_patch_navigation_copy_and_selection_survive_theme_changes() {
             advance(&mut rt, 0.8);
             let palette = crate::theme::appearance(dark, family, "theme");
             assert_eq!(element(&rt, &view).fill, palette.c.surface_base);
+            let selected =
+                rune_kit::over(crate::theme::selection(&palette), palette.c.surface_base);
+            assert!(
+                rt.elements().iter().any(|e| {
+                    !e.exiting && e.path.contains(&view) && e.fill == selected && e.visible[3] > 0.
+                }),
+                "{family} dark={dark}: selected line"
+            );
             let header = rt
                 .elements()
                 .into_iter()

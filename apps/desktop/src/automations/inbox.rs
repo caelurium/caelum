@@ -122,11 +122,9 @@ fn result(run: &RunView, expanded: bool, compact: bool, k: &Kit) -> El {
                 .py(6.)
                 .gap(5.)
                 .children((!run.detail.trim().is_empty()).then(|| {
-                    text(run.detail.trim())
+                    ui::selectable(run.detail.trim(), k)
                         .font(k.ty.ui)
-                        .color(k.c.text_base)
                         .wrap_anywhere()
-                        .selectable(true)
                         .key(format!("automation-detail-{}", run.id))
                 }))
                 .child(
@@ -136,9 +134,8 @@ fn result(run: &RunView, expanded: bool, compact: bool, k: &Kit) -> El {
                         .flex_wrap()
                         .gap(8.)
                         .child(
-                            ui::caption(format::run_context(run), k)
+                            ui::selectable_caption(format::run_context(run), k)
                                 .wrap_anywhere()
-                                .selectable(true)
                                 .min_w(0.)
                                 .grow(1.),
                         )

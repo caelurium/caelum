@@ -7,6 +7,10 @@ pub(crate) const TERMINAL_SHORTCUT_LABEL: &str = if cfg!(target_os = "macos") {
 };
 
 pub(super) fn preview(s: &mut Workspace, ev: &KeyEvent, tx: &mut Tx) -> bool {
+    if ev.key == Key::Escape && live::selection::dismiss(s) {
+        tx.clear_text_selection();
+        return true;
+    }
     if ui::tabs::dismiss_preview(s, tx) && ev.key == Key::Escape {
         return true;
     }

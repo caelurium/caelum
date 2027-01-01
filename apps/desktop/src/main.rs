@@ -247,11 +247,10 @@ fn transcript(
             let mut tool = col().w_full().gap(8.0).child(toggle.self_start());
             if turn.expanded() {
                 tool = tool.child(
-                    text(s.sample.output.clone())
+                    ui::selectable(s.sample.output.clone(), k)
                         .font(k.ty.mono)
                         .color(k.c.text_muted)
                         .wrap()
-                        .selectable(true)
                         .padding(12.0)
                         .fill(k.c.layer_01)
                         .radius(8.0),
@@ -323,7 +322,7 @@ fn composer(s: &Workspace, k: &Kit, padding: f32, wide: bool, layers: &mut Vec<E
         .label("Message")
         .placeholder("Message the sample workspace…", k.c.text_muted)
         .color(k.c.text_base)
-        .selection_color(k.selection())
+        .selection_color(theme::selection(k))
         .w_full()
         .on_edit(|s: &mut Workspace| &mut s.active_mut().draft)
         .on_input_key(on_key)
@@ -652,6 +651,7 @@ fn window(s: &Workspace, cx: &mut Cx<Workspace>, k: Kit, glass: bool) -> El {
     .build(&shell_kit)
     .fill(rune::Color::TRANSPARENT);
     if s.live.is_some() {
+        layers.extend(live::selection::view(s, cx, &k));
         live::overlays(s, &k, &mut layers);
         panels::overlays(s, &k, &mut layers);
         models::overlay(s, &k, &mut layers);

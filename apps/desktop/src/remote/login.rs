@@ -350,12 +350,7 @@ pub(crate) fn view(s: &Workspace, k: &Kit) -> El {
                             .center_y()
                             .gap(8.0)
                             .child(ui::caption("Device code", k))
-                            .child(
-                                text(code)
-                                    .font(k.ty.mono)
-                                    .color(k.c.text_base)
-                                    .selectable(true),
-                            )
+                            .child(ui::selectable(code, k).font(k.ty.mono))
                             .child(rune::el().grow(1.0))
                             .child(
                                 ui::Button::new("Copy code")
@@ -366,7 +361,7 @@ pub(crate) fn view(s: &Workspace, k: &Kit) -> El {
                             ),
                     );
                 } else {
-                    body = body.child(ui::caption(instructions, k).selectable(true));
+                    body = body.child(ui::selectable_caption(instructions, k));
                 }
             }
             body = body.child(
@@ -380,13 +375,12 @@ pub(crate) fn view(s: &Workspace, k: &Kit) -> El {
                     .radius(7.0)
                     .fill(k.c.layer_01)
                     .child(
-                        text(url)
+                        ui::selectable(url, k)
                             .font(k.ty.small)
                             .color(if safe { k.c.text_base } else { k.c.danger.fg })
                             .truncate()
                             .grow(1.0)
-                            .min_w(0.0)
-                            .selectable(true),
+                            .min_w(0.0),
                     )
                     .children(safe.then(|| {
                         let open = url.to_owned();
@@ -434,11 +428,10 @@ pub(crate) fn view(s: &Workspace, k: &Kit) -> El {
                     .color(k.c.danger.fg),
             )
             .child(
-                text(error)
+                ui::selectable(error, k)
                     .font(k.ty.small)
                     .color(k.c.danger.fg)
-                    .wrap()
-                    .selectable(true),
+                    .wrap(),
             ),
         Phase::Expired => body.child(
             text("The device code expired")

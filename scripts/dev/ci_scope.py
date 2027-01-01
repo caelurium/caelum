@@ -59,6 +59,7 @@ SCENES = {
     "live/sidebar": ("sidebar-chats", "session-feed-current", "session-feed-drag", "session-feed-many"),
     "live/composer": ("composer-attachments", "composer-split", "composer-queued"),
     "live/navigation": ("sidebar-chats", "sidebar-projects", "project-switcher"),
+    "live/selection": ("selection", "vercel-selection"),
     "live/transcript": ("work-fold", "tool-running", "message-actions", "math", "vercel-math"),
     "models": ("models", "models-settings"),
     "overview": ("overview-sidebar", "overview-pr-list", "overview-long"),

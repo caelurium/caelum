@@ -420,11 +420,9 @@ pub(super) fn timeline_row(
                 .w_full()
                 .gap(8.0)
                 .child(
-                    text(format!("Unsent message\n{prompt}"))
+                    ui::selectable(format!("Unsent message\n{prompt}"), k)
                         .font(k.ty.ui)
-                        .color(k.c.text_base)
-                        .wrap()
-                        .selectable(true),
+                        .wrap(),
                 )
                 .child(
                     Button::new("Restore unsent message")
@@ -505,13 +503,12 @@ pub(super) fn timeline_row(
                         .radius(6.0)
                         .fill(ui::tonal_fill(k))
                         .child(
-                            text(prompt.description.clone())
+                            ui::selectable(prompt.description.clone(), k)
                                 .key(format!("approval-description-text-{}", prompt.attempt))
                                 .font(k.ty.mono)
                                 .color(k.c.text_muted)
                                 .wrap_anywhere()
-                                .w_full()
-                                .selectable(true),
+                                .w_full(),
                         )
                 }))
                 .child(crate::live::approval_rules::actions(live, prompt, k)),

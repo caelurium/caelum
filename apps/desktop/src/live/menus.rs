@@ -388,12 +388,7 @@ fn worktree_confirmation(l: &Live, k: &Kit, layers: &mut Vec<El>) {
                                 .w_full()
                                 .wrap(),
                         )
-                        .child(
-                            ui::metadata(&changes.path, k)
-                                .wrap()
-                                .w_full()
-                                .selectable(true),
-                        )
+                        .child(ui::selectable_metadata(&changes.path, k).wrap().w_full())
                         .child(
                             text(warning)
                                 .mt(8.)
@@ -411,12 +406,11 @@ fn worktree_confirmation(l: &Live, k: &Kit, layers: &mut Vec<El>) {
                                     20.,
                                     move |_: &Workspace, i| format!("discard-{request}-{i}").into(),
                                     move |_: &Workspace, i| {
-                                        ui::metadata(&paths[i], &kit)
+                                        ui::selectable_metadata(&paths[i], &kit)
                                             .w_full()
                                             .h(20.)
                                             .truncate()
                                             .help_when_truncated(&paths[i])
-                                            .selectable(true)
                                     },
                                 ),
                         )

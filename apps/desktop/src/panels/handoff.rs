@@ -385,7 +385,7 @@ impl Form {
                     text_input(editor, k.ty.ui)
                         .label("Handoff Markdown")
                         .color(k.c.text_base)
-                        .selection_color(k.selection())
+                        .selection_color(crate::theme::selection(k))
                         .w_full()
                         .edit_menu("handoff-editor", |s| form(s)?.review.as_mut()),
                     1,
