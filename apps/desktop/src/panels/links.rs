@@ -41,7 +41,9 @@ pub(crate) fn open_chat_link(s: &mut Workspace, owner: &FeedSession, url: &str, 
 }
 
 pub(super) fn open_file_link(s: &mut Workspace, project: &str, base: &str, url: &str, tx: &mut Tx) {
-    if external(url, tx) {
+    if external(url, tx)
+        || !super::files::sync_document(live_mut(s)).is_some_and(|(p, f)| p == project && f == base)
+    {
         return;
     }
     open(s, project, Some(base), url, None);
@@ -214,5 +216,108 @@ fn hex_value(byte: u8) -> Option<u8> {
         b'a'..=b'f' => Some(byte - b'a' + 10),
         b'A'..=b'F' => Some(byte - b'A' + 10),
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::panels::{chat_preview, inspector_project};
+    use caelum_core::application::{Command, Provider, Scope, Task};
+
+    fn general() -> Workspace {
+        let mut s = Workspace::live(None);
+        let app = &mut live_mut(&mut s).app;
+        let index = app.new_session(Scope {
+            project: "/scratch".into(),
+            provider: Provider::OpenCode,
+        });
+        app.sessions[index].unbound = true;
+        app.select(index);
+        s
+    }
+
+    #[test]
+    fn general_links_read_only_the_requested_file_and_keep_the_first_line() {
+        for suffix in ["#L10", "#L10-L20", ":10"] {
+            let mut s = general();
+            let url = format!("file://localhost/tmp/plan%20A.md{suffix}");
+            open_link(&mut s, 0, &url, &mut Tx::default());
+            let l = live_mut(&mut s);
+            assert_eq!(inspector_project(l), None);
+            assert_eq!(
+                l.panels.pending_line,
+                Some(("/scratch".into(), "/tmp/plan A.md".into(), 10))
+            );
+            let tasks = l
+                .app
+                .commands()
+                .into_iter()
+                .filter_map(|(_, command)| match command {
+                    Command::Task(task) => Some(task),
+                    _ => None,
+                })
+                .collect::<Vec<_>>();
+            assert!(matches!(&tasks[..], [Task::File { project, path }]
+                if project == "/scratch" && path == "/tmp/plan A.md"));
+            let checkout = &l.app.services.checkouts["/scratch"];
+            assert!(checkout.tabs.is_empty() && checkout.selected_file.is_none());
+        }
+    }
+
+    #[test]
+    fn general_links_preserve_traversal_and_remote_checkout_boundaries() {
+        let mut s = general();
+        let mut tx = Tx::default();
+        open_link(&mut s, 0, "file:///scratch/docs/guide.md", &mut tx);
+        for url in ["file:///tmp/%2E%2E/secret", "../secret", "ftp://host/file"] {
+            open_link(&mut s, 0, url, &mut tx);
+        }
+        open_file_link(&mut s, "/scratch", "docs/guide.md", "../../secret", &mut tx);
+        assert_eq!(
+            chat_preview(live(&s)),
+            Some(&("/scratch".into(), "docs/guide.md".into()))
+        );
+        let l = live_mut(&mut s);
+        l.app.sessions[0].scope.project = caelum_core::remote::native::project_key("remote");
+        l.sync_panels();
+        l.app.commands();
+        open_link(&mut s, 0, "file:///tmp/local.md", &mut tx);
+        assert!(chat_preview(live(&s)).is_none());
+        assert!(live_mut(&mut s).app.commands().is_empty());
+    }
+
+    #[test]
+    fn a_preview_belongs_to_the_focused_chat_even_when_sessions_share_a_directory() {
+        let mut s = general();
+        let l = live_mut(&mut s);
+        let other = l
+            .app
+            .new_background_session(l.app.sessions[0].scope.clone());
+        l.app.sessions[other].unbound = true;
+        l.app.open_file("/scratch".into(), "existing.rs".into());
+        open_link(&mut s, 0, "file:///tmp/notes.md#L12", &mut Tx::default());
+        let l = live_mut(&mut s);
+        l.sync_panels();
+        assert_eq!(l.panels.active_document.as_ref(), chat_preview(l));
+        l.app.select(other);
+        l.sync_panels();
+        assert!(l.panels.active_document.is_none());
+        assert!(l.panels.pending_line.is_none());
+        l.app.sessions[other].unbound = false;
+        l.sync_panels();
+        open_file_link(
+            &mut s,
+            "/scratch",
+            "/tmp/notes.md",
+            "stale.rs",
+            &mut Tx::default(),
+        );
+        let l = live(&s);
+        assert_eq!(
+            l.panels.active_document,
+            Some(("/scratch".into(), "existing.rs".into()))
+        );
+        assert_eq!(l.app.services.checkouts["/scratch"].tabs, ["existing.rs"]);
     }
 }

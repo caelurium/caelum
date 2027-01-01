@@ -125,7 +125,8 @@ impl Scope {
             file: project
                 .as_ref()
                 .and_then(|p| l.app.services.checkouts.get(p))
-                .and_then(|c| c.selected_file.clone()),
+                .and_then(|c| c.selected_file.clone())
+                .or_else(|| panels::chat_preview(l).map(|(_, path)| path.clone())),
             project,
             review: l.panels.review.clone(),
             background: l.app.window_background,

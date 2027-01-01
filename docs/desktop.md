@@ -803,6 +803,10 @@ the active checkout. Use **Files** to search by filename or content and attach
 context; use **Changes** for edits not yet committed. For PR feedback, open the
 pull request in the main review screen.
 
+In a General chat, click a local `file://` link to preview the file in **Files**.
+Markdown opens rendered; a line link such as `#L10` opens the source at that line.
+Following a relative link replaces the preview. Switching chats closes it.
+
 In the [file tree](design/previews/rune-dark-files-tree.png), use ←/→ to close
 and open folders. The open file stays highlighted until you choose another.
 Hover over a shortened name for its full path. A dot marks folded folders with

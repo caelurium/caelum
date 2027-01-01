@@ -113,13 +113,12 @@ fn binary(s: &Workspace, k: &Kit, project: &str, path: &str, size: u64, bytes: &
 // A single file lends its tab to the toolbar. Keep it closable during slow
 // remote reads and after a failed read or decode, before any actions exist.
 fn pending(s: &Workspace, k: &Kit, project: &str, body: El) -> El {
-    let checkout = &live(s).app.services.checkouts[project];
     col()
         .w_full()
         .grow(1.)
         .min_h(0.)
         .gap(4.)
-        .children((checkout.tabs.len() == 1).then(|| super::tabs(s, k, project, checkout)))
+        .children(super::inline_tab(s, k, project))
         .child(body)
 }
 
@@ -325,6 +324,56 @@ fn document(
 }
 
 fn actions(s: &Workspace, k: &Kit, project: &str, path: &str, media_actions: Option<El>) -> El {
+    let refresh = Task::file_preview(project, path);
+    let tab = super::inline_tab(s, k, project);
+    let single = tab.is_some();
+    let attachment = if refresh.pdf_preview() {
+        Some(ui::caption("Page 1", k))
+    } else if super::chat_preview(live(s)).is_some() {
+        None
+    } else {
+        let compact = single
+            && rune::memo::window_layout("file-search-bar")
+                .is_some_and(|r| r[2] < if media_actions.is_some() { 350. } else { 310. });
+        Some(attach_button(
+            s,
+            k,
+            project,
+            path,
+            refresh.visual_preview(),
+            compact,
+        ))
+    };
+    row()
+        .w_full()
+        .gap(4.0)
+        .center_y()
+        .children(tab.map(|tab| tab.grow(1.)))
+        .children(attachment)
+        .children((!single).then(|| rune::el().grow(1.0)))
+        .child(
+            quiet_button(&ui::REFRESH, "Refresh preview")
+                .disabled(live(s).app.services.busy(&refresh))
+                .on_press(move |s: &mut Workspace| live_mut(s).app.task(refresh.clone()))
+                .build(k)
+                .key("refresh-file-preview"),
+        )
+        .child(media_actions.unwrap_or_else(|| {
+            quiet_button(&glyphs::SEARCH, "Find in file · ⌘F")
+                .on_press(|s: &mut Workspace| live_mut(s).panels.open_find())
+                .build(k)
+                .key("find-in-file")
+        }))
+}
+
+fn attach_button(
+    s: &Workspace,
+    k: &Kit,
+    project: &str,
+    path: &str,
+    raster: bool,
+    compact: bool,
+) -> El {
     let draft = Draft::for_file(live(s), project);
     let has_selection = live(s)
         .panels
@@ -332,11 +381,6 @@ fn actions(s: &Workspace, k: &Kit, project: &str, path: &str, media_actions: Opt
         .as_ref()
         .is_some_and(|selection| selection.project == project && selection.path == path);
     let owner = (project.to_owned(), path.to_owned());
-    let refresh = Task::file_preview(project, path);
-    let pdf = refresh.pdf_preview();
-    let raster = refresh.visual_preview();
-    let checkout = &live(s).app.services.checkouts[project];
-    let single = checkout.tabs.len() == 1;
     let label = if has_selection {
         "Add selection"
     } else {
@@ -380,9 +424,6 @@ fn actions(s: &Workspace, k: &Kit, project: &str, path: &str, media_actions: Opt
         );
         draft.attach_snapshot(live, &owner.0, attachment);
     };
-    let compact = single
-        && rune::memo::window_layout("file-search-bar")
-            .is_some_and(|r| r[2] < if media_actions.is_some() { 350. } else { 310. });
     let add = if compact {
         quiet_button(&crate::PLUS, label)
             .disabled(disabled)
@@ -399,30 +440,7 @@ fn actions(s: &Workspace, k: &Kit, project: &str, path: &str, media_actions: Opt
             .h(28.)
             .px(6.)
     };
-    row()
-        .w_full()
-        .gap(4.0)
-        .center_y()
-        .children(single.then(|| super::tabs(s, k, project, checkout).grow(1.)))
-        .child(if pdf {
-            ui::caption("Page 1", k)
-        } else {
-            add.key("attach-preview")
-        })
-        .children((!single).then(|| rune::el().grow(1.0)))
-        .child(
-            quiet_button(&ui::REFRESH, "Refresh preview")
-                .disabled(live(s).app.services.busy(&refresh))
-                .on_press(move |s: &mut Workspace| live_mut(s).app.task(refresh.clone()))
-                .build(k)
-                .key("refresh-file-preview"),
-        )
-        .child(media_actions.unwrap_or_else(|| {
-            quiet_button(&glyphs::SEARCH, "Find in file · ⌘F")
-                .on_press(|s: &mut Workspace| live_mut(s).panels.open_find())
-                .build(k)
-                .key("find-in-file")
-        }))
+    add.key("attach-preview")
 }
 
 fn source(

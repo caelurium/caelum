@@ -54,7 +54,7 @@ fn has_key(rt: &Runtime<Workspace>, key: &str) -> bool {
         .any(|element| !element.exiting && element.key.as_deref() == Some(key))
 }
 
-fn click_text(rt: &mut Runtime<Workspace>, text: &str) {
+pub(super) fn click_text(rt: &mut Runtime<Workspace>, text: &str) {
     let element = rt
         .elements()
         .into_iter()
