@@ -403,10 +403,10 @@ pub(super) fn about(s: &Workspace, k: &Kit) -> El {
                         row()
                             .gap(8.0)
                             .center_y()
-                            .child(
-                                ui::caption(format!("Version {}", env!("CARGO_PKG_VERSION")), k)
-                                    .selectable(true),
-                            )
+                            .child(ui::selectable_caption(
+                                format!("Version {}", env!("CARGO_PKG_VERSION")),
+                                k,
+                            ))
                             .child(ui::caption("·", k))
                             .child(ui::caption(format!("{platform} · {architecture}"), k)),
                     ),
@@ -483,7 +483,7 @@ pub(super) fn about(s: &Workspace, k: &Kit) -> El {
     if let Some(error) = live(s).app.services.error(&Task::ImportSettings {
         path: String::new(),
     }) {
-        body = body.child(ui::caption(error, k).color(k.c.danger.fg).selectable(true));
+        body = body.child(ui::selectable_caption(error, k).color(k.c.danger.fg));
     }
     body
 }

@@ -160,7 +160,7 @@ pub(super) fn results(s: &Workspace, scope: &Scope, k: &Kit) -> Option<El> {
                 .child(ui::caption(status.label(), k).color(color)),
         );
         if failed {
-            body = body.child(ui::caption(next, k).w_full().selectable(true));
+            body = body.child(ui::selectable_caption(next, k).w_full());
         }
     }
     let summary = check.target.summary(report);

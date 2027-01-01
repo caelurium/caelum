@@ -86,10 +86,8 @@ fn setup(s: &Workspace, provider: Provider, k: &Kit) -> El {
                 .center_y()
                 .gap(8.)
                 .child(
-                    text(command)
+                    ui::selectable(command, k)
                         .font(k.ty.mono)
-                        .color(k.c.text_base)
-                        .selectable(true)
                         .wrap_anywhere()
                         .min_w(0.)
                         .grow(1.),
@@ -102,12 +100,7 @@ fn setup(s: &Workspace, provider: Provider, k: &Kit) -> El {
                 .center_y()
                 .gap(6.)
                 .child(ui::caption("In OpenCode", k))
-                .child(
-                    text("/connect")
-                        .font(k.ty.mono)
-                        .color(k.c.text_base)
-                        .selectable(true),
-                )
+                .child(ui::selectable("/connect", k).font(k.ty.mono))
         }))
 }
 
@@ -243,12 +236,11 @@ pub(super) fn providers(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {
         body = body.child(results);
     } else if !show_setup && let Some(error) = notice {
         body = body.child(
-            ui::caption(error, k)
+            ui::selectable_caption(error, k)
                 .key("settings-provider-error")
                 .w_full()
                 .pt(12.)
                 .color(k.c.danger.fg)
-                .selectable(true)
                 .role("alert"),
         );
     }

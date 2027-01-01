@@ -227,11 +227,9 @@ fn section(s: &Workspace, k: &Kit, index: usize, id: &str, name: &str, value: &s
                     stick_bottom: false,
                 })
                 .child(
-                    text(preview)
+                    ui::selectable(preview, k)
                         .font(k.ty.small)
-                        .color(k.c.text_base)
                         .wrap_anywhere()
-                        .selectable(true)
                         .w_full(),
                 )
                 .scroll_bar(k)

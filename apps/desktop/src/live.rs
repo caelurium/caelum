@@ -21,6 +21,7 @@ mod reading;
 pub(crate) mod recovery;
 pub(crate) mod rows_cache;
 mod runtime;
+pub(crate) mod selection;
 mod sidebar;
 pub(crate) mod spend;
 pub(crate) mod transcript;
@@ -44,7 +45,7 @@ pub use transcript::transcript;
 pub use transcript::transcript_for;
 
 use std::{
-    cell::Cell,
+    cell::{Cell, RefCell},
     collections::{HashMap, HashSet},
 };
 
@@ -69,6 +70,7 @@ pub struct Live {
     pub feed: sidebar::State,
     pub spend: spend::State,
     pub context: crate::context::State,
+    selection: RefCell<Option<selection::Popover>>,
     pub checkouts: crate::checkouts::State,
     pub completion: crate::completion::Menu,
     pub composer: crate::composer::State,
@@ -151,6 +153,7 @@ impl Live {
             feed: Default::default(),
             spend: Default::default(),
             context: Default::default(),
+            selection: Default::default(),
             checkouts: Default::default(),
             completion: Default::default(),
             composer: Default::default(),

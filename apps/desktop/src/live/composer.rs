@@ -16,6 +16,44 @@ use crate::{
 
 use super::{live, live_mut};
 
+pub(super) fn quote(s: &mut Workspace, tx: &mut rune::Tx, text: &str) {
+    let l = live_mut(s);
+    let Some(owner) = Draft::current(l) else {
+        return;
+    };
+    let (key, editor) = match &owner {
+        Draft::Session(i) => (
+            l.composer_key(*i),
+            l.commands
+                .side_editors
+                .get_mut(i)
+                .or_else(|| l.drafts.get_mut(*i)),
+        ),
+        Draft::Boat(_, thread) => (format!("remote-draft-{thread}"), owner.text_mut(l)),
+        Draft::Home(_) => return,
+    };
+    let Some(editor) = editor else { return };
+    let mut quote = String::new();
+    if !editor.text.is_empty() && !editor.text.ends_with("\n\n") {
+        quote.push_str(if editor.text.ends_with('\n') {
+            "\n"
+        } else {
+            "\n\n"
+        });
+    }
+    for line in text.lines() {
+        quote.push_str("> ");
+        quote.push_str(line);
+        quote.push('\n');
+    }
+    quote.push('\n');
+    editor.set_caret(editor.text.len());
+    editor.insert(&quote);
+    l.focus();
+    tx.focus_when_shown(key, false);
+    crate::completion::changed(s, tx);
+}
+
 pub fn composer(s: &Workspace, k: &Kit, padding: f32, wide: bool, layers: &mut Vec<El>) -> El {
     let l = live(s);
     let Some(owner) = Draft::current(l) else {

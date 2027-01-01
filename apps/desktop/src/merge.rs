@@ -417,10 +417,8 @@ fn failure(
                         .fill(k.c.layer_02)
                         .scroll(rune::ScrollSpec { stick_bottom: true })
                         .child(
-                            text(&logs.excerpt)
+                            ui::selectable(&logs.excerpt, k)
                                 .font(k.ty.mono)
-                                .color(k.c.text_base)
-                                .selectable(true)
                                 .wrap_anywhere(),
                         ),
                 ),

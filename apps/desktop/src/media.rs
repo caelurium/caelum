@@ -505,12 +505,7 @@ impl Picture {
                 .w_full()
                 .padding(14.)
                 .scroll_xy()
-                .child(
-                    rune::text(source.as_ref())
-                        .font(k.ty.mono)
-                        .color(k.c.text_base)
-                        .selectable(true),
-                )
+                .child(ui::selectable(source.as_ref(), k).font(k.ty.mono))
                 .scroll_bar(k)
         } else {
             self.canvas(k)

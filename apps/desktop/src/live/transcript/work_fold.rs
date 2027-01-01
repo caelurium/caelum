@@ -288,7 +288,7 @@ pub(super) fn dismissible_notice(
                                 .wrap(),
                         ),
                 )
-                .child(ui::caption(detail, k).selectable(true).wrap()),
+                .child(ui::selectable_caption(detail, k)),
         )
         .children(action)
         .child(

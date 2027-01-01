@@ -93,11 +93,11 @@ pub(crate) fn removal(s: &Workspace, k: &Kit) -> El {
                         ),
                 ),
         )
-        .children(target.as_ref().map(|m| {
-            ui::caption(format!("Boat machine ID: {}", m.id), k)
-                .selectable(true)
-                .wrap()
-        }));
+        .children(
+            target
+                .as_ref()
+                .map(|m| ui::selectable_caption(format!("Boat machine ID: {}", m.id), k)),
+        );
     let warning = if target.is_some() {
         "Permanently delete this VM and its disk on Boat, ending any running work. Caelum will remove its VM chats and drafts. Your local session stays here."
     } else {

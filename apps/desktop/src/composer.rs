@@ -80,7 +80,7 @@ pub(crate) fn message(k: &Kit, draft: &rune::TextEdit, placeholder: &str, descri
         .placeholder(placeholder, k.c.text_muted)
         .description(description)
         .color(k.c.text_base)
-        .selection_color(k.selection())
+        .selection_color(crate::theme::selection(k))
         .w_full()
         .on_input_key(crate::on_key)
         .on_submit(Workspace::send)

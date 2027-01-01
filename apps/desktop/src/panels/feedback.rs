@@ -234,11 +234,10 @@ pub(super) fn thread_view(
                 .fill(k.c.bg_deep)
                 .border(1.0, k.c.border_weak)
                 .child(
-                    text(hunk)
+                    ui::selectable(hunk, k)
                         .font(k.ty.mono)
                         .color(k.c.text_muted)
-                        .wrap()
-                        .selectable(true),
+                        .wrap(),
                 ),
         );
     }

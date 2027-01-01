@@ -26,6 +26,19 @@ pub(crate) struct Browser {
 }
 
 impl Browser {
+    fn query(&self) -> Option<regex::Regex> {
+        let text = self.search.text.trim();
+        if self.action.is_some() || !text.contains(' ') {
+            return presentation::search_pattern(text);
+        }
+        // The single-line search field and excerpts fold whitespace. Match the
+        // same phrase across line breaks in the original prompt or reply.
+        regex::RegexBuilder::new(&regex::escape(text).replace(' ', r"\s+"))
+            .case_insensitive(true)
+            .build()
+            .ok()
+    }
+
     fn picker<'a>(&self, l: &'a Live) -> Option<&'a caelum_core::application::ForkPicker> {
         let (_, token) = self.action?;
         l.app.fork_picker().filter(|p| p.token() == token)
@@ -154,6 +167,14 @@ pub(crate) fn open(s: &mut Workspace) {
 }
 
 pub(crate) fn browse(l: &mut Live, index: usize, action: Option<HistoryAction>) {
+    show(l, index, action, "");
+}
+
+pub(crate) fn search(l: &mut Live, index: usize, query: &str) {
+    show(l, index, None, query);
+}
+
+fn show(l: &mut Live, index: usize, action: Option<HistoryAction>, query: &str) {
     let action = action.and_then(|a| l.app.fork_picker().map(|p| (a, p.token())));
     if action.is_none() {
         l.app.dismiss_fork();
@@ -166,14 +187,17 @@ pub(crate) fn browse(l: &mut Live, index: usize, action: Option<HistoryAction>) 
             .filter(|(i, _)| *i == index)
             .map(|(_, id)| id.clone())
     };
-    let mut search = TextEdit::new("");
+    let mut search = TextEdit::new(query);
     search.focused = true;
-    let reveal_current = current.is_some();
+    let reveal_current = current.is_some() && query.is_empty();
     l.commands.turns = Some(Browser {
         index,
         scope: l.app.sessions[index].scope.clone(),
         action,
-        selected: current.as_ref().map(|id| format!("timeline-{id}")),
+        selected: current
+            .as_ref()
+            .filter(|_| query.is_empty())
+            .map(|id| format!("timeline-{id}")),
         reveal_current,
         current,
         search,
@@ -306,7 +330,7 @@ pub(crate) fn timeline(s: &Workspace, k: &Kit) -> El {
     }
     let index = b.index;
     let route = l.panels.route_id();
-    let query = presentation::search_pattern(b.search.text.trim());
+    let query = b.query();
     let rows = b.rows(l, query.as_ref());
     let count = rows.len();
     let picker = b.picker(l);
@@ -405,7 +429,7 @@ pub fn timeline_key(s: &mut Workspace, ev: &KeyEvent, tx: &mut Tx) -> bool {
     if ev.key == Key::Enter && tx.key_repeat() {
         return true;
     }
-    let query = presentation::search_pattern(b.search.text.trim());
+    let query = b.query();
     let rows = b.rows(l, query.as_ref());
     let focused = tx.focused().and_then(|key| key.strip_prefix("choose-"));
     let at = rows

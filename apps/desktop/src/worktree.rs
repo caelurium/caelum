@@ -573,14 +573,14 @@ pub fn view(s: &Workspace, k: &Kit, layers: &mut Vec<El>) -> El {
             .child(picker)
             .child(ui::caption("Location", k))
             .child(
-                text(
+                ui::selectable(
                     caelum_core::worktrees::destination_preview(listing, &form.branch.text)
                         .to_string_lossy(),
+                    k,
                 )
                 .font(k.ty.mono)
                 .color(k.c.text_muted)
                 .wrap()
-                .selectable(true)
                 .key("worktree-location"),
             );
         if let Some(cfg) = l

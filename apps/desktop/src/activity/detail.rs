@@ -51,11 +51,9 @@ pub(crate) fn fetch_url(s: &Workspace, k: &Kit, fetch: &Fetch, key: String) -> E
                     stick_bottom: false,
                 })
                 .child(
-                    text(&url)
+                    ui::selectable(&url, k)
                         .font(k.ty.small)
-                        .color(k.c.text_base)
                         .wrap_anywhere()
-                        .selectable(true)
                         .pr(8.)
                         .w_full(),
                 )
@@ -135,12 +133,10 @@ impl Part {
             return fetch_markdown(k, displayed);
         }
         let spans = crate::live::rows_cache::highlight(k, self.language(tool), displayed);
-        text(displayed)
+        ui::selectable(displayed, k)
             .font(super::output_font(k))
-            .color(k.c.text_base)
             .spans(spans)
             .wrap_anywhere()
-            .selectable(true)
     }
 
     pub(super) fn name(self, tool: &Tool) -> &'static str {

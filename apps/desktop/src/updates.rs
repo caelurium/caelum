@@ -283,7 +283,7 @@ pub(crate) fn view(s: &Workspace, k: &Kit) -> El {
             } else {
                 text(title).font(k.ty.ui_medium).color(k.c.text_base)
             })
-            .child(ui::caption(detail, k).selectable(true)),
+            .child(ui::selectable_caption(detail, k)),
     );
     if let Phase::Downloading {
         progress: Progress::Downloading { bytes, total },
@@ -426,9 +426,7 @@ fn discovery(s: &Workspace, k: &Kit) -> El {
                     } else {
                         text(title).font(k.ty.ui_medium).color(k.c.text_base).wrap()
                     })
-                    .children(
-                        (!detail.is_empty()).then(|| ui::caption(detail, k).selectable(true)),
-                    ),
+                    .children((!detail.is_empty()).then(|| ui::selectable_caption(detail, k))),
             )
             .child(actions),
     )

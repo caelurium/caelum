@@ -201,13 +201,7 @@ pub(crate) fn preview_view(s: &Workspace, project: &str, k: &Kit) -> Option<El> 
                 .w_full()
                 .gap(1.0)
                 .py(2.0)
-                .child(
-                    text(&worktree.path)
-                        .font(k.ty.mono)
-                        .color(k.c.text_base)
-                        .truncate()
-                        .selectable(true),
-                )
+                .child(ui::selectable(&worktree.path, k).font(k.ty.mono).truncate())
                 .child(
                     text(format!(
                         "{} · branch kept{}",
@@ -317,13 +311,7 @@ pub(crate) fn report_view(project: &str, report: &WorktreePruneReport, k: &Kit) 
     let dismiss_key = crate::code_view::source_key(project, "dismiss-cleanup-report");
     let mut removed = col().w_full().gap(2.0);
     for path in &report.removed {
-        removed = removed.child(
-            text(path)
-                .font(k.ty.mono)
-                .color(k.c.text_base)
-                .truncate()
-                .selectable(true),
-        );
+        removed = removed.child(ui::selectable(path, k).font(k.ty.mono).truncate());
     }
     let mut skipped = col().w_full().gap(4.0);
     for (path, reason) in &report.skipped {
