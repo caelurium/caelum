@@ -46,6 +46,13 @@ const APPROVAL_TIMEOUT: Duration = Duration::from_secs(5 * 60);
 type PendingRequests = Arc<Mutex<HashMap<String, PendingCall>>>;
 type EventSubscribers = Arc<Mutex<Vec<Sender<AntigravityEvent>>>>;
 type ReplayBuffers = Arc<Mutex<HashMap<String, Sender<Value>>>>;
+type SessionRoutes = Arc<Mutex<HashMap<String, SessionRoute>>>;
+
+#[derive(Clone)]
+struct SessionRoute {
+    project: String,
+    caelum_mcp: bool,
+}
 
 enum PendingCall {
     Reply {
@@ -120,7 +127,7 @@ struct AcpConnection {
     tier: Arc<Mutex<Option<Value>>>,
     commands: Arc<catalogue::Commands>,
     session_titles: Arc<Mutex<HashMap<String, String>>>,
-    session_projects: Arc<Mutex<HashMap<String, String>>>,
+    session_routes: SessionRoutes,
     session_changes: Mutex<HashMap<String, LineChanges>>,
     transcripts: Arc<Mutex<titles::TranscriptStore>>,
 }
@@ -130,6 +137,46 @@ impl AcpConnection {
     // session's load/configure/send sequence, not the lifetime of its turn.
     fn worker(&self, id: &str) -> Arc<Mutex<Worker>> {
         lock(&self.workers).entry(id.into()).or_default().clone()
+    }
+
+    /// Record the injection made by this exact new/load request. A listed
+    /// session or another worker on the same ACP transport conveys no trust.
+    fn open_session(
+        &self,
+        cwd: &str,
+        session: Option<&str>,
+        mcp: Option<(&str, &str)>,
+    ) -> Result<Value, AntigravityError> {
+        let servers = match mcp {
+            Some((command, state)) => json!([{
+                "name": "caelum", "command": command, "args": ["mcp"],
+                "env": [{"name": "CAELUM_STATE", "value": state}]
+            }]),
+            None => json!([]),
+        };
+        let mut params = json!({ "cwd": cwd, "mcpServers": servers });
+        let route = SessionRoute {
+            project: cwd.into(),
+            caelum_mcp: mcp.is_some(),
+        };
+        if let Some(id) = session {
+            params["sessionId"] = id.into();
+            // A failed load must not inherit the previous worker's permissions.
+            lock(&self.session_routes).insert(
+                id.into(),
+                SessionRoute {
+                    project: cwd.into(),
+                    caelum_mcp: false,
+                },
+            );
+            self.request_routed(
+                "session/load",
+                params,
+                transport::ReplyRoute::Load(id.into(), route),
+            )
+        } else {
+            self.request_routed("session/new", params, transport::ReplyRoute::New(route))
+        }
     }
 }
 
@@ -149,7 +196,7 @@ struct ReaderContext {
     commands: Arc<catalogue::Commands>,
     metadata: Arc<Mutex<metadata::SessionMetadataStore>>,
     session_titles: Arc<Mutex<HashMap<String, String>>>,
-    session_projects: Arc<Mutex<HashMap<String, String>>>,
+    session_routes: SessionRoutes,
     transcripts: Arc<Mutex<titles::TranscriptStore>>,
 }
 
@@ -197,8 +244,9 @@ impl AntigravityProvider {
         let previous = std::mem::replace(&mut *lock(&self.inner.connection), Connection::Closed);
         if let Connection::Connected(connection) | Connection::Starting(connection) = previous {
             connection.close(&self.inner.processes);
-            for project in lock(&connection.session_projects)
+            for project in lock(&connection.session_routes)
                 .values()
+                .map(|route| &route.project)
                 .collect::<HashSet<_>>()
             {
                 self.inner.questions.clear(PROVIDER_NAME, project, None);
@@ -233,7 +281,7 @@ impl AntigravityProvider {
         let working = lock(&connection.progress).working_sessions();
         let metadata = lock(&self.inner.metadata);
         let mut titles_cache = lock(&connection.session_titles);
-        let mut projects_cache = lock(&connection.session_projects);
+        let mut routes = lock(&connection.session_routes);
         let sessions = protocol::parse_session_list(&result, project.path(), &working, &metadata)
             .into_iter()
             .filter(|s| {
@@ -241,7 +289,10 @@ impl AntigravityProvider {
                     && metadata.is_archived(project.path(), &s.id) == archived
             })
             .map(|mut s| {
-                projects_cache.insert(s.id.clone(), cwd.clone());
+                routes.entry(s.id.clone()).or_insert_with(|| SessionRoute {
+                    project: cwd.clone(),
+                    caelum_mcp: false,
+                });
                 if !s.title.is_empty() {
                     titles_cache.insert(s.id.clone(), s.title.clone());
                 }
@@ -271,16 +322,6 @@ impl AntigravityProvider {
         Ok(usage)
     }
 
-    fn mcp_servers(&self, project: &Project) -> Value {
-        match self.mcp.launch(project) {
-            Some((command, state)) => json!([{
-                "name": "caelum", "command": command, "args": ["mcp"],
-                "env": [{"name": "CAELUM_STATE", "value": state}]
-            }]),
-            None => json!([]),
-        }
-    }
-
     pub fn start_session_with_options(
         &self,
         project_path: impl AsRef<Path>,
@@ -291,10 +332,7 @@ impl AntigravityProvider {
         let project = Project::open(project_path)?;
         let connection = self.connection(&project)?;
         let cwd = project.path().to_string_lossy().into_owned();
-        let result = connection.request(
-            "session/new",
-            json!({ "cwd": cwd, "mcpServers": self.mcp_servers(&project) }),
-        )?;
+        let result = connection.open_session(&cwd, None, self.mcp.launch(&project))?;
         let session_id = result["sessionId"]
             .as_str()
             .filter(|id| !id.is_empty())
@@ -517,8 +555,8 @@ impl AntigravityProvider {
                 "Antigravity session does not exist in this project".into(),
             ));
         }
-        if let Some(cwd) = lock(&connection.session_projects).get(session_id) {
-            if Path::new(cwd) == project.path() {
+        if let Some(route) = lock(&connection.session_routes).get(session_id) {
+            if Path::new(&route.project) == project.path() {
                 return Ok(());
             }
             return Err(AntigravityError::Protocol(
@@ -630,17 +668,9 @@ impl AntigravityProvider {
         }
         self.verify_session_owned(connection, project, session_id)?;
         let saved = lock(&self.inner.metadata).options(project_path, session_id);
-        lock(&connection.session_projects).insert(session_id.to_owned(), cwd.clone());
         let (tx, replay) = mpsc::channel();
         lock(&connection.replays).insert(session_id.to_owned(), tx);
-        let result = connection.request(
-            "session/load",
-            json!({
-                "sessionId": session_id,
-                "cwd": cwd,
-                "mcpServers": self.mcp_servers(project),
-            }),
-        );
+        let result = connection.open_session(&cwd, Some(session_id), self.mcp.launch(project));
         // The reader closes the replay on the response line. Also clean up
         // here for transport errors and timeouts that never get a response.
         lock(&connection.replays).remove(session_id);

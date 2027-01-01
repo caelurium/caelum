@@ -456,6 +456,9 @@ pub struct ApprovalPrompt {
     pub attempt: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub repeatable: Option<ApprovalRule>,
+    /// The provider offers its own persistent decision for this request.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub supports_allow_always: bool,
     pub provider: String,
     pub project_path: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -480,11 +483,12 @@ impl std::fmt::Display for ApprovalRule {
     }
 }
 
-/// Decisions are one-shot: there is deliberately no persistent "allow all".
+/// A response to one pending request. The provider owns the scope of `AllowAlways`.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum ApprovalDecision {
     AllowOnce,
+    AllowAlways,
     #[default]
     Deny,
 }

@@ -331,6 +331,7 @@ pub(crate) const SCENES: &[Scene] = &[
     ("changes-statuses", |s| scene(s, "changes-statuses")),
     ("changes-projects", |s| scene(s, "changes-projects")),
     ("approval", |s| scene(s, "approval")),
+    ("approval-antigravity", |s| scene(s, "approval-antigravity")),
     ("approval-rules", |s| scene(s, "approval-rules")),
     ("approval-floating", |s| scene(s, "approval-floating")),
     ("prompt-templates", |s| scene(s, "prompt-templates")),

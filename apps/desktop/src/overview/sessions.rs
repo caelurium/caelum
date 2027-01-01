@@ -423,50 +423,53 @@ pub(super) fn approval_actions(
 ) -> El {
     let detail = excerpt(&crate::live::approval_detail(prompt));
     let blocker = approval_blocker(l, index, prompt);
-    let help = blocker.map_or_else(
-        || format!("Allow once: {detail}"),
-        |reason| format!("Cannot allow once: {reason}"),
-    );
-    let deny_help = blocker.map_or_else(
-        || format!("Deny: {detail}"),
-        |reason| format!("Cannot deny: {reason}"),
-    );
-    let answer = move |prompt: ApprovalPrompt, decision| {
-        move |s: &mut Workspace| {
-            let l = live_mut(s);
-            if approval_blocker(l, index, &prompt).is_none()
-                && l.app.respond_to_approval(index, prompt.clone(), decision)
-            {
-                l.overview.hold_approval_position.set(true);
-            }
-        }
+    let answer = |label: &str, decision, tone, key: &str| {
+        let prompt = prompt.clone();
+        action_pill(
+            label,
+            blocker.map_or_else(
+                || format!("{label}: {detail}"),
+                |reason| format!("Cannot {}: {reason}", label.to_lowercase()),
+            ),
+            tone,
+            format!("overview-{key}-{index}"),
+            blocker.is_some(),
+            move |s: &mut Workspace| {
+                let l = live_mut(s);
+                if approval_blocker(l, index, &prompt).is_none()
+                    && l.app.respond_to_approval(index, prompt.clone(), decision)
+                {
+                    l.overview.hold_approval_position.set(true);
+                }
+            },
+            k,
+        )
     };
     let actions = row()
         .key("overview-approval-actions")
         .center_y()
         .radius(k.radius.md);
-    let allow = action_pill(
+    let allow = answer(
         "Allow once",
-        help,
+        ApprovalDecision::AllowOnce,
         k.c.success.fg,
-        format!("overview-approve-{index}"),
-        blocker.is_some(),
-        answer(prompt.clone(), ApprovalDecision::AllowOnce),
-        k,
+        "approve",
     );
-    let deny = action_pill(
-        "Deny",
-        deny_help,
-        k.c.danger.fg,
-        format!("overview-deny-{index}"),
-        blocker.is_some(),
-        answer(prompt.clone(), ApprovalDecision::Deny),
-        k,
-    );
+    let always = prompt.supports_allow_always.then(|| {
+        answer(
+            "Always allow",
+            ApprovalDecision::AllowAlways,
+            k.c.text_base,
+            "allow-always",
+        )
+    });
+    let deny = answer("Deny", ApprovalDecision::Deny, k.c.danger.fg, "deny");
     if !expanded {
+        let divider = || el().w(1.).h(12.).fill(k.c.border_base);
         return actions
             .child(allow)
-            .child(el().w(1.).h(12.).fill(k.c.border_base))
+            .children(always.into_iter().flat_map(|button| [divider(), button]))
+            .child(divider())
             .child(deny);
     }
     let grant = prompt.clone();
@@ -478,26 +481,29 @@ pub(super) fn approval_actions(
         .map(str::to_owned)
         .or(rule)
         .unwrap_or_else(|| "This request cannot be matched by a session rule.".into());
-    let similar = action_pill(
-        "Allow similar in session",
-        help,
-        k.c.text_base,
-        format!("overview-allow-similar-{index}"),
-        blocker.is_some() || !l.app.can_allow_similar(prompt),
-        move |s: &mut Workspace| {
-            let l = live_mut(s);
-            if approval_blocker(l, index, &grant).is_none() && l.app.can_allow_similar(&grant) {
-                l.app.allow_similar(grant.clone());
-                l.overview.hold_approval_position.set(true);
-            }
-        },
-        k,
-    );
-    actions
-        .w_full()
-        .flex_wrap()
-        .gap(6.)
-        .children([allow, similar, deny].map(|button| button.fill(ui::tonal_fill(k))))
+    let similar = (!prompt.supports_allow_always || prompt.repeatable.is_some()).then(|| {
+        action_pill(
+            "Allow similar in session",
+            help,
+            k.c.text_base,
+            format!("overview-allow-similar-{index}"),
+            blocker.is_some() || !l.app.can_allow_similar(prompt),
+            move |s: &mut Workspace| {
+                let l = live_mut(s);
+                if approval_blocker(l, index, &grant).is_none() && l.app.can_allow_similar(&grant) {
+                    l.app.allow_similar(grant.clone());
+                    l.overview.hold_approval_position.set(true);
+                }
+            },
+            k,
+        )
+    });
+    actions.w_full().flex_wrap().gap(6.).children(
+        [Some(allow), always, similar, Some(deny)]
+            .into_iter()
+            .flatten()
+            .map(|button| button.fill(ui::tonal_fill(k))),
+    )
 }
 
 fn session_row(s: &Workspace, id: &FeedSession, section: Section, width: f32, k: &Kit) -> El {

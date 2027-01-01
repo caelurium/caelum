@@ -15,7 +15,9 @@ provider install directories. The adapter receives the absolute `CAELUM_STATE`
 path and reads the current API token itself on each call.
 
 * Antigravity receives `caelum` in `mcpServers` on ACP `session/new` and
-  `session/load`. Catalogue probes keep an empty list.
+  `session/load`. Caelum [automatically approves](security.md#provider-approvals)
+  calls to this adapter's known tools in those sessions. Catalogue probes keep
+  an empty list.
 * [Codex](codex.md#protocol-behavior) uses a thread-local override.
 * [OpenCode](opencode.md#cross-session-tools) registers the server at runtime
   for the checkout. Other clients using the same location share its tools.

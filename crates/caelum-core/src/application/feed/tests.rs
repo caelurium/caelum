@@ -141,6 +141,7 @@ fn overview_does_not_activate_idle_conversations_for_a_project_wide_approval() {
     app.approvals.push(caelum_protocol::ApprovalPrompt {
         attempt: "fixture".into(),
         repeatable: None,
+        supports_allow_always: false,
         provider: "codex".into(),
         project_path: "/alpha".into(),
         session_id: None,

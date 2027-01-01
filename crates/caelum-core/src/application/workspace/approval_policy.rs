@@ -20,7 +20,7 @@ pub(super) struct State {
 enum Decision {
     Grant,
     Automatic,
-    Once(ApprovalDecision),
+    Manual(ApprovalDecision),
 }
 
 pub(super) struct Attempt {
@@ -59,7 +59,7 @@ impl Workspace {
                     && matches!(a.decision, Decision::Grant)
                     && rule.is_none_or(|r| r == &a.rule)
                 {
-                    a.decision = Decision::Once(ApprovalDecision::AllowOnce);
+                    a.decision = Decision::Manual(ApprovalDecision::AllowOnce);
                 }
             }
         }
@@ -125,7 +125,7 @@ impl Workspace {
         if self.block_pruned_turn(&prompt.project_path) {
             return;
         }
-        if self.answer_scoped(&prompt, Decision::Once(decision)) {
+        if self.answer_scoped(&prompt, Decision::Manual(decision)) {
             return;
         }
         let owner = Pending::Request {
@@ -148,9 +148,8 @@ impl Workspace {
     }
 
     /// Answer a request from a specific session only while that request is still
-    /// current and the session can consume the reply. Decisions are one-shot and
-    /// are marked before the provider catches up so a second click cannot send a
-    /// duplicate approval.
+    /// current and the session can consume the reply. Mark the response before
+    /// the provider catches up so a second click cannot send a duplicate.
     pub fn respond_to_approval(
         &mut self,
         index: usize,
@@ -161,6 +160,7 @@ impl Workspace {
             return false;
         };
         if !session.can_answer_request()
+            || (decision == ApprovalDecision::AllowAlways && !prompt.supports_allow_always)
             || !self.owns_pending(session, &prompt)
             || self.scoped_approval_pending(&prompt)
             || self.block_pruned_turn(&prompt.project_path)
@@ -195,7 +195,7 @@ impl Workspace {
             .responses
             .insert(token.clone(), Response::Issued);
         let reply = match decision {
-            Decision::Once(d) => d,
+            Decision::Manual(d) => d,
             _ => ApprovalDecision::AllowOnce,
         };
         self.request(

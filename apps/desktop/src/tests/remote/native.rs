@@ -454,6 +454,7 @@ fn vm_codex_auto_approve_button_approves_current_and_subsequent_turn_requests() 
         summary: "Codex requests approval to run a command".into(),
         description: "Command: cargo build".into(),
         repeatable: None,
+        supports_allow_always: false,
     };
     rt.update(|s, _| {
         let app = &mut live_mut(s).app;

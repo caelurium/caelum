@@ -17,6 +17,100 @@ fn settle(rt: &mut Runtime<Workspace>) {
     advance(rt, 0.2);
 }
 
+fn assert_always_decision(rt: &mut Runtime<Workspace>, prompt: &ApprovalPrompt) {
+    let commands = live_mut(&mut rt.state).app.commands();
+    let mut decisions = commands.iter().filter_map(|(_, command)| match command {
+        Command::Approve(p, decision) => Some((p, *decision)),
+        _ => None,
+    });
+    assert_eq!(
+        decisions.next(),
+        Some((prompt, ApprovalDecision::AllowAlways))
+    );
+    assert_eq!(decisions.next(), None);
+}
+
+#[test]
+fn always_allow_is_per_request_in_the_transcript_and_narrow_sidebar() {
+    let mut rt = design_runtime("approval-antigravity", (800., 620.));
+    let mut prompts = live(&rt.state).app.approvals.clone();
+    let inline = "allow-always-issues";
+    let floating = "floating-approval-always";
+    assert_eq!(
+        element(&rt, floating).rect[1],
+        element(&rt, "floating-approval-approve").rect[1]
+    );
+    prompts[0].supports_allow_always = false;
+    rt.update(|s, _| {
+        s.sidebar.set_width(200.);
+        live_mut(s).app.apply(Event::Approvals(prompts.clone()));
+    });
+    advance(&mut rt, 0.3);
+    assert!(rt.find(inline).is_none());
+    assert!(element(&rt, floating).focusable);
+    prompts[0].supports_allow_always = true;
+    prompts[1].supports_allow_always = false;
+    rt.update(|s, _| live_mut(s).app.apply(Event::Approvals(prompts.clone())));
+    advance(&mut rt, 0.3);
+    assert!(rt.find(floating).is_none());
+    assert!(element(&rt, inline).focusable);
+    assert!(rt.find("allow-similar-issues").is_none());
+
+    prompts[1].supports_allow_always = true;
+    rt.update(|s, _| live_mut(s).app.apply(Event::Approvals(prompts.clone())));
+    advance(&mut rt, 0.3);
+    reveal(&mut rt, inline);
+    for key in [
+        inline,
+        floating,
+        "floating-approval-approve",
+        "floating-approval-deny",
+    ] {
+        let button = element(&rt, key);
+        assert!(button.visible[2] >= button.rect[2] - 1., "{button:?}");
+        assert!(button.visible[3] >= button.rect[3] - 1., "{button:?}");
+    }
+    for (key, prompt) in [(inline, &prompts[0]), (floating, &prompts[1])] {
+        assert_eq!(element(&rt, key).label.as_deref(), Some("Always allow"));
+        click(&mut rt, key);
+        assert!(!element(&rt, key).focusable);
+        assert_always_decision(&mut rt, prompt);
+    }
+}
+
+#[test]
+fn overview_always_allow_dispatches_the_exact_offer_in_rows_and_details() {
+    for (expanded, size) in [(false, (800., 620.)), (true, (1280., 1000.))] {
+        let mut rt = design_runtime("conversation-overview", size);
+        let always = "overview-allow-always-4";
+        if expanded {
+            key(&mut rt, Key::Down, Mods::default());
+            assert!(element(&rt, "overview-session-4").item_selected);
+        }
+        assert!(rt.find(always).is_none());
+        rt.update(|s, _| {
+            let app = &mut live_mut(s).app;
+            app.sessions[4].scope.provider = caelum_core::application::Provider::Antigravity;
+            let prompt = &mut app.approvals[0];
+            prompt.provider = "antigravity".into();
+            prompt.supports_allow_always = true;
+            prompt.repeatable = None;
+        });
+        advance(&mut rt, 0.3);
+        reveal(&mut rt, always);
+        assert!(rt.find("overview-allow-similar-4").is_none());
+        let button = element(&rt, always);
+        assert_eq!(button.path.contains("overview-preview"), expanded);
+        assert_eq!(button.label.as_deref(), Some("Always allow"));
+        assert!(button.visible[2] >= button.rect[2] - 1., "{button:?}");
+        let prompt = live(&rt.state).app.approvals[0].clone();
+        click(&mut rt, always);
+        assert!(!element(&rt, "overview-approve-4").focusable);
+        assert!(!element(&rt, "overview-deny-4").focusable);
+        assert_always_decision(&mut rt, &prompt);
+    }
+}
+
 #[test]
 fn approval_controls_show_matches_in_the_transcript_and_revoke_from_the_heading() {
     let mut rt = design_runtime("approval", (800., 620.));
@@ -139,6 +233,7 @@ fn approval_prompt(
         description: format!("Command: {command}"),
         attempt: attempt.into(),
         repeatable: None,
+        supports_allow_always: false,
     }
 }
 

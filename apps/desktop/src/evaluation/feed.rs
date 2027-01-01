@@ -541,6 +541,7 @@ fn overview(l: &mut Live) {
     let session = &l.app.sessions[4];
     l.app.approvals.push(caelum_protocol::ApprovalPrompt {
         attempt: "fixture".into(),
+        supports_allow_always: false,
         repeatable: Some(caelum_protocol::ApprovalRule::ExactCommand(
             "cargo test --workspace --locked".into(),
         )),

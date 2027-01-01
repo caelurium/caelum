@@ -37,9 +37,9 @@ impl AcpConnection {
     }
 
     pub(super) fn close_session(&self, id: &str) {
+        lock(&self.session_routes).remove(id);
         let _ = self.request("session/close", json!({"sessionId":id}));
         lock(&self.workers).remove(id);
-        lock(&self.session_projects).remove(id);
     }
 
     fn discover(&self, path: &Path) -> Result<ProviderChoices, AntigravityError> {
@@ -52,7 +52,7 @@ impl AcpConnection {
                 return Ok(cached.clone());
             }
         }
-        let result = self.request("session/new", json!({"cwd":cwd, "mcpServers":[]}))?;
+        let result = self.open_session(&cwd, None, None)?;
         let id = result["sessionId"].as_str().ok_or_else(|| {
             AntigravityError::Protocol("Antigravity did not return a session ID".into())
         })?;

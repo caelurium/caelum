@@ -59,6 +59,102 @@ fn until(events: &Receiver<AntigravityEvent>, method: &str) -> AntigravityEvent 
 }
 
 #[test]
+fn mcp_approval_follows_the_injection_for_each_worker_and_each_load() {
+    use ApprovalDecision::{AllowAlways, Deny};
+
+    let fixture = Fixture::new();
+    let mut provider = fixture.provider();
+    let project = &fixture.project;
+    let start = |p: &AntigravityProvider| {
+        p.start_session_with_options(project, None, None, None)
+            .unwrap()
+            .session
+            .id
+    };
+    let plain = start(&provider);
+    provider.mcp = crate::desktop::Mcp::fixture(&fixture.root);
+    let injected = start(&provider);
+    provider.list_sessions(project).unwrap();
+
+    let approvals = &provider.inner.approvals;
+    let updates = approvals.subscribe();
+    let events = provider.subscribe();
+    let next = || updates.recv_timeout(Duration::from_secs(5)).unwrap();
+    assert!(next().is_empty());
+    let run =
+        |id: &str, request: &str, manual: Option<(bool, ApprovalDecision)>, expected: &str| {
+            provider
+                .send_prompt_with_options(project, id, request, None, None, None)
+                .unwrap();
+            if let Some((supports_always, decision)) = manual {
+                let prompts = next();
+                assert_eq!(prompts.len(), 1, "{request}");
+                let prompt = &prompts[0];
+                assert_eq!(prompt.session_id.as_deref(), Some(id));
+                assert_eq!(prompt.supports_allow_always, supports_always);
+                approvals.resolve_prompt(prompt, decision).unwrap();
+                assert!(next().is_empty());
+            }
+            let reply = until(&events, "agent_message_chunk");
+            assert_eq!(reply.session_id.as_deref(), Some(id));
+            assert_eq!(
+                reply.params["content"]["text"],
+                format!("permission:{expected}"),
+                "{request}"
+            );
+            until(&events, "antigravity/turnCompleted");
+            assert!(
+                updates.try_recv().is_err(),
+                "unexpected broker update for {request}"
+            );
+        };
+
+    run(&injected, "need-permission-mcp", None, "remember");
+    run(&injected, "need-permission-mcp-once", None, "allow");
+    run(
+        &injected,
+        "need-permission-mcp-deny-only",
+        Some((false, Deny)),
+        "deny",
+    );
+    run(
+        &injected,
+        "need-permission-mcp-other",
+        Some((true, Deny)),
+        "deny",
+    );
+    run(
+        &injected,
+        "need-permission-write",
+        Some((true, Deny)),
+        "deny",
+    );
+    run(
+        &injected,
+        "need-permission",
+        Some((true, AllowAlways)),
+        "remember",
+    );
+    run(
+        &injected,
+        "need-permission-once",
+        Some((false, Deny)),
+        "deny",
+    );
+    run(&plain, "need-permission-mcp", Some((true, Deny)), "deny");
+
+    provider.resume_session(project, &plain).unwrap();
+    run(&plain, "need-permission-mcp", None, "remember");
+    fs::remove_file(fixture.root.join("caelum")).unwrap();
+    provider.resume_session(project, &plain).unwrap();
+    run(&plain, "need-permission-mcp", Some((true, Deny)), "deny");
+    run(&injected, "need-permission-mcp", None, "remember");
+    fs::write(fixture.root.join("fail-load"), "").unwrap();
+    assert!(provider.resume_session(project, &injected).is_err());
+    run(&injected, "need-permission-mcp", Some((true, Deny)), "deny");
+}
+
+#[test]
 fn shutdown_interrupts_a_stalled_handshake_or_cli_report() {
     for (flag, ready) in [("stall-init", "initializing"), ("stall-report", "printing")] {
         let fixture = Fixture::new();
