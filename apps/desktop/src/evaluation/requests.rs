@@ -76,9 +76,44 @@ pub(super) fn scene(l: &mut Live, project: &str, name: &str) -> bool {
     }
     if !matches!(
         name,
-        "questions" | "approval" | "approval-rules" | "approval-floating"
+        "questions" | "approval" | "approval-rules" | "approval-floating" | "approval-antigravity"
     ) {
         return false;
+    }
+    if name == "approval-antigravity" {
+        l.app.select(0);
+        l.app.sessions[0].conversation = Default::default();
+        l.app.sessions[1].title = "Verify the build".into();
+        for (index, request, summary, description) in [
+            (
+                0,
+                "issues",
+                "MCP Tool issues_list",
+                "{\n  \"ServerName\": \"tracker\",\n  \"ToolName\": \"issues_list\",\n  \"Arguments\": {}\n}",
+            ),
+            (
+                1,
+                "checks",
+                "Run the workspace checks?",
+                "Command: cargo test --workspace",
+            ),
+        ] {
+            let session = &mut l.app.sessions[index];
+            session.scope.provider = Provider::Antigravity;
+            session.remote_id = Some(format!("agy-{index}"));
+            l.app.approvals.push(ApprovalPrompt {
+                provider: session.scope.provider.as_str().into(),
+                project_path: session.scope.project.clone(),
+                session_id: session.remote_id.clone(),
+                request_id: request.into(),
+                summary: summary.into(),
+                description: description.into(),
+                attempt: format!("attempt-{request}"),
+                repeatable: None,
+                supports_allow_always: true,
+            });
+        }
+        return true;
     }
     if name == "approval-floating" {
         l.app.select(0);
@@ -103,6 +138,7 @@ pub(super) fn scene(l: &mut Live, project: &str, name: &str) -> bool {
                 description: "Command: cargo test -p rune --lib keyboard_focus -- --nocapture"
                     .into(),
                 attempt: "floating-rune-attempt".into(),
+                supports_allow_always: false,
                 repeatable: Some(ApprovalRule::ExactCommand(
                     "cargo test -p rune --lib keyboard_focus -- --nocapture".into(),
                 )),
@@ -115,6 +151,7 @@ pub(super) fn scene(l: &mut Live, project: &str, name: &str) -> bool {
                 summary: "Lint the focused keyboard tests?".into(),
                 description: "Command: cargo clippy -p rune --lib -- -D warnings".into(),
                 attempt: "floating-rune-clippy-attempt".into(),
+                supports_allow_always: false,
                 repeatable: None,
             },
         ];
@@ -134,6 +171,7 @@ pub(super) fn scene(l: &mut Live, project: &str, name: &str) -> bool {
             summary: "Run the workspace checks?".into(),
             description: command.into(),
             attempt: "example-grant".into(),
+            supports_allow_always: false,
             repeatable: Some(ApprovalRule::ExactCommand(command.into())),
         };
         l.app.apply(Event::Approvals(vec![prompt.clone()]));

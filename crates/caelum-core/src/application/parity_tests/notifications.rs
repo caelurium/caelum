@@ -44,6 +44,7 @@ fn notification_effects_keep_the_exact_requesting_session() {
     app.apply(Event::Approvals(vec![caelum_protocol::ApprovalPrompt {
         attempt: "fixture".into(),
         repeatable: None,
+        supports_allow_always: false,
         provider: "codex".into(),
         project_path: "/project".into(),
         session_id: Some("session-0".into()),

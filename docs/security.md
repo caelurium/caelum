@@ -19,8 +19,15 @@ The Codex adapter routes app-server command-execution and file-change approval r
 
 The OpenCode adapter maps server `permission.asked` requests to the same broker and responds with OpenCode's one-shot `once` or `reject` decision. It never answers `always`. OpenCode applies its own project permissions and tool sandboxing; those provider-managed rules do not become Caelum filesystem restrictions.
 
-Antigravity selects only ACP `allow_once` or `reject_once` options. If the
-corresponding one-shot option is absent, it cancels the request.
+Antigravity maps decisions to the ACP option ID for `allow_once`, `reject_once`
+or, when offered, `allow_always`. Missing or ambiguous options cannot grant
+permission. Antigravity controls the scope and lifetime of **Always allow**.
+
+For a session created or loaded with Caelum's own `caelum mcp` adapter, Caelum
+automatically selects `allow_always` or falls back to `allow_once` for the
+adapter's known tools. This requires an `agy` `call_mcp_tool` request with a
+matching structured server and tool name. Display text and command strings
+cannot authorize a call. Reloading without the adapter clears this trust.
 
 ## Child-process lifecycle
 

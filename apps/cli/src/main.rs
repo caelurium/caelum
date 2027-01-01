@@ -570,19 +570,20 @@ fn handle_approvals(
         if !request.description.is_empty() {
             eprintln!("{}", request.description);
         }
-        eprint!("Allow this action once? [y/N] ");
+        if request.supports_allow_always {
+            eprint!("Allow this action? [y/N/always] ");
+        } else {
+            eprint!("Allow this action once? [y/N] ");
+        }
         io::stderr().flush()?;
         let mut answer = String::new();
-        let allow = io::stdin().read_line(&mut answer)? > 0
-            && matches!(answer.trim().to_ascii_lowercase().as_str(), "y" | "yes");
-        broker.resolve_prompt(
-            &request,
-            if allow {
-                ApprovalDecision::AllowOnce
-            } else {
-                ApprovalDecision::Deny
-            },
-        )?;
+        io::stdin().read_line(&mut answer)?;
+        let decision = match answer.trim().to_ascii_lowercase().as_str() {
+            "y" | "yes" => ApprovalDecision::AllowOnce,
+            "always" if request.supports_allow_always => ApprovalDecision::AllowAlways,
+            _ => ApprovalDecision::Deny,
+        };
+        broker.resolve_prompt(&request, decision)?;
     }
     Ok(())
 }

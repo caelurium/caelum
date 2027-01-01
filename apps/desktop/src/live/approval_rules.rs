@@ -163,6 +163,11 @@ pub(crate) fn actions(l: &Live, prompt: &ApprovalPrompt, k: &Kit) -> El {
                 .unwrap_or_default()
                 == caelum_core::application::CodexPermissions::Ask
     });
+    let show_similar = if prompt.supports_allow_always {
+        prompt.repeatable.is_some()
+    } else {
+        can_similar || vm_codex_ask.is_none()
+    };
     col()
         .w_full()
         .gap(6.0)
@@ -185,7 +190,15 @@ pub(crate) fn actions(l: &Live, prompt: &ApprovalPrompt, k: &Kit) -> El {
                         .build(k)
                         .key(format!("allow-once-{}", prompt.request_id)),
                 )
-                .children((can_similar || vm_codex_ask.is_none()).then(|| {
+                .children(prompt.supports_allow_always.then(|| {
+                    Button::new("Always allow")
+                        .variant(ButtonVariant::Neutral)
+                        .disabled(busy)
+                        .on_press_tx(answer(ApprovalDecision::AllowAlways))
+                        .build(k)
+                        .key(format!("allow-always-{}", prompt.request_id))
+                }))
+                .children(show_similar.then(|| {
                     Button::new("Allow similar in session")
                         .variant(ButtonVariant::Neutral)
                         .disabled(busy || !can_similar)
@@ -423,10 +436,19 @@ pub(crate) fn background(s: &Workspace, k: &Kit, docked: bool) -> Option<El> {
     let command = (!detail.trim().is_empty()).then_some(detail);
     let show_summary = !summary.is_empty() && command.as_deref() != Some(summary);
     let blocked = candidate.blocked;
-    let allow = prompt.clone();
-    let deny = prompt.clone();
-    let allow_owner = owner.clone();
-    let deny_owner = owner.clone();
+    let button = |label: &str, decision, variant, key: &str| {
+        let prompt = prompt.clone();
+        let owner = owner.clone();
+        Button::new(label)
+            .variant(variant)
+            .disabled(blocked.is_some())
+            .on_press_tx(move |s: &mut Workspace, tx| {
+                respond(s, tx, &owner, index, prompt.clone(), decision);
+            })
+            .build(k)
+            .px(8.)
+            .key(key)
+    };
     let identity = col()
         .gap(3.0)
         .min_w(0.)
@@ -488,60 +510,48 @@ pub(crate) fn background(s: &Workspace, k: &Kit, docked: bool) -> Option<El> {
                 .fill(k.c.bg_base)
         }))
         .scroll_bar(k);
-    let actions = row()
-        .center_y()
-        .justify_between()
-        .gap(4.0)
-        .child(if total > 1 {
-            ui::caption(format!("{} of {total}", position + 1), k)
-                .key("floating-approval-count")
-                .min_w(0.)
-                .shrink()
-        } else {
-            rune::el()
-        })
-        .child(
-            row()
-                .gap(4.0)
-                .child(
-                    Button::new("Deny")
-                        .variant(ButtonVariant::GhostMuted)
-                        .disabled(blocked.is_some())
-                        .on_press_tx(move |s: &mut Workspace, tx| {
-                            respond(
-                                s,
-                                tx,
-                                &deny_owner,
-                                index,
-                                deny.clone(),
-                                ApprovalDecision::Deny,
-                            );
-                        })
-                        .build(k)
-                        .h(32.0)
-                        .px(8.0)
-                        .key("floating-approval-deny"),
-                )
-                .child(
-                    Button::new("Allow once")
-                        .variant(ButtonVariant::Neutral)
-                        .disabled(blocked.is_some())
-                        .on_press_tx(move |s: &mut Workspace, tx| {
-                            respond(
-                                s,
-                                tx,
-                                &allow_owner,
-                                index,
-                                allow.clone(),
-                                ApprovalDecision::AllowOnce,
-                            );
-                        })
-                        .build(k)
-                        .h(32.0)
-                        .px(8.0)
-                        .key("floating-approval-approve"),
-                ),
+    let count = if total > 1 {
+        ui::caption(format!("{} of {total}", position + 1), k)
+            .key("floating-approval-count")
+            .min_w(0.)
+            .shrink()
+    } else {
+        rune::el()
+    };
+    let decisions = row()
+        .gap(4.)
+        .child(button(
+            "Deny",
+            ApprovalDecision::Deny,
+            ButtonVariant::GhostMuted,
+            "floating-approval-deny",
+        ))
+        .child(button(
+            "Allow once",
+            ApprovalDecision::AllowOnce,
+            ButtonVariant::Neutral,
+            "floating-approval-approve",
+        ));
+    let actions = row().center_y().justify_between().gap(4.).child(count);
+    let actions = if prompt.supports_allow_always {
+        let always = button(
+            "Always allow",
+            ApprovalDecision::AllowAlways,
+            ButtonVariant::GhostMuted,
+            "floating-approval-always",
         );
+        if docked {
+            row()
+                .flex_wrap()
+                .justify_end()
+                .child(actions.grow(1.).child(always))
+                .child(decisions)
+        } else {
+            actions.child(always).child(decisions)
+        }
+    } else {
+        actions.child(decisions)
+    };
     let card = col()
         .key("floating-approval-overlay")
         .role("alertdialog")

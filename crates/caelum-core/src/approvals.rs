@@ -34,11 +34,12 @@ struct OpenBroker {
 struct PendingRequest {
     attempt: uuid::Uuid,
     rule: Option<ApprovalRule>,
+    supports_allow_always: bool,
     request: PermissionRequest,
     response: Sender<ApprovalDecision>,
 }
 
-/// Coordinates one-shot approvals between provider adapters and the desktop UI.
+/// Coordinates approvals between provider adapters and the desktop UI.
 /// Unknown, timed-out, or cancelled requests always resolve as denied.
 #[derive(Default, Clone)]
 pub struct ApprovalBroker {
@@ -75,6 +76,7 @@ impl ApprovalBroker {
             PendingRequest {
                 attempt,
                 rule: policy::classify(&request),
+                supports_allow_always: policy::supports_allow_always(&request),
                 request,
                 response,
             },
@@ -172,6 +174,7 @@ impl ApprovalBroker {
                 Some(p.attempt) == uuid::Uuid::parse_str(&prompt.attempt).ok()
                     && p.request.session_id == prompt.session_id
                     && p.rule == prompt.repeatable
+                    && p.supports_allow_always == prompt.supports_allow_always
             },
         )
     }
@@ -194,7 +197,12 @@ impl ApprovalBroker {
             return Err(ApprovalError::Closed);
         };
         let pending = match open.pending.entry(key) {
-            Entry::Occupied(entry) if matches(entry.get()) => entry.remove(),
+            Entry::Occupied(entry) if matches(entry.get()) => {
+                if decision == ApprovalDecision::AllowAlways && !entry.get().supports_allow_always {
+                    return Err(ApprovalError::UnsupportedDecision);
+                }
+                entry.remove()
+            }
             _ => return Err(ApprovalError::UnknownRequest),
         };
         let result = pending.response.send(decision);
@@ -222,6 +230,7 @@ impl ApprovalBroker {
             .map(|pending| ApprovalPrompt {
                 attempt: pending.attempt.to_string(),
                 repeatable: pending.rule.clone(),
+                supports_allow_always: pending.supports_allow_always,
                 provider: pending.request.provider.clone(),
                 project_path: pending.request.project_path.clone(),
                 session_id: pending.request.session_id.clone(),
@@ -303,6 +312,8 @@ pub enum ApprovalError {
     DuplicateRequest,
     #[error("approval request is no longer pending")]
     UnknownRequest,
+    #[error("approval decision was not offered by the provider")]
+    UnsupportedDecision,
     #[error("approval broker is shutting down")]
     Closed,
 }
@@ -456,7 +467,7 @@ mod tests {
         attempt_ids.insert(prompt0.attempt.clone(), a0);
         trace.push(json!({
             "action": "request",
-            "args": ["k1"],
+            "args": ["k1", prompt0.supports_allow_always],
             "state": { "open": true, "pending": snapshot_pending(&broker, &attempt_ids) }
         }));
 
@@ -478,7 +489,7 @@ mod tests {
         attempt_ids.insert(prompt1.attempt.clone(), a1);
         trace.push(json!({
             "action": "request",
-            "args": ["k1"],
+            "args": ["k1", prompt1.supports_allow_always],
             "state": { "pending": snapshot_pending(&broker, &attempt_ids) }
         }));
 
@@ -497,7 +508,7 @@ mod tests {
         attempt_ids.insert(prompt2.attempt.clone(), a2);
         trace.push(json!({
             "action": "request",
-            "args": ["k1"],
+            "args": ["k1", prompt2.supports_allow_always],
             "state": { "pending": snapshot_pending(&broker, &attempt_ids) }
         }));
 

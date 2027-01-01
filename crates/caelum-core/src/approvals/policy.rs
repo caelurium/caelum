@@ -5,6 +5,15 @@ use std::path::Path;
 #[cfg(test)]
 mod tests;
 
+pub(super) fn supports_allow_always(req: &PermissionRequest) -> bool {
+    req.provider == "antigravity"
+        && crate::antigravity::protocol::permission_option(
+            &req.provider_details,
+            ApprovalDecision::AllowAlways,
+        )
+        .is_some()
+}
+
 pub(super) fn classify(req: &PermissionRequest) -> Option<ApprovalRule> {
     let session = req.session_id.as_deref().filter(|s| !s.is_empty())?;
     let details = &req.provider_details;

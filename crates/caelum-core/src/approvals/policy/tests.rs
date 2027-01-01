@@ -101,6 +101,50 @@ fn reads_require_one_literal_resource_and_an_identified_session() {
 }
 
 #[test]
+fn only_the_actual_acp_offer_can_authorize_an_always_decision() {
+    let broker = ApprovalBroker::default();
+    for (provider, kind, supported) in [
+        ("antigravity", "allow_always", true),
+        ("antigravity", "allow_once", false),
+        ("opencode", "allow_always", false),
+        ("codex", "allow_always", false),
+    ] {
+        let req = request(
+            provider,
+            json!({
+                "sessionId":"session", "options":[{"kind":kind,"optionId":"remember"}]
+            }),
+        );
+        let waiter = broker.request(req).unwrap();
+        let prompt = broker.pending().pop().unwrap();
+        assert_eq!(prompt.supports_allow_always, supported);
+        let wire = serde_json::to_value(&prompt).unwrap();
+        assert_eq!(wire.get("supportsAllowAlways").is_some(), supported);
+        assert_eq!(
+            serde_json::from_value::<caelum_protocol::ApprovalPrompt>(wire).unwrap(),
+            prompt
+        );
+        let mut forged = prompt.clone();
+        forged.supports_allow_always = !supported;
+        assert_eq!(
+            broker.resolve_prompt(&forged, ApprovalDecision::AllowAlways),
+            Err(ApprovalError::UnknownRequest)
+        );
+        let decision = if supported {
+            ApprovalDecision::AllowAlways
+        } else {
+            assert_eq!(
+                broker.resolve_prompt(&prompt, ApprovalDecision::AllowAlways),
+                Err(ApprovalError::UnsupportedDecision)
+            );
+            ApprovalDecision::Deny
+        };
+        broker.resolve_prompt(&prompt, decision).unwrap();
+        assert_eq!(waiter.decision(Duration::ZERO), Some(decision));
+    }
+}
+
+#[test]
 fn a_stale_or_modified_offer_cannot_settle_a_reused_request() {
     let broker = ApprovalBroker::default();
     for action in ["read", "edit"] {

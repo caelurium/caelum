@@ -520,6 +520,7 @@ fn background_wait_status_yields_to_foreground_work_input_and_lifecycle_changes(
                 "input" => l.app.approvals.push(caelum_protocol::ApprovalPrompt {
                     attempt: "fixture".into(),
                     repeatable: None,
+                    supports_allow_always: false,
                     provider: "opencode".into(),
                     project_path: session.scope.project.clone(),
                     session_id: session.remote_id.clone(),
@@ -754,6 +755,7 @@ fn overview_inline_approval_and_stop_act_without_leaving_overview() {
         l.app.approvals.push(caelum_protocol::ApprovalPrompt {
             attempt: "fixture".into(),
             repeatable: None,
+            supports_allow_always: false,
             provider: scope.provider.as_str().into(),
             project_path: scope.project,
             session_id: Some("ses-approve".into()),

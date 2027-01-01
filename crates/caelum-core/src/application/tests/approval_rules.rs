@@ -5,6 +5,7 @@ fn pending(owner: &SessionKey, token: &str, rule: &ApprovalRule) -> ApprovalProm
     ApprovalPrompt {
         attempt: token.into(),
         repeatable: Some(rule.clone()),
+        supports_allow_always: false,
         provider: owner.scope.provider.as_str().into(),
         project_path: owner.scope.project.clone(),
         session_id: Some(owner.id.clone()),
@@ -27,6 +28,7 @@ fn one_shot(owner: &SessionKey, token: &str) -> ApprovalPrompt {
     ApprovalPrompt {
         attempt: token.into(),
         repeatable: None,
+        supports_allow_always: false,
         provider: owner.scope.provider.as_str().into(),
         project_path: owner.scope.project.clone(),
         session_id: Some(owner.id.clone()),
@@ -105,6 +107,31 @@ fn grants_are_session_scoped_one_shot_audited_and_revocable() {
         .contains("ExactCommand"));
     app.revoke_approval_rules(owner, None);
     assert!(app.approval_rules(owner).is_empty());
+}
+
+#[test]
+fn provider_always_is_explicit_and_does_not_grant_a_session_rule() {
+    let mut app = Workspace::default();
+    let slot = started(&mut app, scope(Provider::Antigravity, "/a"), "one");
+    let owner = app.sessions[slot].key().unwrap();
+    let mut prompt = pending(&owner, "first", &ApprovalRule::ReadFile("README.md".into()));
+    app.apply(Event::Approvals(vec![prompt.clone()]));
+    assert!(!app.respond_to_approval(slot, prompt.clone(), ApprovalDecision::AllowAlways));
+    assert!(decisions(&mut app).is_empty());
+    prompt.supports_allow_always = true;
+    app.apply(Event::Approvals(vec![prompt.clone()]));
+    assert!(app.respond_to_approval(slot, prompt.clone(), ApprovalDecision::AllowAlways));
+    assert!(!app.respond_to_approval(slot, prompt.clone(), ApprovalDecision::AllowOnce));
+    let issued = decisions(&mut app);
+    assert_eq!(issued.len(), 1);
+    assert_eq!(issued[0].2, ApprovalDecision::AllowAlways);
+    app.apply(Event::Completed(issued[0].0, Ok(Reply::Done)));
+    assert!(app.approval_rules(&owner).is_empty());
+    prompt.attempt = "next".into();
+    app.apply(Event::Approvals(vec![prompt.clone()]));
+    assert!(decisions(&mut app).is_empty());
+    app.allow_similar(prompt);
+    assert_eq!(decisions(&mut app)[0].2, ApprovalDecision::AllowOnce);
 }
 
 #[test]

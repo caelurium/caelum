@@ -31,7 +31,8 @@ caelum chat . --provider antigravity
 Replace `.` with a directory path to work elsewhere. `chat` and `sessions`
 take the folder as a positional argument; `run` uses `--project`.
 Type `/quit` or `/exit` to leave a chat. When prompted to allow an action,
-`y` approves it once and **Enter** denies it.
+`y` approves it once and **Enter** denies it. If Antigravity offers `always`,
+type `always` to let it remember the decision.
 
 To resume a conversation, copy its ID from `caelum sessions` and pass it to
 `chat` or `run` with the same provider and project. For example, replace

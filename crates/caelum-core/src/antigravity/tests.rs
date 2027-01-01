@@ -231,7 +231,7 @@ fn starts_lists_streams_replays_history_and_resolves_permissions() {
             break;
         }
     }
-    assert_eq!(perm_reply, "permission:allow_once");
+    assert_eq!(perm_reply, "permission:allow");
 
     provider.shutdown();
 }

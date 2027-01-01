@@ -414,13 +414,18 @@ Reads and shared Git status alone never trigger a warning.
 Failed submissions stay separate from newer typing. Recovery retries once;
 **Refresh session** explicitly retries again. Approvals and question
 forms belong to the requesting session, including when another session is selected.
-**Allow once** and **Deny** decide the current request. When Caelum recognizes
-an exact command in the checkout root or a read of one named file, the card
-shows the rule it can remember. **Allow similar in session** approves this
-request and future matches in this provider session only. Each automatic
-approval appears in the transcript. Click the rule count in the session heading
+**Allow once** and **Deny** decide the current request. When Antigravity offers
+**Always allow**, it remembers the decision under its own permission settings.
+Caelum automatically approves its [built-in MCP tools](api.md#mcp-in-local-sessions)
+in Antigravity sessions where it supplied the server.
+
+When Caelum recognizes an exact command in the checkout root or a read of one
+named file, the card shows the rule it can remember. **Allow similar in session**
+approves this request and future matches in this provider session only. Each
+rule match appears in the transcript. Click the rule count in the session heading
 to inspect or remove a rule, or choose **Clear rules**. Restarting Caelum clears
-all rules. Destructive, ambiguous and project-wide requests still need a decision.
+these session rules. Destructive, ambiguous and project-wide requests cannot
+be matched by a session rule.
 
 Background approvals show the requesting project and session below the sidebar
 list. When the sidebar is hidden, they move to the bottom of the workspace,
