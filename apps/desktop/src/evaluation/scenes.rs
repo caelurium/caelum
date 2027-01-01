@@ -117,6 +117,7 @@ pub(crate) const SCENES: &[Scene] = &[
     }),
     ("files-tabs", |s| scene(s, "files-tabs")),
     ("files-tree", |s| scene(s, "files-tree")),
+    ("files-chat", |s| scene(s, "files-chat")),
     ("files-image", |s| scene(s, "files-image")),
     ("files-binary", |s| scene(s, "files-binary")),
     ("files-browse", |s| scene(s, "files-browse")),

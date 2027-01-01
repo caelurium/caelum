@@ -46,7 +46,8 @@ pub use context_breakdown::context_pill;
 pub(crate) use context_breakdown::{compact_tokens, resolved_limit};
 use files::find_next;
 pub(crate) use files::{
-    close_file, context_project as inspector_project, file_search_scene, poll as poll_files,
+    chat_preview, close_file, context_project as inspector_project, file_search_scene,
+    poll as poll_files,
 };
 pub(crate) use links::open_chat_link;
 pub use links::open_link;
@@ -203,7 +204,8 @@ pub struct Panels {
     synced: Option<Revision>,
     review_cache: std::collections::HashMap<Target, ReviewView>,
     pub pending_line: Option<(String, String, usize)>,
-    active_document: Option<(String, String)>,
+    chat_preview: Option<(usize, Target)>,
+    active_document: Option<Target>,
     pending_scroll: Option<ScrollRestore>,
     active_review: Option<(String, String)>,
     change_diff: DiffState,
@@ -269,6 +271,7 @@ impl Default for Panels {
             synced: None,
             review_cache: Default::default(),
             pending_line: None,
+            chat_preview: None,
             active_document: None,
             pending_scroll: None,
             active_review: None,
@@ -309,7 +312,10 @@ impl Panels {
     }
 
     pub fn remember(&self, app: &mut Application) {
-        for ((project, path), document) in &self.documents {
+        for (target @ (project, path), document) in &self.documents {
+            if self.chat_preview.as_ref().is_some_and(|(_, t)| t == target) {
+                continue;
+            }
             if let Some(offset) = document.position.get() {
                 let line = (offset[1] / 22.0) as usize + 1;
                 let saved = match app.preferences.files.get_mut(project) {
@@ -362,7 +368,7 @@ impl Panels {
             self.pending_line = None;
         }
     }
-    fn sync(&mut self, app: &Application, project: Option<String>, review_visible: bool) -> bool {
+    fn sync(&mut self, app: &Application, document: Option<Target>, review_visible: bool) -> bool {
         let mut form_changed = self.worktree_mut().is_some_and(|form| form.sync(app));
         form_changed |= self.terminal.retain_open(app, &mut self.terminals);
         form_changed |= self.terminals.poll();
@@ -386,14 +392,6 @@ impl Panels {
             self.change_diff = DiffState::default();
             self.change_hash = 0;
         }
-        let document = project.as_ref().and_then(|p| {
-            app.services
-                .checkouts
-                .get(p)?
-                .selected_file
-                .as_ref()
-                .map(|f| (p.clone(), f.clone()))
-        });
         if document != self.active_document {
             self.browser.viewport = Default::default();
             if let Find::Open { cursor } = &mut self.finding {
@@ -401,13 +399,13 @@ impl Panels {
             }
             self.active_document = document.clone();
             if let Some((p, f)) = &document {
-                let saved = app.preferences.files.get(p);
                 if Task::file_preview(p, f).visual_preview()
                     || app.services.checkouts[p].binaries.contains_key(f)
                 {
                     self.close_find();
                     self.pending_line = None;
-                } else if self.pending_line.is_none() {
+                } else if self.pending_line.is_none() && self.chat_preview.is_none() {
+                    let saved = app.preferences.files.get(p);
                     if let Some(offset) = saved
                         .and_then(|s| s.scroll.get(f))
                         .copied()
@@ -448,18 +446,15 @@ impl Panels {
         }
         self.synced = Some(signature);
         let mut changed = form_changed;
-        if let Some((project, checkout)) = project
-            .as_ref()
-            .and_then(|p| app.services.checkouts.get(p).map(|c| (p, c)))
-            && let Some(path) = &checkout.selected_file
-            && let Some(file) = checkout.files.get(path)
+        if let Some(target @ (project, path)) = &self.active_document
+            && let Some(file) = app.services.checkouts[project].files.get(path)
         {
-            let target = (project.clone(), path.clone());
-            let document_changed = self
-                .documents
-                .entry(target.clone())
-                .or_default()
-                .sync(path, &file.content);
+            let target = target.clone();
+            let document_changed = self.documents.entry(target.clone()).or_default().sync(
+                path,
+                &file.content,
+                self.chat_preview.is_some(),
+            );
             if document_changed {
                 self.source_selections.remove(&target);
                 if self.selection.as_ref().is_some_and(|selection| {
@@ -594,9 +589,8 @@ impl crate::live::Live {
         if stale {
             self.panels.review_view.set_review_editor(None);
         }
-        self.panels
-            .sync(&self.app, inspector_project(self), visible)
-            || stale
+        let document = files::sync_document(self);
+        self.panels.sync(&self.app, document, visible) || stale
     }
 }
 

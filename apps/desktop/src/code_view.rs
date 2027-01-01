@@ -241,10 +241,11 @@ impl Document {
         self.revision = revision;
         true
     }
-    pub fn sync(&mut self, path: &str, content: &str) -> bool {
+    pub fn sync(&mut self, path: &str, content: &str, render_markdown: bool) -> bool {
         if !self.initialized {
             self.view = if svg_path(path)
-                || (markdown_path(path) && crate::diagrams::may_contain(content))
+                || (markdown_path(path)
+                    && (render_markdown || crate::diagrams::may_contain(content)))
             {
                 FileView::Rendered
             } else {

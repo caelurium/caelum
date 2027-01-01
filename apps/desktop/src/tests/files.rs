@@ -1,5 +1,6 @@
 use super::*;
 
+mod general;
 mod images;
 mod markdown;
 mod tree;

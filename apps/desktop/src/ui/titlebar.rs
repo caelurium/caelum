@@ -11,10 +11,12 @@ static FORWARD: Icon = Icon {
 fn dock_actions(mut actions: El, s: &Workspace, k: &Kit) -> El {
     let l = live::live(s);
     let files = s.inspector.is_open() && l.panels.inspector == panels::Screen::Files;
-    if files || panels::inspector_project(l).is_some() {
+    let project = panels::inspector_project(l).is_some();
+    if files || project || panels::chat_preview(l).is_some() {
+        let icon = if project { &ui::FOLDER } else { &ui::FILE };
         let label = if files { "Hide Files" } else { "Show Files" };
         actions = actions.child(
-            quiet_button(&ui::FOLDER, label)
+            quiet_button(icon, label)
                 .help(label)
                 .expanded(files)
                 .on_press(move |s: &mut Workspace| {

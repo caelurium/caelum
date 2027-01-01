@@ -10,6 +10,52 @@ pub(super) fn scene(state: &mut Workspace, name: &str) -> bool {
         return false;
     };
     let project = "/projects/caelum";
+    if name == "files-chat" {
+        use caelum_core::application::{Provider, Scope};
+        let owner = "/scratch/workshop";
+        let path = "/tmp/workshop.md";
+        let index = l.app.new_background_session(Scope {
+            project: owner.into(),
+            provider: Provider::OpenCode,
+        });
+        let chat = &mut l.app.sessions[index];
+        chat.unbound = true;
+        chat.title = "Workshop notes".into();
+        chat.conversation.history(
+            Provider::OpenCode,
+            &[
+                json!({"id":"prompt","type":"user","text":"Save the agenda for Friday’s workshop."}),
+                json!({"id":"answer","type":"assistant","finish":"stop","content":[
+                    {"type":"text","text":format!("Saved the [workshop agenda](file://{path}).")}
+                ]}),
+            ],
+            false,
+        );
+        let content = "# Friday workshop\n\n## Agenda\n\n- Review the [prototype](prototype.md).\n- Compare keyboard and pointer navigation.\n- Assign follow-ups.";
+        l.app
+            .services
+            .checkouts
+            .entry(owner.into())
+            .or_default()
+            .files
+            .insert(
+                path.into(),
+                caelum_protocol::ProjectFileContent {
+                    path: path.into(),
+                    content: content.into(),
+                    size_bytes: content.len() as u64,
+                    truncated: false,
+                },
+            );
+        panels::open_link(
+            state,
+            index,
+            &format!("file://{path}"),
+            &mut rune::Tx::default(),
+        );
+        finish_fixture_reads(state.live.as_mut().unwrap());
+        return true;
+    }
     if name == "changes-projects" {
         use caelum_core::application::{Access, Binding, Provider};
         let primary = l.app.selected.unwrap();

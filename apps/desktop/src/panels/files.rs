@@ -10,6 +10,8 @@ use rune_kit::{Kit, diff, glyphs};
 use crate::live::{Live, live, live_mut};
 use crate::{Workspace, quiet_button, ui};
 
+use super::Target;
+
 /// The tree, path matches and text matches use the same monochrome symbols.
 fn file_icon(path: &str) -> &'static rune::Icon {
     static CODE: rune::Icon = rune::Icon {
@@ -54,6 +56,32 @@ pub(crate) fn context_project(l: &Live) -> Option<String> {
         return crate::checkouts::displayed_checkout(l);
     }
     crate::checkouts::displayed_project(l).map(str::to_owned)
+}
+
+// A General chat's scratch directory scopes file reads, never the project browser.
+fn chat_owner(l: &Live, project: &str) -> Option<usize> {
+    let index = crate::split::composer_target(l)?;
+    let session = &l.app.sessions[index];
+    (session.unbound
+        && session.scope.project == project
+        && caelum_core::remote::native::checkout_id(project).is_none())
+    .then_some(index)
+}
+
+pub(crate) fn chat_preview(l: &Live) -> Option<&Target> {
+    let (index, target) = l.panels.chat_preview.as_ref()?;
+    (chat_owner(l, &target.0) == Some(*index) && l.app.services.checkouts.contains_key(&target.0))
+        .then_some(target)
+}
+
+pub(super) fn sync_document(l: &mut Live) -> Option<Target> {
+    if let Some(target) = chat_preview(l) {
+        return Some(target.clone());
+    }
+    l.panels.set_chat_preview(None);
+    let project = context_project(l)?;
+    let checkout = l.app.services.checkouts.get(&project)?;
+    Some((project, checkout.selected_file.clone()?))
 }
 
 fn sync_owner(l: &mut Live) -> bool {
@@ -111,12 +139,22 @@ pub(super) fn focus_search(l: &mut Live, content: bool) {
 
 pub(super) fn open(l: &mut Live, project: &str, path: &str, line: Option<usize>) {
     sync_owner(l);
+    if l.panels.browser.project.as_deref() == Some(project) {
+        l.panels.set_chat_preview(None);
+        l.app.open_file(project.into(), path.into());
+        l.panels.browser.tree.reveal(path);
+    } else if let Some(index) = chat_owner(l, project) {
+        // Only the reader owns this file. A late reply can populate the cache,
+        // but must never select a tab or expand a directory in a checkout.
+        let target = (project.into(), path.into());
+        if l.panels.set_chat_preview(Some((index, target))) {
+            l.app.task(Task::file_preview(project, path));
+        }
+    } else {
+        return;
+    }
     l.panels.pending_line = line.map(|line| (project.into(), path.into(), line));
     l.panels.selection = None;
-    l.app.open_file(project.into(), path.into());
-    if l.panels.browser.project.as_deref() == Some(project) {
-        l.panels.browser.tree.reveal(path);
-    }
 }
 
 fn select_tab(s: &mut Workspace, path: &str, tx: &mut Tx) {
@@ -144,6 +182,10 @@ fn select_tab(s: &mut Workspace, path: &str, tx: &mut Tx) {
 }
 
 pub(crate) fn close_file(l: &mut Live, project: &str, path: &str) {
+    if chat_preview(l).is_some_and(|(p, f)| p == project && f == path) {
+        l.panels.set_chat_preview(None);
+        return;
+    }
     let Some(checkout) = l.app.services.checkouts.get_mut(project) else {
         return;
     };
@@ -151,16 +193,33 @@ pub(crate) fn close_file(l: &mut Live, project: &str, path: &str) {
     if checkout.selected_file.as_deref() == Some(path) {
         checkout.selected_file = checkout.tabs.last().cloned();
     }
-    let panels = &mut l.panels;
-    panels
-        .source_selections
-        .remove(&(project.into(), path.into()));
-    panels
-        .selection
-        .take_if(|s| s.project == project && s.path == path);
-    panels
-        .pending_line
-        .take_if(|(p, f, _)| p == project && f == path);
+    l.panels
+        .clear_file_selection(&(project.into(), path.into()));
+}
+
+impl super::Panels {
+    fn set_chat_preview(&mut self, next: Option<(usize, Target)>) -> bool {
+        if self.chat_preview == next {
+            return false;
+        }
+        if let Some((_, target)) = self.chat_preview.take() {
+            self.clear_file_selection(&target);
+            self.documents.remove(&target);
+        }
+        self.close_find();
+        self.find.clear();
+        self.chat_preview = next;
+        self.synced = None;
+        true
+    }
+
+    fn clear_file_selection(&mut self, target: &Target) {
+        self.source_selections.remove(target);
+        self.selection
+            .take_if(|s| s.project == target.0 && s.path == target.1);
+        self.pending_line
+            .take_if(|(p, f, _)| *p == target.0 && *f == target.1);
+    }
 }
 
 fn tab_switcher(s: &Workspace, k: &Kit) -> El {
@@ -319,9 +378,12 @@ fn connected(
 pub(super) fn files(s: &Workspace, k: &Kit) -> El {
     let l = live(s);
     let Some(project) = context_project(l) else {
+        if let Some((owner, path)) = chat_preview(l) {
+            return preview::selected(s, k, owner, path);
+        }
         return ui::empty(
             "No project open",
-            "Open a project to browse, search and read its files.",
+            "Open a project to browse and search its files.",
             k,
         );
     };
@@ -389,6 +451,15 @@ fn files_at(s: &Workspace, k: &Kit, project: &str) -> El {
         browser = browser.child(tabs(s, k, project, checkout).mb(4.));
     }
     browser.child(preview::selected(s, k, project, path))
+}
+
+fn inline_tab(s: &Workspace, k: &Kit, project: &str) -> Option<El> {
+    let l = live(s);
+    if let Some((_, path)) = chat_preview(l) {
+        return Some(tab(s, k, project, path, true, None));
+    }
+    let checkout = &l.app.services.checkouts[project];
+    (checkout.tabs.len() == 1).then(|| tabs(s, k, project, checkout))
 }
 
 fn tabs(s: &Workspace, k: &Kit, project: &str, checkout: &Checkout) -> El {
@@ -485,9 +556,13 @@ fn tab(
                 .a11y_hidden(),
         )
     };
+    let tab = tab.child(tab_name(name, selected, k)).child(close);
+    if chat_preview(live(s)).is_some() {
+        return tab.key(key).help(path).hover_group();
+    }
     let open = path.to_owned();
     crate::context::path(
-        k.interactive(tab.child(tab_name(name, selected, k)).child(close))
+        k.interactive(tab)
             .role("tab")
             .label(path)
             .help(path)
@@ -519,13 +594,10 @@ fn matching_lines(content: &str, query: &str) -> impl Iterator<Item = usize> {
 
 pub(super) fn find_next(s: &mut Workspace, backwards: bool, tx: &mut Tx) {
     let l = live_mut(s);
-    let Some(project) = context_project(l) else {
+    let Some((project, path)) = l.panels.active_document.clone() else {
         return;
     };
     let Some(checkout) = l.app.services.checkouts.get(&project) else {
-        return;
-    };
-    let Some(path) = checkout.selected_file.clone() else {
         return;
     };
     let Some(file) = checkout.files.get(&path) else {
