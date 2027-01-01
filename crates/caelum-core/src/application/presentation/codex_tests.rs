@@ -168,8 +168,41 @@ fn codex_previews_show_the_program_while_transcripts_keep_the_inner_arguments() 
 }
 
 #[test]
+fn codex_shell_setup_is_hidden_in_previews_but_preserved_for_copying() {
+    let script = concat!(
+        "set -eo pipefail\n",
+        "export COPYFILE_DISABLE=1 T=/tmp/foo D=/var/tmp/bar\n",
+        "sed -n '192,223p' scripts/export_long.py; git status\n",
+    );
+    let mut app = Workspace::default();
+    let i = app.new_session(Scope {
+        provider: Provider::Codex,
+        project: "/repo".into(),
+    });
+    app.sessions[i].conversation.apply(
+        Provider::Codex,
+        "item/started",
+        &json!({"item":{
+            "type":"commandExecution","id":"run",
+            "command":format!("/bin/zsh -lc {}", shell_words::quote(script))
+        }}),
+    );
+    let session = &app.sessions[i];
+    let entry = session.conversation.entries.last().unwrap();
+    let tool = Tool::from_entry(entry, 0);
+    assert_eq!(tool.summary, "sed -n …");
+    assert_eq!(tool.command.as_deref(), Some(script));
+    assert_eq!(Tool::heading(entry).command.as_deref(), Some(script));
+    assert_eq!(running_step(entry, "/repo"), "Running sed -n …");
+    assert_eq!(
+        app.turn_preview(session).text.as_deref(),
+        Some("Running sed")
+    );
+}
+
+#[test]
 fn codex_long_wrapped_scripts_keep_the_entire_inner_command_for_copying() {
-    let script = format!("cargo test\nprintf \"{}\"", "動".repeat(400));
+    let script = format!("set -eu\ncargo test\nprintf \"{}\"", "動".repeat(400));
     let entries = history(json!([{
         "type":"commandExecution","id":"run","command":format!("/bin/zsh -lc '{script}'")
     }]));

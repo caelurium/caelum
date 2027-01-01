@@ -256,6 +256,100 @@ fn shell_body(command: &str) -> Option<String> {
     Some(body.to_owned())
 }
 
+/// Return the first substantive command (with its arguments) and its program.
+/// Keep inline assignments in the heading, but skip them for the live program.
+fn shell_command(script: &str) -> (&str, &str) {
+    let first = script.trim_start();
+    let mut command = first;
+    while !command.is_empty() {
+        if let Some(next) = command.strip_prefix("\\\n") {
+            command = next.trim_start();
+            continue;
+        }
+        let (name, mut rest) = shell_word(command);
+        let setup = match name {
+            "set" => rest.starts_with(['-', '+']),
+            "shopt" | "export" | "cd" => true,
+            _ => false,
+        };
+        let mut word = name;
+        while !word.is_empty() {
+            if !setup && !assignment(word) {
+                return (command, word);
+            }
+            (word, rest) = shell_word(rest);
+        }
+        if rest.is_empty() {
+            break;
+        }
+        let Some(next) = rest
+            .strip_prefix("&&")
+            .or_else(|| rest.strip_prefix([';', '\n', '\r']))
+        else {
+            // Don't skip across a pipeline, background job or conditional fallback.
+            return (command, name);
+        };
+        command = next.trim_start();
+    }
+    (first, shell_word(first).0)
+}
+
+fn assignment(word: &str) -> bool {
+    word.split_once('=').is_some_and(|(name, _)| {
+        !name.is_empty()
+            && !name.as_bytes()[0].is_ascii_digit()
+            && name.bytes().all(|b| b == b'_' || b.is_ascii_alphanumeric())
+    })
+}
+
+/// Read one raw word, stopping at top-level whitespace or shell operators only.
+/// An empty word leaves the command separator for `shell_command` to inspect.
+fn shell_word(input: &str) -> (&str, &str) {
+    if input.starts_with('#') {
+        let end = input.find(['\n', '\r']).unwrap_or(input.len());
+        return ("", &input[end..]);
+    }
+    // Substitutions can nest even inside double quotes. Track their closing
+    // delimiters without unquoting or rebuilding any of the command text.
+    let mut ends = Vec::new();
+    let mut chars = input.char_indices();
+    while let Some((i, c)) = chars.next() {
+        let end = ends.last().copied();
+        match c {
+            _ if end == Some(c) => {
+                ends.pop();
+            }
+            '\\' => {
+                chars.next();
+            }
+            _ if matches!(end, Some('`' | '\'')) => {}
+            '`' => ends.push('`'),
+            '$' => {
+                let close = match chars.as_str().chars().next() {
+                    Some('(') => ')',
+                    Some('{') => '}',
+                    Some('\'') if end != Some('"') => '\'',
+                    _ => continue,
+                };
+                chars.next();
+                ends.push(close);
+            }
+            _ if end == Some('"') => {}
+            '"' => ends.push('"'),
+            '\'' => {
+                // Unlike $'...', plain single quotes have no escapes.
+                chars.find(|&(_, c)| c == '\'');
+            }
+            '(' => ends.push(')'),
+            ' ' | '\t' | '\n' | '\r' | ';' | '&' | '|' | '<' | '>' if end.is_none() => {
+                return (&input[..i], input[i..].trim_start_matches([' ', '\t']));
+            }
+            _ => {}
+        }
+    }
+    (input, "")
+}
+
 /// Failed calls can carry the model's diagnostic in the error, output or both.
 /// Read only the envelope: a command's output may be a large JSON document.
 pub(crate) fn tool_diagnostic(text: &str) -> bool {
@@ -268,8 +362,7 @@ pub(crate) fn tool_diagnostic(text: &str) -> bool {
         && serde_json::from_str::<Envelope>(text).is_ok_and(|e| e.kind.starts_with("tool."))
 }
 
-/// Keep the interpreter and its flags in the heading and the intact script
-/// for disclosure and copying. Bound the preview even for one very long word.
+/// Shorten only the heading, keeping the intact script for disclosure and copying.
 pub(super) fn heading(name: &str, mut summary: String) -> (String, Option<String>) {
     if name == "Run" {
         if let Some(inner) = shell_body(&summary) {
@@ -277,13 +370,24 @@ pub(super) fn heading(name: &str, mut summary: String) -> (String, Option<String
         }
     }
     let cutoff = summary.char_indices().nth(180).map(|(i, _)| i);
-    if !matches!(name, "Run" | "Code") || (cutoff.is_none() && !summary.contains(['\n', '\r'])) {
+    if !matches!(name, "Run" | "Code") {
         if let Some(end) = cutoff {
             summary.truncate(end);
         }
         return (summary, None);
     }
-    let start = summary.trim_start();
+    let first = summary.trim_start();
+    let start = if name == "Run" {
+        shell_command(first).0
+    } else {
+        first
+    };
+    if cutoff.is_none() && !summary.contains(['\n', '\r']) {
+        if start != first {
+            return (start.to_owned(), Some(summary));
+        }
+        return (summary, None);
+    }
     let first = start[..start.floor_char_boundary(80.min(start.len()))]
         .split(['\r', '\n'])
         .next()
@@ -305,7 +409,7 @@ pub(super) fn heading(name: &str, mut summary: String) -> (String, Option<String
 }
 
 pub(super) fn executable(command: &str) -> Option<String> {
-    // A live preview needs only the first word, even for a large quoted script.
+    // Bound the work of decoding a large quoted script for a live preview.
     let inner;
     let command = if command.len() > 1024 {
         let prefix = &command[..command.floor_char_boundary(1024)];
@@ -316,7 +420,7 @@ pub(super) fn executable(command: &str) -> Option<String> {
         inner = shell_body(command);
         inner.as_deref().unwrap_or(command)
     };
-    let word = command.split_whitespace().next()?;
+    let (_, word) = shell_command(command);
     if !word
         .bytes()
         .all(|b| b.is_ascii_alphanumeric() || b"/._-+".contains(&b))
@@ -429,4 +533,90 @@ pub fn running_step(entry: &Entry, root: &str) -> String {
         }
     }
     entry_action(entry, input.as_ref(), root)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{executable, heading};
+
+    #[test]
+    fn shell_headings_and_live_programs_skip_only_leading_setup() {
+        for (script, expected, program) in [
+            (
+                "\n  # inspect; not a command\r\nset -euo pipefail\r\n  shopt -s nullglob\nrg foo",
+                "rg foo …",
+                "rg",
+            ),
+            (
+                "set +x\nset -o pipefail # don't trace; or this\ncd /repo\n/usr/bin/git status",
+                "/usr/bin/git status …",
+                "git",
+            ),
+            ("set -eo pipefail; export FOO=1; rg foo", "rg foo", "rg"),
+            ("cd /repo && cargo test", "cargo test", "cargo"),
+            ("set -e&&cd src;rg foo", "rg foo", "rg"),
+            ("cd /repo && \\\n  rg foo", "rg foo …", "rg"),
+            ("set -eu; rg 'a; b && c'", "rg 'a; b && c'", "rg"),
+            (
+                "FOO=1 _dir='two words' T=$(mktemp -d)\nRUST_LOG=info cargo test\npwd",
+                "RUST_LOG=info cargo test …",
+                "cargo",
+            ),
+        ] {
+            let (head, command) = heading("Run", script.into());
+            assert_eq!(head, expected, "{script:?}");
+            assert_eq!(command.as_deref(), Some(script));
+            assert_eq!(executable(script).as_deref(), Some(program), "{script:?}");
+        }
+    }
+
+    #[test]
+    fn separators_inside_words_and_subshells_are_not_command_boundaries() {
+        for setup in [
+            r#"cd 'dir; a && b' && "#,
+            r#"export FOO="a\"; b && c"; "#,
+            r#"export FOO=$'a\'; b && c'; "#,
+            r#"VAR=a\;b\&\&c && "#,
+            r#"D=$(cd "$(dirname "$0")" && pwd; echo done); "#,
+            r#"D="$(printf "%s; &&" "$(pwd)")"; "#,
+            "T=`cd /repo && pwd`; ",
+            "T='one;\ntwo && three'\n",
+        ] {
+            let script = format!("{setup}rg foo");
+            let (head, command) = heading("Run", script.clone());
+            assert!(head.starts_with("rg foo"), "{script:?}: {head}");
+            assert_eq!(command.as_deref(), Some(script.as_str()));
+            assert_eq!(executable(&script).as_deref(), Some("rg"), "{script:?}");
+        }
+    }
+
+    #[test]
+    fn setup_only_scripts_fall_back_to_the_first_nonempty_line() {
+        let script = "\n  set -euo pipefail\nexport FOO=1\ncd /repo\n# done";
+        let (head, command) = heading("Run", script.into());
+        assert_eq!(head, "set -euo pipefail …");
+        assert_eq!(command.as_deref(), Some(script));
+        assert_eq!(executable(script).as_deref(), Some("set"));
+        for script in [
+            "cd /repo",
+            "set -e; export FOO=1",
+            "cd /repo && shopt -s globstar",
+        ] {
+            assert_eq!(heading("Run", script.into()), (script.into(), None));
+        }
+    }
+
+    #[test]
+    fn ordinary_commands_and_non_shell_code_keep_their_original_headings() {
+        for script in [
+            "set one two; rg foo",
+            "cd /repo || exit 1; rg foo",
+            "FOO='a b' rg foo && pwd",
+            "printf 'a; b && c'; pwd",
+            "(cd /repo && rg foo); pwd",
+        ] {
+            assert_eq!(heading("Run", script.into()), (script.into(), None));
+        }
+        assert_eq!(heading("Code", "x=1\nprint(x)".into()).0, "x=1 …");
+    }
 }
