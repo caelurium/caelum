@@ -173,6 +173,7 @@ fn unauthorized_responses_have_actionable_setup_guidance() {
 #[test]
 fn permission_replies_never_grant_persistent_access() {
     assert_eq!(permission_reply(ApprovalDecision::AllowOnce), "once");
+    assert_eq!(permission_reply(ApprovalDecision::AllowAlways), "reject");
     assert_eq!(permission_reply(ApprovalDecision::Deny), "reject");
 }
 

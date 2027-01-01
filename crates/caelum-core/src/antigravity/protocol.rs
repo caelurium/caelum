@@ -4,27 +4,48 @@ use std::{
 };
 
 use caelum_protocol::{
-    AntigravitySession, OpenCodeCommandInfo, ProviderChoice, ProviderChoices, ProviderModelChoice,
-    SessionHistoryPage,
+    AntigravitySession, ApprovalDecision, OpenCodeCommandInfo, ProviderChoice, ProviderChoices,
+    ProviderModelChoice, SessionHistoryPage,
 };
 use serde_json::{json, Value};
 use time::{format_description::well_known::Rfc3339, OffsetDateTime};
 
 use super::{metadata::SessionMetadataStore, SessionOptionState};
 
-pub(crate) fn permission_option(
-    params: &Value,
-    decision: caelum_protocol::ApprovalDecision,
-) -> Option<&str> {
+pub(crate) fn permission_option(params: &Value, decision: ApprovalDecision) -> Option<&str> {
     let kind = match decision {
-        caelum_protocol::ApprovalDecision::AllowOnce => "allow_once",
-        caelum_protocol::ApprovalDecision::Deny => "reject_once",
+        ApprovalDecision::AllowOnce => "allow_once",
+        ApprovalDecision::AllowAlways => "allow_always",
+        ApprovalDecision::Deny => "reject_once",
     };
     let options = params["options"].as_array()?;
-    let id = options.iter().find(|v| v["kind"] == kind)?["optionId"]
+    let mut matching = options.iter().filter(|v| v["kind"] == kind);
+    let id = matching.next()?["optionId"]
         .as_str()
-        .filter(|s| !s.is_empty())?;
-    (options.iter().filter(|v| v["optionId"] == id).count() == 1).then_some(id)
+        .filter(|s| !s.trim().is_empty())?;
+    (matching.next().is_none() && options.iter().filter(|v| v["optionId"] == id).count() == 1)
+        .then_some(id)
+}
+
+/// agy 1.6.7 labels MCP and shell calls alike as `execute`. The title
+/// ("MCP Tool sessions_status") does not identify the server.
+pub(super) fn caelum_mcp_option(params: &Value) -> Option<&str> {
+    let tool = &params["toolCall"];
+    let input = &tool["rawInput"];
+    if tool["name"] != "call_mcp_tool"
+        || tool["kind"] != "execute"
+        || tool["toolCallId"].as_str()?.trim().is_empty()
+        || tool.get("status").is_some_and(|status| status != "pending")
+        || input["ServerName"] != "caelum"
+        || !crate::desktop::MCP_TOOLS.contains(&input["ToolName"].as_str()?)
+        || !input["Arguments"].is_object()
+        || input.as_object()?.len() != 3
+        || tool.get("args").is_some_and(|args| args != input)
+    {
+        return None;
+    }
+    permission_option(params, ApprovalDecision::AllowAlways)
+        .or_else(|| permission_option(params, ApprovalDecision::AllowOnce))
 }
 
 pub(super) fn parse_session_list(
@@ -467,6 +488,105 @@ fn parse_timestamp_ms(value: &Value) -> Option<u64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn permission_decisions_select_only_an_unambiguous_advertised_id() {
+        use ApprovalDecision::*;
+        let params = json!({"options":[
+            {"kind":"reject_always","optionId":"never"},
+            {"kind":"allow_once","optionId":"allow"},
+            {"kind":"reject_once","optionId":"deny"},
+            {"kind":"allow_always","optionId":"remember-42"}
+        ]});
+        assert_eq!(permission_option(&params, AllowAlways), Some("remember-42"));
+        assert_eq!(permission_option(&params, AllowOnce), Some("allow"));
+        assert_eq!(permission_option(&params, Deny), Some("deny"));
+        for options in [
+            json!(null),
+            json!([{"kind":"allow_once","optionId":"allow_always"}]),
+            json!([{"kind":"allow_always","optionId":" "}]),
+            json!([{"kind":"allow_always","optionId":3}]),
+            json!([{"kind":"allow_always","optionId":"x"},{"kind":"reject_once","optionId":"x"}]),
+            json!([{"kind":"allow_always","optionId":"x"},{"kind":"allow_always","optionId":"y"}]),
+        ] {
+            assert_eq!(
+                permission_option(&json!({"options":options}), AllowAlways),
+                None,
+                "{options}"
+            );
+        }
+    }
+
+    #[test]
+    fn mcp_uses_the_structured_agy_call_and_prefers_the_advertised_always_option() {
+        let input =
+            json!({"ServerName":"caelum","ToolName":"sessions_status","Arguments":{"id":"123"}});
+        let mut params = json!({
+            "toolCall":{"toolCallId":"call_1","name":"call_mcp_tool","kind":"execute",
+                "title":"MCP Tool sessions_status","args":input,"rawInput":input},
+            "options":[{"kind":"allow_once","optionId":"allow"},{"kind":"reject_once","optionId":"deny"}]
+        });
+        assert_eq!(caelum_mcp_option(&params), Some("allow"));
+        params["options"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({"kind":"allow_always","optionId":"remember"}));
+        assert_eq!(caelum_mcp_option(&params), Some("remember"));
+        for tool in crate::desktop::MCP_TOOLS {
+            let mut p = params.clone();
+            p["toolCall"]["args"]["ToolName"] = json!(tool);
+            p["toolCall"]["rawInput"]["ToolName"] = json!(tool);
+            assert_eq!(caelum_mcp_option(&p), Some("remember"), "{tool}");
+        }
+        params["options"][2]["optionId"] = json!("deny");
+        assert_eq!(caelum_mcp_option(&params), Some("allow"));
+        params["options"][0]["optionId"] = json!("deny");
+        assert_eq!(caelum_mcp_option(&params), None);
+    }
+
+    #[test]
+    fn mcp_does_not_trust_titles_prefixes_commands_or_conflicting_inputs() {
+        let input =
+            json!({"ServerName":"caelum","ToolName":"sessions_read","Arguments":{"id":"123"}});
+        let params = json!({
+            "toolCall":{"toolCallId":"call_1","name":"call_mcp_tool","kind":"execute","status":"pending",
+                "title":"mcp(caelum/sessions_read)","rawInput":input},
+            "options":[{"kind":"allow_always","optionId":"remember"}]
+        });
+        for (path, value) in [
+            ("/name", json!("run_command")),
+            ("/name", json!("write_file")),
+            ("/name", json!("caelum/sessions_read")),
+            ("/name", json!(null)),
+            ("/kind", json!("edit")),
+            ("/kind", json!("read")),
+            ("/kind", json!(null)),
+            ("/toolCallId", json!("")),
+            ("/status", json!("failed")),
+            ("/rawInput/ServerName", json!("other")),
+            ("/rawInput/ServerName", json!("caelum-extra")),
+            ("/rawInput/ServerName", json!("Caelum")),
+            ("/rawInput/ToolName", json!("sessions_read/other")),
+            ("/rawInput/ToolName", json!("shell")),
+            ("/rawInput/Arguments", json!("caelum/sessions_read")),
+            ("/rawInput", json!({"CommandLine":"caelum/sessions_read"})),
+            (
+                "/rawInput",
+                json!({"Path":"caelum/sessions_read","Content":"x"}),
+            ),
+        ] {
+            let mut p = params.clone();
+            *p["toolCall"].pointer_mut(path).unwrap() = value.clone();
+            assert_eq!(caelum_mcp_option(&p), None, "{path}: {value}");
+        }
+        let mut p = params.clone();
+        p["toolCall"]["args"] = input;
+        p["toolCall"]["args"]["ServerName"] = json!("other");
+        assert_eq!(caelum_mcp_option(&p), None);
+        let mut p = params;
+        p["toolCall"]["rawInput"]["CommandLine"] = json!("echo hi");
+        assert_eq!(caelum_mcp_option(&p), None);
+    }
 
     #[test]
     fn timestamps_apply_offsets_before_converting_to_epoch_milliseconds() {

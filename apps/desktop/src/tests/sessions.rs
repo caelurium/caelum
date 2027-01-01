@@ -949,6 +949,7 @@ fn live_navigation_restores_reading_position_and_approval_decisions_keep_their_o
             caelum_protocol::ApprovalPrompt {
                 attempt: "fixture".into(),
                 repeatable: None,
+                supports_allow_always: false,
                 provider: "codex".into(),
                 project_path: "/project".into(),
                 session_id: Some("thread-1".into()),

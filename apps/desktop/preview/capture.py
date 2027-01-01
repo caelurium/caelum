@@ -610,7 +610,7 @@ scenes += ("remote-runner", "remote-login", "remote-login-error")
 scenes += ("edit-branch", "rewind-checkpoint", "rename-session")
 scenes += ("remote-handoff",)
 scenes += ("home", "home-empty", "home-draft", "home-projects")
-scenes += ("approval-rules", "approval-floating", "prompt-templates")
+scenes += ("approval-rules", "approval-floating", "approval-antigravity", "prompt-templates")
 scenes += ("update-downloading", "update-verifying", "update-preparing", "update-cancelling", "update-failed", "update-success")
 scenes += ("mermaid", "mermaid-architecture", "mermaid-sequence", "mermaid-fallback", "markdown-preview")
 scenes += ("math", "vercel-math")
@@ -789,6 +789,9 @@ EXPECTATIONS = {
     "ssh-new-worktree": Expect(
         (("textbox", "New branch"), ("button", "Create worktree")),
         texts=("caelum · build-box · Codex", "/home/dev/.caelum/worktrees/ssh-"),
+    ),
+    "approval-antigravity": Expect(
+        (("button", "Allow once"), ("button", "Always allow"), ("button", "Deny"))
     ),
     "approval-floating": Expect(
         (("alertdialog", "Approval needed"), ("button", "Allow once"), ("button", "Deny"))

@@ -26,24 +26,39 @@ fn chat_exposes_its_own_stdio_adapter_only_for_a_live_desktop() {
         .unwrap();
     let state = root.join("custom workspace.json");
     let api = state.with_extension("api.json");
-    let chat = || {
-        let output = Command::new(&cli)
+    let chat = |input: &[u8]| {
+        let mut child = Command::new(&cli)
             .current_dir(&root)
             .env("HOME", &root)
             .env("CAELUM_ANTIGRAVITY_BIN", &agy)
             .env_remove("CAELUM_STATE")
             .env("CAELUM_RUNE_STATE", "custom workspace.json")
             .args(["chat", "--provider", "antigravity"])
-            .output()
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
             .unwrap();
+        child.stdin.take().unwrap().write_all(input).unwrap();
+        let output = child.wait_with_output().unwrap();
         assert!(output.status.success(), "{output:?}");
+        (
+            String::from_utf8(output.stdout).unwrap(),
+            String::from_utf8(output.stderr).unwrap(),
+        )
     };
     let server = Server::start(api.clone(), || {}).unwrap();
-    chat();
+    let (out, err) = chat(b"need-permission-mcp-once\n/quit\n");
+    assert!(out.contains("permission:allow"));
+    assert!(!err.contains("Allow this action"));
     let stale = fs::read(&api).unwrap();
     drop(server);
     fs::write(api, stale).unwrap();
-    chat();
+    let (out, err) = chat(b"need-permission-mcp\nalways\nneed-permission-once\nalways\n/quit\n");
+    assert!(out.contains("permission:remember"));
+    assert!(out.contains("permission:deny"));
+    assert_eq!(err.matches("[y/N/always]").count(), 1);
+    assert_eq!(err.matches("[y/N]").count(), 1);
 
     let requests: Vec<Value> = fs::read_to_string(root.join("mcp.jsonl"))
         .unwrap()
@@ -132,7 +147,11 @@ fn stdio_client_can_discover_prompt_and_manage_sessions() {
     assert_eq!(init["protocolVersion"], "2025-06-18");
     let tools = request("tools/list", json!({}));
     let tools = tools["tools"].as_array().unwrap();
-    assert_eq!(tools.len(), 13);
+    let mut names: Vec<_> = tools.iter().map(|t| t["name"].as_str().unwrap()).collect();
+    let mut expected = caelum_core::desktop::MCP_TOOLS.to_vec();
+    names.sort_unstable();
+    expected.sort_unstable();
+    assert_eq!(names, expected);
     let archive = tools
         .iter()
         .find(|tool| tool["name"] == "sessions_archive")

@@ -603,6 +603,7 @@ fn finished_launch_only_surfaces_live_input_from_a_resumed_child() {
         summary: "Read the retry configuration".into(),
         description: String::new(),
         repeatable: None,
+        supports_allow_always: false,
         attempt: String::new(),
     };
     rt.update(|s, _| {

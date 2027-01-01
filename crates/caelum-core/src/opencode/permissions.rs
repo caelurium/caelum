@@ -203,7 +203,7 @@ pub(super) fn request_permission(
 pub(super) fn permission_reply(decision: ApprovalDecision) -> &'static str {
     match decision {
         ApprovalDecision::AllowOnce => "once",
-        ApprovalDecision::Deny => "reject",
+        ApprovalDecision::Deny | ApprovalDecision::AllowAlways => "reject",
     }
 }
 

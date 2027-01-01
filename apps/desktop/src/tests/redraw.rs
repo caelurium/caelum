@@ -210,6 +210,7 @@ fn mixed_batches_keep_completion_errors_and_permission_requests_immediate() {
     let approval = caelum_protocol::ApprovalPrompt {
         attempt: "fixture".into(),
         repeatable: None,
+        supports_allow_always: false,
         provider: "codex".into(),
         project_path: "/project".into(),
         session_id: Some("background".into()),

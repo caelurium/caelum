@@ -5,6 +5,23 @@ use std::{
     sync::Arc,
 };
 
+/// Only these tools from our stdio adapter are eligible for automatic approval.
+pub const MCP_TOOLS: &[&str] = &[
+    "groups_list",
+    "groups_save",
+    "groups_delete",
+    "sessions_projects",
+    "sessions_list",
+    "sessions_status",
+    "sessions_read",
+    "sessions_create",
+    "sessions_send",
+    "sessions_archive",
+    "machines_list",
+    "worktrees_list",
+    "worktrees_create",
+];
+
 /// Enable session tools only after starting or discovering the desktop API.
 pub fn enable_mcp(
     store: &Path,

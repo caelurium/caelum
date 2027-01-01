@@ -371,24 +371,35 @@ def run_prompt(req_id, session_id, blocks):
         ev = threading.Event()
         box = {}
         state["pending_permissions"][perm_id] = (ev, box)
+        tool = {
+            "toolCallId": "call-perm", "name": "run_command", "kind": "execute",
+            "title": "Run shell command", "rawInput": {"command": "echo hi"},
+        }
+        options = [
+            {"optionId": "allow", "name": "Allow", "kind": "allow_once"},
+            {"optionId": "deny", "name": "Deny", "kind": "reject_once"},
+        ]
+        if text.startswith("need-permission-mcp"):
+            # agy 1.6.7 session/request_permission, including the duplicate args.
+            server = "other" if text.endswith("-other") else "caelum"
+            args = {"Arguments": {"id": "123"}, "ServerName": server, "ToolName": "sessions_status"}
+            tool = {
+                "sessionUpdate": "tool_call", "toolCallId": "call_1", "status": "pending",
+                "name": "call_mcp_tool", "kind": "execute", "title": "MCP Tool sessions_status",
+                "args": args, "rawInput": args,
+            }
+        elif text.endswith("-write"):
+            tool.update(name="write_file", kind="edit", title="caelum/sessions_status",
+                        rawInput={"Path": "caelum/sessions_status", "Content": "hello"})
+        if text.endswith("-deny-only"):
+            options = options[1:]
+        elif not text.endswith("-once"):
+            options.append({"optionId": "remember", "name": "Always allow", "kind": "allow_always"})
         send({
             "jsonrpc": "2.0",
             "id": perm_id,
             "method": "session/request_permission",
-            "params": {
-                "sessionId": session_id,
-                "toolCall": {
-                    "toolCallId": "call-perm",
-                    "name": "run_command",
-                    "title": "Run shell command",
-                    "rawInput": {"command": "echo hi"},
-                },
-                "options": [
-                    {"optionId": "allow_always", "name": "Always allow", "kind": "allow_always"},
-                    {"optionId": "allow_once", "name": "Allow once", "kind": "allow_once"},
-                    {"optionId": "reject_once", "name": "Reject", "kind": "reject_once"},
-                ],
-            },
+            "params": {"sessionId": session_id, "toolCall": tool, "options": options},
         })
         ev.wait(timeout=10)
         outcome = box.get("result", {}).get("outcome", {})
@@ -566,7 +577,7 @@ for raw in sys.stdin:
     elif method == "session/load":
         sid = params["sessionId"]
         info = state["sessions"].get(sid)
-        if info is None:
+        if info is None or os.path.exists(os.path.join(ROOT, "fail-load")):
             send({"jsonrpc": "2.0", "id": req_id, "error": {"code": -32002, "message": f"Session not found: {sid}"}})
             continue
         if info.pop("pending_question", None) == "call-ask":
