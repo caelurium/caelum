@@ -18,6 +18,7 @@ pub(crate) use controls::{export, history};
 pub use dispatch::dispatch;
 pub(crate) use fork::confirmation as rewind_confirmation;
 pub(crate) use timeline::open as open_timeline;
+pub(crate) use timeline::search as search_timeline;
 pub(crate) use timeline::timeline;
 pub use timeline::timeline_key;
 pub(crate) use timeline::{after_history_result, before_history_result};
@@ -245,7 +246,7 @@ pub fn side_view(s: &Workspace, k: &Kit, index: usize, padding: f32) -> El {
                         .label("Question")
                         .placeholder("Ask about this session…", k.c.text_muted)
                         .color(k.c.text_base)
-                        .selection_color(k.selection())
+                        .selection_color(theme::selection(k))
                         .w_full()
                         .edit_menu_changed(
                             "side-question-input",

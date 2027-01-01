@@ -395,7 +395,7 @@ fn forget(s: &Workspace, k: &Kit, id: &str, machine: &SshMachine) -> El {
                 .color(k.c.text_base)
                 .wrap(),
         )
-        .child(ui::metadata(machine.display_address(), k).wrap().selectable(true))
+        .child(ui::selectable_metadata(machine.display_address(), k).wrap())
         .child(
             ui::caption(
                 "Caelum removes the saved endpoint, its checkout paths, and the drafts and session links for those checkouts on this computer. Files, Git history and provider sessions on the host are not touched.",

@@ -151,11 +151,9 @@ fn details(s: &Workspace, body: &ToolOutput, k: &Kit, following: bool, copy_key:
                     stick_bottom: false,
                 })
                 .child(
-                    text(&body.command)
+                    ui::selectable(&body.command, k)
                         .font(crate::activity::output_font(k))
-                        .color(k.c.text_base)
                         .wrap_anywhere()
-                        .selectable(true)
                         .w_full(),
                 )
                 .scroll_bar(k),
@@ -175,11 +173,9 @@ fn details(s: &Workspace, body: &ToolOutput, k: &Kit, following: bool, copy_key:
         let output = if !error && body.fetch.as_ref().is_some_and(|f| f.markdown) {
             crate::activity::fetch_markdown(k, &body.output)
         } else {
-            text(&body.output)
+            ui::selectable(&body.output, k)
                 .font(crate::activity::output_font(k))
-                .color(k.c.text_base)
                 .wrap_anywhere()
-                .selectable(true)
         };
         content = content
             .child(

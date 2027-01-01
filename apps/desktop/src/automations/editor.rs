@@ -174,7 +174,7 @@ fn prompt(editor: &Editor, k: &Kit) -> El {
                 k.c.text_muted,
             )
             .color(k.c.text_base)
-            .selection_color(k.selection())
+            .selection_color(crate::theme::selection(k))
             .w_full()
             .min_h(64.)
             .edit_menu_changed(

@@ -41,6 +41,13 @@ pub fn tonal_fill(k: &Kit) -> rune::Color {
     k.alpha(k.c.text_base, if k.dark { 0.08 } else { 0.06 })
 }
 
+pub(crate) fn selectable(value: impl rune::IntoTextStr, k: &Kit) -> El {
+    text(value)
+        .color(k.c.text_base)
+        .selectable(true)
+        .selection_color(crate::theme::selection(k))
+}
+
 fn field_border(field: El, focused: bool, idle: rune::Color, k: &Kit) -> El {
     if focused {
         field.border(1., k.c.border_focus)
@@ -55,7 +62,7 @@ pub fn field(editor: &rune::TextEdit, label: &str, placeholder: &str, k: &Kit) -
         .label(label)
         .placeholder(placeholder, k.c.text_muted)
         .color(k.c.text_base)
-        .selection_color(k.selection())
+        .selection_color(crate::theme::selection(k))
         .w_full()
         .min_h(34.0)
         .px(10.0)
@@ -288,7 +295,7 @@ pub fn notice(title: &str, detail: &str, k: &Kit) -> El {
     card(k)
         .gap(4.0)
         .child(text(title).font(k.ty.ui_medium).color(k.c.danger.fg))
-        .child(caption(detail, k).selectable(true))
+        .child(selectable_caption(detail, k))
 }
 
 pub fn skeleton(label: &str, lines: usize, k: &Kit) -> El {
@@ -612,10 +619,22 @@ pub fn caption(value: impl Into<String>, k: &Kit) -> El {
         .wrap()
 }
 
+pub(crate) fn selectable_caption(value: impl Into<String>, k: &Kit) -> El {
+    caption(value, k)
+        .selectable(true)
+        .selection_color(crate::theme::selection(k))
+}
+
 pub fn metadata(value: impl Into<String>, k: &Kit) -> El {
     text(value.into())
         .font(k.ty.small.mono())
         .color(k.c.text_muted)
+}
+
+pub(crate) fn selectable_metadata(value: impl Into<String>, k: &Kit) -> El {
+    metadata(value, k)
+        .selectable(true)
+        .selection_color(crate::theme::selection(k))
 }
 
 pub fn cpu_history(host: &caelum_core::host_stats::HostHistory, k: &Kit) -> El {

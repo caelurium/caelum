@@ -6,6 +6,7 @@ mod fold;
 mod identity;
 mod relocation;
 mod scroll;
+mod selection;
 
 #[test]
 fn completed_reply_repaints_inline_and_display_math_on_worker_wake() {

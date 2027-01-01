@@ -47,7 +47,10 @@ pub(crate) fn diff_look(k: &Kit) -> DiffLook {
         (line, gutter, word, number, tint(0.65))
     };
     let (line, gutter, word, number, bar) = tints(k.c.success.fg);
+    let selection = super::selection(k);
     let look = DiffLook::from_kit(k)
+        .selection(selection)
+        .selected(over(selection, base), over(selection, k.c.layer_01))
         .bg(base)
         .header(k.c.layer_01)
         .gap(over(k.alpha(k.c.text_base, 0.035), base))

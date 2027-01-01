@@ -1,6 +1,6 @@
 use super::{Block, render::Rendered};
 use crate::{Workspace, live::live_mut, quiet_button, ui};
-use rune::{El, ScrollSpec, SurfaceFit, col, el, row, text};
+use rune::{El, ScrollSpec, SurfaceFit, col, el, row};
 use rune_kit::{ButtonVariant, Kit, ScrollBar};
 use std::rc::Rc;
 
@@ -35,13 +35,7 @@ pub(super) fn view(
             .scroll(ScrollSpec {
                 stick_bottom: false,
             })
-            .child(
-                text(source.as_ref())
-                    .font(k.ty.mono)
-                    .color(k.c.text_base)
-                    .wrap()
-                    .selectable(true),
-            )
+            .child(ui::selectable(source.as_ref(), k).font(k.ty.mono).wrap())
             .scroll_bar(k)
     } else {
         col()

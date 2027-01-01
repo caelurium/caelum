@@ -38,6 +38,17 @@ pub fn kit(dark: bool) -> Kit {
     appearance(dark, Preferences::DEFAULT_THEME_FAMILY, "theme")
 }
 
+/// Rune's Kit uses 30% of the link ink in both modes. Neutral themes use
+/// body ink for links, so give selection its own hue without recoloring links.
+pub(crate) fn selection(k: &Kit) -> Color {
+    let tint = if k.c.text_accent == k.c.text_base {
+        Color::srgb(0x4d8ef7)
+    } else {
+        k.c.text_accent
+    };
+    k.alpha(tint, if k.dark { 0.30 } else { 0.18 })
+}
+
 pub fn flat(p: &Preferences, dark: bool) -> bool {
     matches!(
         p.theme_family_for(dark),
@@ -485,6 +496,7 @@ pub fn markdown(k: &Kit) -> MarkdownStyle {
         TranscriptDensity::Relaxed => 14.0,
     };
     MarkdownStyle::from_kit(k)
+        .selection(selection(k))
         .body_font(k.ty.body)
         .strong_weight(600.0)
         .heading_font(1, h1)

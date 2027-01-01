@@ -193,7 +193,7 @@ impl Editor {
             .label(label)
             .placeholder(label, k.c.text_muted)
             .color(k.c.text_base)
-            .selection_color(k.selection())
+            .selection_color(crate::theme::selection(k))
             .w_full()
             .min_w(0.0)
             .h(68.0)

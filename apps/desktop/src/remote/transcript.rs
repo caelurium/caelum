@@ -436,7 +436,7 @@ pub(crate) fn thread_rows(
                             .center_y()
                             .gap(7.0)
                             .child(icon(&ui::CLOCK, 12.0).color(kit.c.icon_muted))
-                            .child(ui::caption(&l.text, &kit).min_w(0.0).selectable(true)),
+                            .child(ui::selectable_caption(&l.text, &kit).min_w(0.0)),
                     }
                 }
             };

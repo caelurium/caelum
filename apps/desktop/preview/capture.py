@@ -258,6 +258,12 @@ interactions = {
         {"t": 0.6, "type": "move", "key": "copy-user-0-opencode-formatted"},
     ]),
     **{
+        f"{prefix}selection": (f"{prefix}message-actions", [
+            {"t": 0.3, "type": "drag", "key": "response-md-0-opencode-action", "dx": -330},
+            {"t": 0.8, "type": "move", "x": 0, "y": 0},
+        ]) for prefix in ("", "vercel-")
+    },
+    **{
         f"{prefix}settings-automations": (f"{prefix}automations", [
             {"t": 0.2, "key": "settings-appearance"}, {"t": 0.4, "key": "settings-automations"},
             {"t": 0.65, "type": "move", "x": 0, "y": 0},
@@ -630,6 +636,10 @@ CHAT_TABS = (("tab", "Workshop notes for the next release"), ("tab", "Weekly rel
 FALLBACK_SOURCE = "flowchart LR\n  A -->"
 FILE_IMAGE = "black-hole-ascii-dark-background.png"
 EXPECTATIONS = {
+    **{
+        f"{prefix}selection": Expect((("toolbar", "Text selection"), ("button", "Quote in prompt")))
+        for prefix in ("", "vercel-")
+    },
     "codex-skills": Expect(texts=("Skills", "$review")),
     "composer-fast-mode": Expect((("switch", "Fast mode"),), texts=("· High · Fast",)),
     "composer-fast": Expect(texts=("· High · Fast",)),

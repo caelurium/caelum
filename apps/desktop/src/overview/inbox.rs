@@ -159,11 +159,7 @@ pub(super) fn view(s: &Workspace, id: &FeedSession, close: El, k: &Kit) -> Optio
 }
 
 fn message(value: &str, k: &Kit) -> El {
-    text(value)
-        .font(k.ty.ui)
-        .color(k.c.text_base)
-        .wrap_anywhere()
-        .selectable(true)
+    ui::selectable(value, k).font(k.ty.ui).wrap_anywhere()
 }
 
 fn question(l: &Live, prompt: &QuestionPrompt, k: &Kit) -> El {

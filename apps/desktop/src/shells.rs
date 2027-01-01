@@ -397,17 +397,19 @@ fn log(k: &Kit, id: &str, value: &str, running: bool, many: bool) -> El {
         .max_h(if many { 100. } else { 140. })
         .scroll(ScrollSpec { stick_bottom: true })
         .child(
-            text(if !value.is_empty() {
-                value
-            } else if running {
-                "Waiting for output…"
-            } else {
-                "(no output)"
-            })
+            ui::selectable(
+                if !value.is_empty() {
+                    value
+                } else if running {
+                    "Waiting for output…"
+                } else {
+                    "(no output)"
+                },
+                k,
+            )
             .key(format!("shell-text-{id}"))
             .font(crate::activity::output_font(k))
             .color(k.c.text_muted)
-            .selectable(true)
             .wrap_anywhere()
             .pr(12.)
             .w_full(),
