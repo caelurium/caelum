@@ -91,7 +91,7 @@ jobs:
       # Keep one Linux copy of the Git dependencies, including Rune, rather
       # than evicting package builds with six copies of the same sources.
       - &cargo-git
-        uses: actions/cache/restore@v5
+        uses: actions/cache/restore@v6
         id: cargo-git
         with:
           path: ~/.cargo/git
@@ -167,7 +167,7 @@ jobs:
           exit "$status"
       - name: Exercise the native workspace and fake Codex over OpenSSH
         run: /usr/bin/python3 scripts/dev/smoke_native_workspace.py
-      - uses: actions/cache/save@v5
+      - uses: actions/cache/save@v6
         if: github.ref == 'refs/heads/main' && steps.cargo-git.outputs.cache-primary-key && steps.cargo-git.outputs.cache-hit != 'true'
         with:
           path: ~/.cargo/git

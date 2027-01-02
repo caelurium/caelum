@@ -51,7 +51,7 @@ jobs:
           components: clippy
       # The portable rust-tests job on main fills this source-only cache.
       - &cargo-git
-        uses: actions/cache/restore@v5
+        uses: actions/cache/restore@v6
         id: cargo-git
         with:
           path: ~/.cargo/git
